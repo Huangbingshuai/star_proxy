@@ -237,6 +237,18 @@ class ProjectModelsUpdate(ApiModel):
     bindings: list[ProjectModelBinding] = Field(default_factory=list, max_length=100)
 
 
+class ProjectModelChannel(ApiModel):
+    channel_id: str = Field(min_length=1, max_length=80)
+    weight: int = Field(ge=1, le=10000, strict=True)
+    primary: bool = Field(strict=True)
+
+
+class ProjectModelChannelsUpdate(ApiModel):
+    version: int = Field(ge=0, strict=True)
+    enabled: bool = Field(strict=True)
+    channels: list[ProjectModelChannel] = Field(min_length=1, max_length=100)
+
+
 class ProjectQuotaUpdate(ApiModel):
     project_name: str = Field(min_length=1, max_length=64, pattern=PROJECT_NAME_PATTERN)
     enabled: bool = False

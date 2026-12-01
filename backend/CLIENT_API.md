@@ -1,6 +1,6 @@
 # 星辰平台 API 文档
 
-版本：6.4.0 · 更新日期：2026-10-23
+版本：6.5.0 · 更新日期：2026-12-02
 
 统一调用文本、图片、视频、向量和音频模型，并管理项目素材。正式地址：`https://api.richbest.cn`。
 
@@ -10,7 +10,7 @@
 
 国内 `doubao-seedance-2.5` 新增 [Draft 样片转成片](docs/client-api/videos.md#seedance-25-draft样片转成片)：通过同一创建接口先生成 480p 样片，选定后引用本站样片 ID 生成 1080p 成片；两次调用分别记录真实 Token 用量。是否已开通以 `/v1/models` 的 `draft` 能力为准，BytePlus、ModelTop 和 Vega 不自动支持此流程。
 
-新增[Vega视频与素材](docs/client-api/vega.md)：5个视频版本统一使用本站视频创建/查询接口；[Vega素材与活体接口](docs/client-api/vega-materials.md)提供10个独立操作的参数和示例，位于“Vega → 素材接口”，使用 `POST /v1/vega/{action}`。Vega与火山素材ID不能混用；调用方始终只使用业务Key。
+新增[Vega视频与素材](docs/client-api/vega.md)：5个视频版本统一使用本站视频创建/查询接口；[Vega素材与活体接口](docs/client-api/vega-materials.md)提供10个独立操作的参数和示例，位于“腾讯 → 素材接口”，使用 `POST /v1/vega/{action}`。Vega与火山素材ID不能混用；调用方始终只使用业务Key。
 
 新增[Vega-Image 与 Vega-VL](docs/client-api/vega-image-vl.md)：各3个型号，共用同一个Vega渠道。图片支持异步任务及同步兼容入口，VL支持多模态Chat JSON/SSE；不支持VL Responses。
 
@@ -63,7 +63,7 @@ curl "$BASE_URL/v1/chat/completions" \
 
 ## 按模型查阅
 
-在左侧先展开供应商，再选择模型，即可查看该供应商下的调用示例、参数、结果和限制。同名模型可出现在不同供应商下；实际供应商由项目绑定决定，可用 `/v1/pricing` 中同名项的 `provider` 核对。所有模型仍通过星辰平台业务 Key 调用。
+左侧按模型厂商展示模型；同一模型的不同接入渠道分别标注，参数、能力和价格可能不同。实际接入类型以 `/v1/models` 和 `/v1/pricing` 的 `provider` 为准，`/v1/models` 的 `manufacturer` 表示模型厂商。管理员可为项目模型配置多个渠道和权重；当前仅主渠道处理新请求，权重不参与分配，主渠道不可用时不会自动切换。所有模型仍通过星辰平台业务 Key 调用。
 
 | 模型系列 | 接口文档 |
 |---|---|
@@ -84,8 +84,8 @@ curl "$BASE_URL/v1/chat/completions" \
 
 素材按供应商分别查阅，均使用星辰平台业务 Key，不能跨供应商混用资源ID：
 
-- [火山素材](docs/client-api/assets.md)：位于“火山引擎 → 素材接口”，原有11项操作不变。上传与登记分两步，素材状态为 `Active` 后才可用于任务。
-- [Vega素材与活体](docs/client-api/vega-materials.md)：位于“Vega → 素材接口”，包含登记、任务查询、素材/组管理及真人活体10项操作；仅支持视频Pro系列，素材任务完成且ErrCode=0后才可引用。
+- [火山素材](docs/client-api/assets.md)：位于“字节跳动 → 素材接口”，原有11项操作不变。上传与登记分两步，素材状态为 `Active` 后才可用于任务。
+- [Vega素材与活体](docs/client-api/vega-materials.md)：位于“腾讯 → 素材接口”，包含登记、任务查询、素材/组管理及真人活体10项操作；仅支持视频Pro系列，素材任务完成且ErrCode=0后才可引用。
 
 | 操作 | 文档 |
 |---|---|

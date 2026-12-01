@@ -8,6 +8,7 @@ from ..schemas import (
     AdminProviderSecretRotate,
     AdminProviderStatusUpdate,
     ProjectModelsUpdate,
+    ProjectModelChannelsUpdate,
 )
 from ..security import AdminDependency, BusinessAdminDependency
 
@@ -267,6 +268,20 @@ def update_project_models(
         after={"models": [item["model"] for item in models if item["enabled"]]},
     )
     return {"projectName": project_name, "models": models}
+
+
+@router.put("/project/{project_name}/models/{model_alias}/channels")
+def update_model_channels(
+    project_name: str, model_alias: str, payload: ProjectModelChannelsUpdate,
+    request: Request, principal: BusinessAdminDependency,
+) -> dict:
+    model = request.app.state.provider_relay.set_model_channel_group(
+        project_name, model_alias, [item.model_dump(by_alias=True) for item in payload.channels],
+        payload.enabled, payload.version, principal.id,
+    )
+    _audit(request, principal, "project.model.channels.update", "project", project_name,
+           after={"model": model_alias, "enabled": model["enabled"], "channels": model["channels"]})
+    return {"projectName": project_name, "model": model}
 
 
 @router.get("/inference/usage")

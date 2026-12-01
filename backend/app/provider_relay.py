@@ -84,6 +84,20 @@ def _model_providers(alias: str, default: str) -> list[str]:
     return list(dict.fromkeys([default] + (["modeltop"] if alias in MODELTOP_MODELS else [])))
 
 
+def _model_manufacturer(alias: str) -> str | None:
+    """Describe model ownership independently of the upstream adapter."""
+    prefixes = (
+        (("deepseek-",), "deepseek"),
+        (("glm-",), "zhipu"),
+        (("doubao-", "dreamina-", "dola-"), "bytedance"),
+        (("gpt-",), "openai"),
+        (("vega-", "wand-vega-"), "tencent"),
+        (("wan", "qwen"), "alibaba"),
+        (("minimax-",), "minimax"),
+    )
+    return next((manufacturer for names, manufacturer in prefixes if alias.startswith(names)), None)
+
+
 def _loaded(value: str | None, default: Any) -> Any:
     if not value:
         return default
@@ -562,7 +576,7 @@ class ProviderRelay:
             if channel is None:
                 raise ApiError("供应商渠道不存在", 404, "provider_channel_not_found")
             bindings = connection.execute(
-                "SELECT COUNT(*) FROM project_model_bindings WHERE channel_id=?",
+                "SELECT COUNT(*) FROM project_model_channels WHERE channel_id=?",
                 (channel_id,),
             ).fetchone()[0]
             active_tasks = connection.execute(
@@ -597,6 +611,7 @@ class ProviderRelay:
                 "id": row["alias"],
                 "displayName": row["display_name"],
                 "provider": row["provider"],
+                "manufacturer": _model_manufacturer(row["alias"]),
                 "modality": row["modality"],
                 "protocol": row["protocol"],
                 "providers": _model_providers(row["alias"], row["provider"]),
@@ -614,7 +629,7 @@ class ProviderRelay:
         with self.database.connect() as connection:
             rows = connection.execute(
                 """
-                SELECT m.*, b.channel_id, b.enabled AS binding_enabled,
+                SELECT m.*, b.channel_id, b.enabled AS binding_enabled, b.version,
                        c.name AS channel_name, c.status AS channel_status,c.provider AS bound_provider
                 FROM model_catalog m
                 LEFT JOIN project_model_bindings b
@@ -625,16 +640,31 @@ class ProviderRelay:
                 """,
                 (canonical,),
             ).fetchall()
+            members = connection.execute(
+                "SELECT g.*,c.name,c.provider,c.status FROM project_model_channels g "
+                "JOIN provider_channels c ON c.id=g.channel_id WHERE g.project_name=? "
+                "ORDER BY g.is_primary DESC,c.name,c.id", (canonical,)
+            ).fetchall()
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for member in members:
+            grouped.setdefault(member["model_alias"], []).append({
+                "channelId": member["channel_id"], "name": member["name"],
+                "provider": member["provider"], "status": member["status"],
+                "weight": member["weight"], "primary": bool(member["is_primary"]),
+            })
         return [
             {
                 "model": row["alias"],
                 "displayName": row["display_name"],
                 "provider": row["bound_provider"] or row["provider"],
+                "manufacturer": _model_manufacturer(row["alias"]),
                 "providers": _model_providers(row["alias"], row["provider"]),
                 "upstreamModels": {provider: _channel_model(row["alias"],provider,row["upstream_model"],row["capabilities_json"])[0]
                                    for provider in _model_providers(row["alias"],row["provider"])},
                 "modality": row["modality"],
                 "channelId": row["channel_id"],
+                "version": row["version"] or 0,
+                "channels": grouped.get(row["alias"], []),
                 "channelName": row["channel_name"],
                 "channelStatus": row["channel_status"],
                 "upstreamModel": _channel_model(row["alias"], row["bound_provider"] or row["provider"],row["upstream_model"],row["capabilities_json"])[0],
@@ -651,6 +681,12 @@ class ProviderRelay:
             raise ApiError("项目不存在", 404, "project_not_found")
         seen: set[str] = set()
         with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute(
+                "SELECT 1 FROM project_model_bindings WHERE project_name=? AND group_managed=1 LIMIT 1",
+                (canonical,),
+            ).fetchone():
+                raise ApiError("请刷新页面后使用渠道组管理接口", 409, "channel_group_update_required")
             for item in bindings:
                 alias = str(item.get("model") or "").strip()
                 channel_id = str(item.get("channelId") or "").strip()
@@ -680,8 +716,13 @@ class ProviderRelay:
                     "(project_name,model_alias,channel_id,upstream_model,enabled,updated_by) "
                     "VALUES (?,?,?,?,?,?) ON CONFLICT(project_name,model_alias) DO UPDATE SET "
                     "channel_id=excluded.channel_id,upstream_model=excluded.upstream_model,"
-                    "enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
+                    "enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP,version=version+1",
                     (canonical, alias, channel_id, upstream_model, int(enabled), actor_id),
+                )
+                connection.execute("DELETE FROM project_model_channels WHERE project_name=? AND model_alias=?", (canonical, alias))
+                connection.execute(
+                    "INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight,is_primary) VALUES (?,?,?,1,1)",
+                    (canonical, alias, channel_id),
                 )
             if seen:
                 placeholders = ",".join("?" for _ in seen)
@@ -692,6 +733,66 @@ class ProviderRelay:
             else:
                 connection.execute("DELETE FROM project_model_bindings WHERE project_name=?", (canonical,))
         return self.project_models(canonical)
+
+    def set_model_channel_group(
+        self, project_name: str, alias: str, channels: list[dict[str, Any]],
+        enabled: bool, version: int, actor_id: str,
+    ) -> dict[str, Any]:
+        canonical = self.database.resolve_project_name(project_name)
+        if canonical is None:
+            raise ApiError("项目不存在", 404, "project_not_found")
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            binding = connection.execute(
+                "SELECT version FROM project_model_bindings WHERE project_name=? AND model_alias=?",
+                (canonical, alias),
+            ).fetchone()
+            if version != (binding["version"] if binding else 0):
+                raise ApiError("配置已更新，请刷新后重试", 409, "model_binding_conflict")
+            model = connection.execute(
+                "SELECT provider,upstream_model FROM model_catalog WHERE alias=? AND enabled=1", (alias,)
+            ).fetchone()
+            if model is None:
+                raise ApiError("模型不存在", 404, "model_or_channel_not_found")
+            seen: set[str] = set()
+            primary: tuple[str, str] | None = None
+            if not channels:
+                raise ApiError("渠道组不能为空", 422, "model_binding_invalid")
+            for item in channels:
+                channel_id = item.get("channelId")
+                weight = item.get("weight")
+                is_primary = item.get("primary")
+                if not isinstance(channel_id, str) or not channel_id or channel_id in seen or type(weight) is not int or not 1 <= weight <= 10000 or type(is_primary) is not bool:
+                    raise ApiError("渠道或权重无效", 422, "model_binding_invalid")
+                seen.add(channel_id)
+                channel = connection.execute(
+                    "SELECT project_name,provider FROM provider_channels WHERE id=? AND deleted_at IS NULL", (channel_id,)
+                ).fetchone()
+                if channel is None:
+                    raise ApiError("渠道不存在", 404, "model_or_channel_not_found")
+                if channel["project_name"] != canonical:
+                    raise ApiError("不能绑定其他项目的渠道", 403, "cross_project_channel_forbidden")
+                if channel["provider"] not in _model_providers(alias, model["provider"]):
+                    raise ApiError("模型与渠道不兼容", 422, "model_provider_mismatch")
+                if is_primary:
+                    if primary is not None:
+                        raise ApiError("必须指定一个主渠道", 422, "model_binding_invalid")
+                    primary = (channel_id, _channel_model(alias, channel["provider"], model["upstream_model"], "{}")[0])
+            if primary is None:
+                raise ApiError("必须指定一个主渠道", 422, "model_binding_invalid")
+            connection.execute(
+                "INSERT INTO project_model_bindings(project_name,model_alias,channel_id,upstream_model,enabled,updated_by,version,group_managed) "
+                "VALUES (?,?,?,?,?,?,1,1) ON CONFLICT(project_name,model_alias) DO UPDATE SET group_managed=1, "
+                "channel_id=excluded.channel_id,upstream_model=excluded.upstream_model,enabled=excluded.enabled,"
+                "updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP,version=version+1",
+                (canonical, alias, primary[0], primary[1], int(enabled), actor_id),
+            )
+            connection.execute("DELETE FROM project_model_channels WHERE project_name=? AND model_alias=?", (canonical, alias))
+            connection.executemany(
+                "INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight,is_primary) VALUES (?,?,?,?,?)",
+                [(canonical, alias, c["channelId"], c["weight"], int(c["primary"])) for c in channels],
+            )
+        return next(item for item in self.project_models(canonical) if item["model"] == alias)
 
     def resolve(self, principal: ApiPrincipal, alias: str) -> ModelRoute:
         self.require_enabled()
@@ -757,6 +858,7 @@ class ProviderRelay:
                 "display_name": row["display_name"],
                 "modality": row["modality"],
                 "provider": row["provider"],
+                "manufacturer": _model_manufacturer(row["alias"]),
                 "capabilities": {**_channel_model(row["alias"],row["provider"],row["upstream_model"],row["capabilities_json"])[1],
                                  **({"billingSite": _loaded(row["config_json"], {}).get("site")} if row["provider"] == "vega" else {})},
             }
@@ -1852,16 +1954,16 @@ class ProviderRelay:
         if route.provider == "vega":
             from .vega_image_relay import VegaImages
             return await VegaImages(self).generate(principal, alias, payload, idempotency_key)
-        upstream = self._image_upstream_payload(route, payload)
-        if len(self._image_jobs) >= self.settings.model_image_max_inflight and not (
-            idempotency_key and self._find_idempotent_task(
-                principal, "image", idempotency_key, _request_hash("image", payload)
-            )
-        ):
-            raise ApiError("生图并发已满，本次尚未提交供应商，请稍后使用相同幂等键重试", 503,
-                           "model_capacity_exceeded", details={"outcomeUnknown": False},
-                           headers={"Retry-After": "10"})
-        task, created = self._create_task(principal, route, "image", payload, idempotency_key)
+        existing = self._find_idempotent_task(principal, "image", idempotency_key, _request_hash("image", payload)) if idempotency_key else None
+        if existing:
+            task, created = existing, False
+        else:
+            upstream = self._image_upstream_payload(route, payload)
+            if len(self._image_jobs) >= self.settings.model_image_max_inflight:
+                raise ApiError("生图并发已满，本次尚未提交供应商，请稍后使用相同幂等键重试", 503,
+                               "model_capacity_exceeded", details={"outcomeUnknown": False},
+                               headers={"Retry-After": "10"})
+            task, created = self._create_task(principal, route, "image", payload, idempotency_key)
         if not created:
             metadata = _loaded(task.get("metadata_json"), {})
             if task["status"] == "succeeded" and isinstance(metadata.get("response"), dict):
@@ -2326,14 +2428,14 @@ class ProviderRelay:
         route = self.resolve(principal, alias)
         if route.modality != "video":
             raise ApiError("该模型不支持视频接口", 422, "model_modality_mismatch")
+        if idempotency_key:
+            existing = self._find_idempotent_task(principal, "video", idempotency_key, _request_hash("video", payload))
+            if existing:
+                return self._video_public(existing)
         parent_id = seedance_draft.validate(route, payload)
         billing_context = None
         parent = None
         if parent_id:
-            if idempotency_key:
-                existing = self._find_idempotent_task(principal, "video", idempotency_key, _request_hash("video", payload))
-                if existing:
-                    return self._video_public(existing)
             try:
                 parent = self.get_local_task(principal, parent_id)
             except ApiError as error:

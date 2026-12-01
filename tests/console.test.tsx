@@ -138,12 +138,16 @@ function installFetch(data: MockData = {}) {
     if (/\/api\/internal\/provider\/channels\/[^/]+\/(rotate-key|status)$/.test(url.pathname)) return jsonResponse({ channel: providerChannels[0] });
     if (/\/api\/internal\/provider\/channels\/[^/]+$/.test(url.pathname) && init?.method === "DELETE") return jsonResponse({ deleted: true });
     if (url.pathname === "/api/internal/model/catalog") return jsonResponse({ models: modelCatalog });
+    if (/\/api\/internal\/project\/[^/]+\/models\/[^/]+\/channels$/.test(url.pathname) && init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      return jsonResponse({model:{model:"glm-5.2",displayName:"GLM 5.2",provider:"volcengine_ark",manufacturer:"zhipu",providers:["volcengine_ark"],modality:"text",channelId:"channel-ark",channelName:"客户A方舟",version:body.version+1,channels:body.channels.map((item: Record<string,unknown>)=>({...item,name:"客户A方舟",provider:"volcengine_ark",status:"active"})),enabled:body.enabled}});
+    }
     if (/\/api\/internal\/project\/[^/]+\/models$/.test(url.pathname)) {
       const body = init?.method === "PUT" ? JSON.parse(String(init.body)) : null;
       const enabled = body?.bindings?.some((item: { model: string }) => item.model === "glm-5.2") ?? true;
       return jsonResponse({ projectName: "customer_a", models: [
-        { model: "glm-5.2", displayName: "GLM 5.2", provider: "volcengine_ark", modality: "text", channelId: enabled ? "channel-ark" : null, channelName: enabled ? "客户A方舟" : null, upstreamModel: "glm-5-2-260617", enabled },
-        { model: "gpt-image-2", displayName: "GPT Image 2", provider: "maxmodel", providers: data.modeltop ? ["maxmodel", "modeltop"] : ["maxmodel"], upstreamModels: { maxmodel: "gpt-image-2", modeltop: "gpt-image-2" }, modality: "image", channelId: null, upstreamModel: "gpt-image-2", enabled: false },
+        { model: "glm-5.2", displayName: "GLM 5.2", provider: "volcengine_ark", manufacturer: "zhipu", providers: ["volcengine_ark"], modality: "text", channelId: "channel-ark", channelName: "客户A方舟", version: 1, channels: [{channelId:"channel-ark",name:"客户A方舟",provider:"volcengine_ark",status:"active",weight:1,primary:true}], upstreamModel: "glm-5-2-260617", enabled },
+        { model: "gpt-image-2", displayName: "GPT Image 2", provider: "maxmodel", manufacturer: "openai", channels: [], version: 0, providers: data.modeltop ? ["maxmodel", "modeltop"] : ["maxmodel"], upstreamModels: { maxmodel: "gpt-image-2", modeltop: "gpt-image-2" }, modality: "image", channelId: null, upstreamModel: "gpt-image-2", enabled: false },
       ] });
     }
     if (url.pathname === "/api/internal/inference/usage") return jsonResponse({ usage: [{ id: "usage-1", projectName: "customer_a", apiKeyId: "key-a", model: "glm-5.2", provider: "volcengine_ark", status: "succeeded", inputTokens: 10, outputTokens: 20, generatedImages: null, videoSeconds: null, createdAt: "2026-09-02 08:00:00" }] });
@@ -823,7 +827,7 @@ describe("内部控制台", () => {
     const catalogSection = screen.getByRole("heading", { name: "项目模型绑定" }).closest("section");
     expect(catalogSection).not.toBeNull();
     expect(within(catalogSection!).queryByText("全局价格")).not.toBeInTheDocument();
-    await user.click(within(catalogSection!).getByRole("button", { name: "MaxModel" }));
+    await user.click(within(catalogSection!).getByRole("button", { name: "OpenAI" }));
     expect(within(catalogSection!).getAllByText("gpt-image-2").length).toBeGreaterThan(0);
     await user.clear(within(catalogSection!).getByRole("textbox", { name: "搜索项目模型" }));
     await user.type(within(catalogSection!).getByRole("textbox", { name: "搜索项目模型" }), "GLM");
@@ -831,15 +835,12 @@ describe("内部控制台", () => {
     await user.click(within(catalogSection!).getAllByRole("button", { name: "全部" })[0]);
     expect(within(catalogSection!).getAllByText("glm-5.2").length).toBeGreaterThan(0);
 
-    expect(screen.queryByRole("button", { name: "保存绑定" })).not.toBeInTheDocument();
     const glmSwitch = within(catalogSection!).getByRole("checkbox", { name: "启用GLM 5.2" });
     await user.click(glmSwitch);
-    await waitFor(() => expect(calls.filter((call) => call.path === "/api/internal/project/customer_a/models" && call.init?.method === "PUT")).toHaveLength(1));
-    await user.click(within(catalogSection!).getByRole("checkbox", { name: "启用GLM 5.2" }));
-    await waitFor(() => expect(calls.filter((call) => call.path === "/api/internal/project/customer_a/models" && call.init?.method === "PUT")).toHaveLength(2));
-    const modelCall = calls.filter((call) => call.path === "/api/internal/project/customer_a/models" && call.init?.method === "PUT").at(-1);
+    await waitFor(() => expect(calls.some((call) => call.path === "/api/internal/project/customer_a/models/glm-5.2/channels" && call.init?.method === "PUT")).toBe(true));
+    const modelCall = calls.find((call) => call.path === "/api/internal/project/customer_a/models/glm-5.2/channels" && call.init?.method === "PUT");
     expect(new Headers(modelCall?.init?.headers).get("x-csrf-token")).toBe("csrf-test");
-    expect(JSON.parse(String(modelCall?.init?.body)).bindings).toEqual([{ model: "glm-5.2", channelId: "channel-ark", upstreamModel: "glm-5-2-260617", enabled: true }]);
+    expect(JSON.parse(String(modelCall?.init?.body))).toEqual({version:1,enabled:false,channels:[{channelId:"channel-ark",weight:1,primary:true}]});
   });
 
   it("普通管理员通过独立只读页面查看完整模型价格", async () => {
@@ -866,13 +867,11 @@ describe("内部控制台", () => {
     const user = await login();
     await user.click(screen.getByRole("button", { name: "项目模型" }));
     await screen.findByRole("heading", { name: "项目模型绑定" });
-    const channel = await screen.findByLabelText("GPT Image 2渠道");
-    expect(within(channel).getByRole("option", { name: "客户A ModelTop" })).toBeInTheDocument();
-    expect(within(channel).getByRole("option", { name: "客户A MaxModel" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "配置GPT Image 2渠道" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByLabelText("添加客户A ModelTop")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("添加客户A MaxModel")).toBeInTheDocument();
     expect(document.querySelectorAll('[data-model="gpt-image-2"]')).toHaveLength(1);
-    await user.selectOptions(channel, "channel-modeltop");
-    expect(channel).toHaveValue("channel-modeltop");
-    expect(within(channel.closest("article")!).getByText("ModelTop")).toBeInTheDocument();
   });
 
   it.each(["byteplus_modelark", "modeltop"])("超级管理员创建%s渠道时使用独立Key且无需重复填写项目", async (provider) => {

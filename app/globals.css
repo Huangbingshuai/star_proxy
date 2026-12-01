@@ -698,6 +698,21 @@ label > small { color: #8b908a; font-size: 10px; font-weight: 400; line-height: 
 .relayModelTableRow.disabled .relayFixedModel { opacity: .62; }
 .relayModelTableRow .relaySwitch { justify-items: start; }
 .relayModelTableRow.enabled .relaySwitch em { color: var(--coral-dark); }
+.channelGroupModal { width: min(720px, 100%); }
+.channelGroupBody { padding: 20px 22px; max-height: 65vh; overflow-y: auto; }
+.channelGroupNotice { padding: 12px; border: 1px solid #f1dfcf; border-radius: 10px; background: #fff8f0; color: #865941; font-size: 12px; line-height: 1.6; }
+.channelGroupRow { display: grid; grid-template-columns: minmax(180px, 1fr) 100px 100px; align-items: center; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.channelGroupRow label { min-width: 0; }
+.channelGroupRow label small { display: block; margin: 5px 0 0 22px; }
+.channelGroupRow input[type=number] { width: 80px; margin-left: 5px; padding: 7px; border: 1px solid var(--line); border-radius: 8px; }
+.channelGroupRow input[type=radio], .channelGroupRow input[type=checkbox] { accent-color: var(--coral); }
+.channelGroupFooter { display: flex; justify-content: flex-end; gap: 8px; padding: 16px 22px; border-top: 1px solid var(--line); }
+.providerProjectFilter { padding: 14px 18px 0; color: var(--muted); font-size: 12px; }
+.providerProjectFilter select { margin-left: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.providerSupportedModels { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 0 12px; color: var(--muted); font-size: 12px; }
+.channelSupportedRow { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.channelSupportedRow span { color: var(--muted); }
+@media (max-width: 600px) { .channelGroupRow { grid-template-columns: 1fr; gap: 8px; } }
 
 .relayFilters { display: flex; gap: 9px; padding: 14px 16px 0; }
 .relayFilters select, .relayFilters input { max-width: 260px; }

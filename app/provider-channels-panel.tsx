@@ -27,6 +27,8 @@ type Provider =
   | "aliyun_bailian"
   | "minimax";
 type ProjectOption = { name: string; displayName: string };
+type ChannelModel = { id: string; displayName: string; manufacturer?: string | null; provider: string; providers?: string[] };
+const manufacturerLabels: Record<string, string> = { bytedance: "字节跳动", deepseek: "DeepSeek", zhipu: "智谱", openai: "OpenAI", tencent: "腾讯", alibaba: "阿里巴巴", minimax: "MiniMax" };
 type Channel = {
   id: string;
   projectName: string;
@@ -132,6 +134,9 @@ export default function ProviderChannelsPanel({
 }) {
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
+  const [catalog, setCatalog] = useState<ChannelModel[]>([]);
+  const [projectFilter, setProjectFilter] = useState("");
+  const [catalogChannel, setCatalogChannel] = useState<Channel | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -163,13 +168,15 @@ export default function ProviderChannelsPanel({
     setLoading(true);
     setError("");
     try {
-      const [projectData, channelData] = await Promise.all([
+      const [projectData, channelData, catalogData] = await Promise.all([
         adminApi("/api/internal/provider/projects"),
         adminApi("/api/internal/provider/channels"),
+        adminApi("/api/internal/model/catalog"),
       ]);
       const nextProjects = (projectData.projects ?? []) as ProjectOption[];
       setProjects(nextProjects);
       setChannels((channelData.channels ?? []) as Channel[]);
+      setCatalog((catalogData.models ?? []) as ChannelModel[]);
       setForm((current) => ({
         ...current,
         projectName: current.projectName || nextProjects[0]?.name || "",
@@ -362,7 +369,7 @@ export default function ProviderChannelsPanel({
         <div>
           <h3>供应商渠道</h3>
           <p>
-            凭证按客户项目加密保存；业务管理员只能绑定渠道，不能读取或修改凭证。
+            渠道按客户项目保存凭证；接入类型与模型厂商独立，业务管理员负责模型渠道组。
           </p>
         </div>
         <div className="panelHeadActions">
@@ -386,8 +393,9 @@ export default function ProviderChannelsPanel({
         </div>
       )}
       {notice && <div className="note" role="status"><CheckCircle2 size={15} aria-hidden="true" /> {notice}</div>}
+      <div className="providerProjectFilter"><label>客户项目 <select aria-label="筛选渠道所属项目" value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}><option value="">全部项目</option>{projects.map((project) => <option key={project.name} value={project.name}>{project.displayName}</option>)}</select></label></div>
       <div className="providerChannelGrid">
-        {channels.map((channel) => (
+        {channels.filter((channel) => !projectFilter || channel.projectName === projectFilter).map((channel) => (
           <article className="providerChannelCard" key={channel.id}>
             <header>
               <span>
@@ -447,6 +455,7 @@ export default function ProviderChannelsPanel({
                 </dd>
               </div>
             </dl>
+            <div className="providerSupportedModels"><span>接入类型可支持 {catalog.filter((model) => (model.providers ?? [model.provider]).includes(channel.provider)).length} 个目录模型</span><button type="button" className="secondary" aria-label={`查看${channel.name}支持的模型`} onClick={() => setCatalogChannel(channel)}>查看模型</button></div>
             {channel.lastTestError && (
               <p className="providerTestError">{channel.lastTestError}</p>
             )}
@@ -489,12 +498,14 @@ export default function ProviderChannelsPanel({
             </footer>
           </article>
         ))}
-        {!loading && channels.length === 0 && (
+        {!loading && channels.filter((channel) => !projectFilter || channel.projectName === projectFilter).length === 0 && (
           <div className="emptyRow">
             尚未创建供应商渠道。新功能默认关闭时，这里保持为空且不影响旧接口。
           </div>
         )}
       </div>
+
+      {catalogChannel && <div className="modalBackdrop"><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-supported-title"><header><h2 id="channel-supported-title">{catalogChannel.name} · 支持的模型</h2><button type="button" aria-label="关闭" onClick={() => setCatalogChannel(null)}>×</button></header><div className="channelGroupBody"><p className="muted">目录按模型厂商展示；具体账号能否访问仍取决于上游授权。</p>{catalog.filter((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)).map((model) => <div className="channelSupportedRow" key={model.id}><b>{model.id}</b><span>{manufacturerLabels[model.manufacturer || ""] || "未分类"}</span></div>)}{!catalog.some((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)) && <p className="emptyRow">暂无已验证支持的目录模型。</p>}</div></section></div>}
 
       {showCreate && (
         <div className="modalBackdrop">

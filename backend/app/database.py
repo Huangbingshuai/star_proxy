@@ -490,6 +490,8 @@ CREATE TABLE IF NOT EXISTS project_model_bindings (
     enabled INTEGER NOT NULL DEFAULT 1,
     updated_by TEXT,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    version INTEGER NOT NULL DEFAULT 1,
+    group_managed INTEGER NOT NULL DEFAULT 0 CHECK(group_managed IN (0,1)),
     PRIMARY KEY(project_name, model_alias),
     FOREIGN KEY(project_name) REFERENCES projects(name) ON DELETE CASCADE,
     FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT,
@@ -505,6 +507,18 @@ CREATE TABLE IF NOT EXISTS api_key_model_permissions (
     FOREIGN KEY(api_key_id) REFERENCES api_keys(id) ON DELETE CASCADE,
     FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS project_model_channels (
+    project_name TEXT NOT NULL,
+    model_alias TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    weight INTEGER NOT NULL DEFAULT 1 CHECK(weight BETWEEN 1 AND 10000),
+    is_primary INTEGER NOT NULL DEFAULT 0 CHECK(is_primary IN (0,1)),
+    PRIMARY KEY(project_name,model_alias,channel_id),
+    FOREIGN KEY(project_name,model_alias) REFERENCES project_model_bindings(project_name,model_alias) ON UPDATE CASCADE ON DELETE CASCADE,
+    FOREIGN KEY(channel_id) REFERENCES provider_channels(id) ON DELETE RESTRICT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_project_model_channels_primary
+    ON project_model_channels(project_name,model_alias) WHERE is_primary=1;
 CREATE TABLE IF NOT EXISTS inference_tasks (
     id TEXT PRIMARY KEY,
     api_key_id TEXT NOT NULL,
@@ -1011,6 +1025,13 @@ class Database:
             model_catalog_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(model_catalog)").fetchall()
             }
+            binding_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(project_model_bindings)").fetchall()
+            }
+            if "version" not in binding_columns:
+                connection.execute("ALTER TABLE project_model_bindings ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
+            if "group_managed" not in binding_columns:
+                connection.execute("ALTER TABLE project_model_bindings ADD COLUMN group_managed INTEGER NOT NULL DEFAULT 0 CHECK(group_managed IN (0,1))")
             if model_catalog_columns and "upstream_model" not in model_catalog_columns:
                 connection.execute(
                     "ALTER TABLE model_catalog ADD COLUMN upstream_model TEXT NOT NULL DEFAULT ''"
@@ -1161,6 +1182,15 @@ class Database:
                         (canonical_alias, legacy_alias),
                     )
                 connection.execute("DELETE FROM model_catalog WHERE alias=?", (legacy_alias,))
+            group_migration = "project-model-channel-groups-v1"
+            if not connection.execute("SELECT 1 FROM app_migrations WHERE id=?", (group_migration,)).fetchone():
+                connection.execute(
+                    "INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight,is_primary) "
+                    "SELECT b.project_name,b.model_alias,b.channel_id,1,1 FROM project_model_bindings b "
+                    "WHERE NOT EXISTS (SELECT 1 FROM project_model_channels g "
+                    "WHERE g.project_name=b.project_name AND g.model_alias=b.model_alias)"
+                )
+                connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (group_migration,))
             official_rate_migration = f"official-volcengine-rates-{VOLCENGINE_RATE_VERSION}"
             if not connection.execute(
                 "SELECT 1 FROM app_migrations WHERE id=?", (official_rate_migration,)

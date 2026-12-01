@@ -1847,3 +1847,143 @@ def test_super_admin_channel_creation_requires_reauth_totp_and_audit_redacts_sec
     assert audit["actor"] == "provider-owner"
     assert secret not in audit["after_json"]
     assert secret not in dump
+
+
+def test_catalog_separates_model_manufacturer_from_channel_adapter(tmp_path: Path) -> None:
+    with relay_client(tmp_path) as client:
+        catalog = {model["id"]: model for model in client.app.state.provider_relay.catalog()}
+        assert catalog["deepseek-v4-flash"]["manufacturer"] == "deepseek"
+        assert catalog["deepseek-v4-flash"]["provider"] == "volcengine_ark"
+        assert catalog["glm-5.2"]["manufacturer"] == "zhipu"
+        assert catalog["dreamina-seedance-2.5"]["manufacturer"] == "bytedance"
+        assert catalog["dreamina-seedance-2.5"]["providers"] == ["byteplus_modelark", "modeltop"]
+        assert catalog["gpt-image-2"]["manufacturer"] == "openai"
+        assert catalog["vega-1.0-pro"]["manufacturer"] == "tencent"
+        assert catalog["glm-5.2"]["upstreamModel"] == "glm-5-2-260617"
+        assert catalog["glm-5.2"]["capabilities"]["chat"] is True
+
+
+def test_legacy_binding_migrates_to_channel_group_once(tmp_path: Path) -> None:
+    path = tmp_path / "channel-group-migration.db"
+    db = Database(path)
+    db.initialize()
+    with db.connect() as connection:
+        connection.execute("DROP TABLE project_model_channels")
+        connection.execute("DROP TABLE project_model_bindings")
+        connection.execute("CREATE TABLE project_model_bindings (project_name TEXT NOT NULL, model_alias TEXT NOT NULL, channel_id TEXT NOT NULL, upstream_model TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, updated_by TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(project_name,model_alias), FOREIGN KEY(project_name) REFERENCES projects(name) ON DELETE CASCADE, FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT, FOREIGN KEY(channel_id) REFERENCES provider_channels(id) ON DELETE RESTRICT)")
+        connection.execute("INSERT INTO projects(name,display_name) VALUES ('p','Project')")
+        connection.execute("INSERT INTO provider_channels(id,project_name,name,provider) VALUES ('c','p','Channel','volcengine_ark')")
+        connection.execute("INSERT INTO project_model_bindings(project_name,model_alias,channel_id,upstream_model,enabled) VALUES ('p','glm-5.2','c','glm-5-2-260617',1)")
+        connection.execute("INSERT INTO api_keys(id,name,key_prefix,key_hash,project_name) VALUES ('k','Key','prefix','hash','p')")
+        connection.execute("INSERT INTO provider_credentials(id,channel_id,secret_ciphertext,secret_hint) VALUES ('cred','c','encrypted','****')")
+        connection.execute("INSERT INTO inference_tasks(id,api_key_id,project_name,model_alias,channel_id,credential_id,upstream_model,operation,status,request_hash,created_at) VALUES ('t','k','p','glm-5.2','c','cred','glm-5-2-260617','video','succeeded','hash',1)")
+        connection.execute("INSERT INTO inference_usage(id,request_id,task_id,api_key_id,project_name,model_alias,channel_id,status) VALUES ('u','r','t','k','p','glm-5.2','c','succeeded')")
+        connection.execute("INSERT INTO billing_statements(id,statement_number,project_name,billing_month,status,total_micros) VALUES ('b','statement','p','2026-01','confirmed',42)")
+        connection.execute("DELETE FROM app_migrations WHERE id='project-model-channel-groups-v1'")
+    db.initialize()
+    with db.connect() as connection:
+        assert tuple(connection.execute("SELECT channel_id,credential_id,upstream_model FROM inference_tasks WHERE id='t'").fetchone()) == ('c','cred','glm-5-2-260617')
+        assert connection.execute("SELECT channel_id FROM inference_usage WHERE id='u'").fetchone()[0] == 'c'
+        assert connection.execute("SELECT total_micros FROM billing_statements WHERE id='b'").fetchone()[0] == 42
+        row = connection.execute("SELECT channel_id,weight,is_primary FROM project_model_channels WHERE project_name='p' AND model_alias='glm-5.2'").fetchone()
+        assert tuple(row) == ('c', 1, 1)
+        connection.execute("UPDATE project_model_channels SET weight=37 WHERE project_name='p' AND model_alias='glm-5.2'")
+    db.initialize()
+    with db.connect() as connection:
+        assert connection.execute("SELECT weight FROM project_model_channels WHERE project_name='p' AND model_alias='glm-5.2'").fetchone()[0] == 37
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_channel_group_migration_failure_rolls_back_marker_and_rows(tmp_path: Path) -> None:
+    db = Database(tmp_path / 'migration-rollback.db')
+    db.initialize()
+    with db.connect() as connection:
+        connection.execute("INSERT INTO projects(name,display_name) VALUES ('p','Project')")
+        connection.execute("INSERT INTO provider_channels(id,project_name,name,provider) VALUES ('c','p','Channel','volcengine_ark')")
+        connection.execute("INSERT INTO project_model_bindings(project_name,model_alias,channel_id,upstream_model) VALUES ('p','glm-5.2','c','glm-5-2-260617')")
+        connection.execute("CREATE TRIGGER fail_group_migration BEFORE INSERT ON project_model_channels BEGIN SELECT RAISE(ABORT, 'forced migration failure'); END")
+        connection.execute("DELETE FROM app_migrations WHERE id='project-model-channel-groups-v1'")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.initialize()
+    with db.connect() as connection:
+        assert connection.execute("SELECT 1 FROM app_migrations WHERE id='project-model-channel-groups-v1'").fetchone() is None
+        assert connection.execute("SELECT COUNT(*) FROM project_model_channels").fetchone()[0] == 0
+        assert connection.execute("SELECT channel_id FROM project_model_bindings WHERE project_name='p'").fetchone()[0] == 'c'
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_channel_group_update_is_atomic_project_scoped_and_versioned(tmp_path: Path) -> None:
+    with relay_client(tmp_path) as client:
+        create_project(client, 'group-a')
+        create_project(client, 'group-b')
+        relay = client.app.state.provider_relay
+        def channel(project, name):
+            return relay.create_channel(project_name=project, name=name, provider='volcengine_ark', config={}, secret='secret-abcdefgh', actor_id='owner')['id']
+        first, second, foreign = channel('group-a', 'first'), channel('group-a', 'second'), channel('group-b', 'foreign')
+        members = [{'channelId': first, 'weight': 70, 'primary': True}, {'channelId': second, 'weight': 30, 'primary': False}]
+        result = relay.set_model_channel_group('group-a', 'glm-5.2', members, True, 0, 'admin')
+        assert result['version'] == 1
+        assert result['channelId'] == first
+        assert [(m['channelId'], m['weight'], m['primary']) for m in result['channels']] == [(first, 70, True), (second, 30, False)]
+        with pytest.raises(ApiError) as stale:
+            relay.set_model_channel_group('group-a', 'glm-5.2', members, True, 0, 'admin')
+        assert stale.value.status_code == 409
+        with pytest.raises(ApiError):
+            relay.set_model_channel_group('group-a', 'glm-5.2', [{'channelId': foreign, 'weight': 1, 'primary': True}], True, 1, 'admin')
+        with pytest.raises(ApiError):
+            relay.set_project_models('group-a', [], 'admin')
+        with pytest.raises(ApiError):
+            relay.delete_channel(second)
+        for invalid in (
+            [members[0], members[0]],
+            [{'channelId': first, 'weight': 0, 'primary': True}],
+            [{'channelId': first, 'weight': 1, 'primary': False}],
+            [{'channelId': first, 'weight': 1, 'primary': True}, {'channelId': second, 'weight': 1, 'primary': True}],
+        ):
+            with pytest.raises(ApiError):
+                relay.set_model_channel_group('group-a', 'glm-5.2', invalid, True, 1, 'admin')
+        current = next(m for m in relay.project_models('group-a') if m['model'] == 'glm-5.2')
+        assert current['version'] == 1
+        assert len(current['channels']) == 2
+
+
+def test_channel_group_api_rejects_stale_and_invalid_updates(tmp_path: Path) -> None:
+    with relay_client(tmp_path) as client:
+        create_project(client, 'api-group')
+        relay = client.app.state.provider_relay
+        channel = relay.create_channel(project_name='api-group', name='ark', provider='volcengine_ark', config={}, secret='secret-abcdefgh', actor_id='owner')
+        url = '/api/internal/project/api-group/models/glm-5.2/channels'
+        payload = {'version': 0, 'enabled': True, 'channels': [{'channelId': channel['id'], 'weight': 5, 'primary': True}]}
+        response = client.put(url, headers=ADMIN_HEADERS, json=payload)
+        assert response.status_code == 200
+        assert response.json()['model']['channels'][0]['weight'] == 5
+        assert client.put(url, headers=ADMIN_HEADERS, json=payload).status_code == 409
+        payload['version'] = 1
+        payload['channels'][0]['weight'] = 0
+        assert client.put(url, headers=ADMIN_HEADERS, json=payload).status_code == 422
+
+
+def test_primary_channel_controls_discovery_pricing_and_unavailable_routing(tmp_path: Path) -> None:
+    with relay_client(tmp_path) as client:
+        _, key, first = provision(client, provider='byteplus_modelark', alias='dreamina-seedance-2.5', upstream_model='dreamina-seedance-2-5-260628')
+        relay = client.app.state.provider_relay
+        second = relay.create_channel(project_name='relay_project', name='modeltop', provider='modeltop', config={}, secret='secret-modeltop-abcdefgh', actor_id='owner')
+        members = [{'channelId': first['id'], 'weight': 999, 'primary': False}, {'channelId': second['id'], 'weight': 1, 'primary': True}]
+        relay.set_model_channel_group('relay_project', 'dreamina-seedance-2.5', members, True, 1, 'admin')
+        headers = {'Authorization': f'Bearer {key}'}
+        models = client.get('/v1/models', headers=headers).json()['data']
+        model = next(m for m in models if m['id'] == 'dreamina-seedance-2.5')
+        assert model['provider'] == 'modeltop'
+        assert model['manufacturer'] == 'bytedance'
+        assert model['capabilities']['cancelSupported'] is False
+        price = client.get('/v1/pricing', headers=headers, params={'model': 'dreamina-seedance-2.5'}).json()['data'][0]
+        assert price['provider'] == 'modeltop'
+        relay.set_channel_status(second['id'], False)
+        assert not any(m['id'] == 'dreamina-seedance-2.5' for m in client.get('/v1/models', headers=headers).json()['data'])
+        denied = client.post('/api/v3/contents/generations/tasks', headers=headers, json={'model': 'dreamina-seedance-2.5', 'content': [{'type': 'text', 'text': 'test'}]})
+        assert denied.status_code == 403
+        assert denied.json()['error']['code'] == 'model_not_allowed'
+        relay.set_channel_status(second['id'], True)
+        with client.app.state.database.connect() as connection:
+            connection.execute("UPDATE provider_credentials SET status='retired' WHERE channel_id=?", (second['id'],))
+        assert client.post('/api/v3/contents/generations/tasks', headers=headers, json={'model': 'dreamina-seedance-2.5', 'content': [{'type': 'text', 'text': 'test'}]}).status_code == 403

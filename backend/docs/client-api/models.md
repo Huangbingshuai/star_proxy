@@ -9,7 +9,7 @@ curl "$BASE_URL/v1/models" \
   -H "Authorization: Bearer $API_KEY"
 ```
 
-只返回当前项目已启用且渠道可用的模型。同一项目的有效业务 Key 共享模型授权；任务访问仍按创建任务的 Key 隔离。请求中的 `model` 必须原样使用返回的 `id`，不能拼接版本号或真实上游模型 ID。
+只返回当前项目已启用且主渠道可用的模型。响应中的 `manufacturer` 表示模型厂商，`provider` 表示当前主渠道的接入类型；`capabilities` 反映该渠道的能力。同一项目的有效业务 Key 共享模型授权；任务访问仍按创建任务的 Key 隔离。请求中的 `model` 必须原样使用返回的 `id`，不能拼接版本号或真实上游模型 ID。
 
 响应示例：
 
@@ -22,6 +22,8 @@ curl "$BASE_URL/v1/models" \
       "object": "model",
       "created": 0,
       "owned_by": "richbest",
+      "manufacturer": "bytedance",
+      "provider": "volcengine_ark",
       "display_name": "Doubao Seed 2.0 Lite",
       "modality": "text",
       "capabilities": {
@@ -105,7 +107,7 @@ curl "$BASE_URL/v1/models" \
 
 每个“查看接口”包含该模型的请求、参数、示例与结果；无需先猜测应使用哪类接口。
 
-左侧按供应商分组，再选择模型。`gpt-image-2` 同时出现在 MaxModel 和 ModelTop 下；四个标准 `dreamina-seedance-*` 型号同时出现在 BytePlus 和 ModelTop 下。它们的公开路径及模型别名相同，但数量限制、参数、结果格式或取消能力可能不同，请按当前项目的 `provider` 阅读。`-filter-off` 型号只列在 ModelTop 下。Vega独立列在“Vega（腾讯云点播）”下。
+左侧按模型厂商分组，再选择标注接入类型的模型文档。同名模型的渠道版本可能有不同参数、结果格式、取消能力和价格；请按 `/v1/models` 的 `provider` 选择对应版本。项目模型可配置多个渠道和权重，当前仅主渠道处理新请求，权重不参与分流，主渠道不可用不会自动切换。
 
 ## 查询模型价格
 
@@ -188,7 +190,7 @@ curl "$BASE_URL/v1/pricing?model=glm-5.2" \
 |---|---|---|
 | `id` | string | 请求模型接口时使用的公开模型名称 |
 | `display_name` | string | 用于界面展示的模型名称 |
-| `provider` | string | 模型供应商标识 |
+| `provider` | string | 当前主渠道接入类型标识 |
 | `modality` | string | `text`、`image`、`video`、`embedding` 或 `audio` |
 | `configured` | boolean | 是否已有可用价格；为 `false` 时 `prices` 为空且不代表免费 |
 | `prices[].metric` | string | 计价指标，例如输入、缓存输入、输出、图片、视频时长、字符或音频时长 |

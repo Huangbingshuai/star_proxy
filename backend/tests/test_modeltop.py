@@ -14,7 +14,7 @@ from app.errors import ApiError
 from app.modeltop import (MODELTOP_FX, MODELTOP_IMAGE_IDS, MODELTOP_MODEL_CATALOG,
                           MODELTOP_RATES, MODELTOP_VIDEO_IDS, image_token_measurements, modeltop_cny, modeltop_alias)
 from app.security import ApiPrincipal
-from conftest import create_key, create_project
+from conftest import ADMIN_HEADERS, create_key, create_project
 from test_provider_relay import provision, relay_client
 from test_billing import SUPER_ACTOR
 
@@ -312,3 +312,58 @@ def test_price_rule_validation(prices):
 def test_existing_embedding_audio_price_forms_remain_compatible(model,prices,metric):
     assert BillingManager._rate_rows(model,prices)[0][0]==metric
     assert BillingManager._editable_rule_templates(model)[0]["metric"]==metric
+
+
+def test_idempotent_video_replay_survives_primary_channel_switch(tmp_path):
+    calls = []
+    def handler(request):
+        calls.append(request)
+        assert request.headers['authorization'] == 'Bearer secret-modeltop-abcdefgh'
+        if request.method == 'POST':
+            return httpx.Response(200, json={'id': 'upstream-pinned'})
+        return httpx.Response(200, json={'status': 'succeeded', 'duration': 4, 'resolution': '4k', 'content': {'video_url': 'https://example.com/video.mp4'}, 'usage': {'completion_tokens': 40000}})
+    with relay_client(tmp_path) as client:
+        _, key, original = provision(client, provider='modeltop', alias='dreamina-seedance-2.0', upstream_model='ignored')
+        relay = client.app.state.provider_relay
+        relay.transport = httpx.MockTransport(handler)
+        headers = {'Authorization': 'Bearer ' + key, 'Idempotency-Key': 'switch-replay'}
+        payload = {'model': 'dreamina-seedance-2.0', 'duration': 4, 'resolution': '4k', 'content': [{'type': 'text', 'text': 'test'}]}
+        first = client.post(TASKS, headers=headers, json=payload)
+        assert first.status_code == 200, first.text
+        secondary = relay.create_channel(project_name='relay_project', name='byteplus', provider='byteplus_modelark', config={}, secret='byteplus-secret', actor_id='owner')
+        group = client.put('/api/internal/project/relay_project/models/dreamina-seedance-2.0/channels', headers=ADMIN_HEADERS, json={'version': 1, 'enabled': True, 'channels': [{'channelId': original['id'], 'weight': 1, 'primary': False}, {'channelId': secondary['id'], 'weight': 1, 'primary': True}]})
+        assert group.status_code == 200, group.text
+        relay.database.initialize()
+        configured = client.get('/api/internal/project/relay_project/models', headers=ADMIN_HEADERS).json()['models']
+        assert next(model for model in configured if model['model'] == 'dreamina-seedance-2.0')['channelId'] == secondary['id']
+        assert client.get('/v1/pricing', params={'model': 'dreamina-seedance-2.0'}, headers=headers).json()['data'][0]['provider'] == 'byteplus_modelark'
+        relay.rotate_channel_secret(original['id'], 'rotated-secret-modeltop', 'owner')
+        repeated = client.post(TASKS, headers=headers, json=payload)
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json() == first.json()
+        _, another_key = create_key(client, 'relay_project', 'another-key')
+        assert any(m['id'] == 'dreamina-seedance-2.0' for m in client.get('/v1/models', headers={'Authorization': 'Bearer ' + another_key}).json()['data'])
+        assert client.get(TASKS + '/' + first.json()['id'], headers={'Authorization': 'Bearer ' + another_key}).status_code == 404
+        assert client.get(TASKS + '/' + first.json()['id'], headers=headers).status_code == 200
+        assert len(calls) == 2 and all(request.url.host == 'modeltop.ai' for request in calls)
+
+
+def test_idempotent_image_replay_survives_channel_capability_change(tmp_path):
+    calls = []
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={'created': 1, 'data': [{'b64_json': 'aW1hZ2U='}, {'b64_json': 'aW1hZ2U='}]})
+    with relay_client(tmp_path) as client:
+        _, key, original = provision(client, provider='modeltop', alias='gpt-image-2', upstream_model='ignored')
+        relay = client.app.state.provider_relay
+        relay.transport = httpx.MockTransport(handler)
+        headers = {'Authorization': 'Bearer ' + key, 'Idempotency-Key': 'image-switch'}
+        payload = {'model': 'gpt-image-2', 'prompt': 'test', 'n': 2, 'response_format': 'b64_json'}
+        first = client.post('/v1/images/generations', headers=headers, json=payload)
+        assert first.status_code == 200, first.text
+        second = relay.create_channel(project_name='relay_project', name='maxmodel', provider='maxmodel', config={}, secret='maxmodel-secret', actor_id='owner')
+        relay.set_model_channel_group('relay_project', 'gpt-image-2', [{'channelId': original['id'], 'weight': 1, 'primary': False}, {'channelId': second['id'], 'weight': 1, 'primary': True}], True, 1, 'admin')
+        repeated = client.post('/v1/images/generations', headers=headers, json=payload)
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json() == first.json()
+        assert len(calls) == 1

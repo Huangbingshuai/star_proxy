@@ -74,6 +74,7 @@ const PROVIDER_ICON_KEYS: Record<string, ModelIconKey> = {
   deepseek: "deepseek",
   aliyun_bailian: "bailian",
   alibaba_cloud: "alibabaCloud",
+  alibaba: "alibabaCloud",
   zhipu: "zhipu",
   volcengine_ark: "volcengine",
   byteplus_modelark: "doubao",

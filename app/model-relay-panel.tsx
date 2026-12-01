@@ -49,13 +49,18 @@ type ProjectModel = {
   model: string;
   displayName: string;
   provider: string;
+  manufacturer?: string | null;
+  version?: number;
+  channels?: GroupChannel[];
   providers?: string[];
   upstreamModels?: Record<string, string>;
   modality: string;
   channelId?: string | null;
+  channelName?: string | null;
   upstreamModel?: string | null;
   enabled: boolean;
 };
+type GroupChannel = { channelId: string; name: string; provider: string; status: string; weight: number; primary: boolean };
 type Usage = {
   id: string;
   projectName: string;
@@ -91,6 +96,7 @@ const providerLabel: Record<string, string> = {
   aliyun_bailian: "阿里百炼",
   minimax: "MiniMax",
 };
+const manufacturerLabel: Record<string, string> = { bytedance: "字节跳动", deepseek: "DeepSeek", zhipu: "智谱", openai: "OpenAI", tencent: "腾讯", alibaba: "阿里巴巴", minimax: "MiniMax" };
 const modalityLabel: Record<string, string> = {
   text: "文本",
   image: "图片",
@@ -153,6 +159,9 @@ export default function ModelRelayPanel({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [editingModel, setEditingModel] = useState<ProjectModel | null>(null);
+  const [draftChannels, setDraftChannels] = useState<GroupChannel[]>([]);
+  const [dialogError, setDialogError] = useState("");
 
   const activeProjectName = projects.some((item) => item.name === projectName)
     ? projectName
@@ -165,7 +174,7 @@ export default function ModelRelayPanel({
   const filteredModels = useMemo(() => {
     const needle = catalogSearch.trim().toLowerCase();
     return models.filter((model) => {
-      if (catalogProvider && !(model.providers ?? [model.provider]).includes(catalogProvider)) return false;
+      if (catalogProvider && (model.manufacturer || model.provider) !== catalogProvider) return false;
       if (catalogModality && model.modality !== catalogModality) return false;
       return (
         !needle ||
@@ -231,70 +240,37 @@ export default function ModelRelayPanel({
     return () => window.clearTimeout(timer);
   }, [loadProject]);
 
-  async function persistProjectModels(
-    alias: string,
-    nextModels: ProjectModel[],
-    previousModels: ProjectModel[],
-  ) {
-    setModels(nextModels);
-    setBusy(`project-model:${alias}`);
+  function openChannelEditor(model: ProjectModel) {
+    setDialogError("");
+    setDraftChannels((model.channels ?? []).map((item) => ({ ...item })));
+    setEditingModel(model);
+  }
+
+  async function saveGroup(model: ProjectModel, group: GroupChannel[], enabled: boolean) {
+    setBusy(`project-model:${model.model}`);
     setError("");
-    setMessage("");
+    setDialogError("");
     try {
-      const bindings = nextModels
-        .filter((item) => item.enabled)
-        .map((item) => ({
-          model: item.model,
-          channelId: item.channelId,
-          upstreamModel: item.upstreamModel,
-          enabled: true,
-        }));
-      const data = await adminApi(
-        `/api/internal/project/${encodeURIComponent(activeProjectName)}/models`,
-        { method: "PUT", body: JSON.stringify({ bindings }) },
-      );
-      if (Array.isArray(data.models)) setModels(data.models as ProjectModel[]);
-      const changed = nextModels.find((item) => item.model === alias);
-      setMessage(
-        changed?.enabled ? `${alias} 已启用并立即生效` : `${alias} 已停用`,
-      );
+      const data = await adminApi(`/api/internal/project/${encodeURIComponent(activeProjectName)}/models/${encodeURIComponent(model.model)}/channels`, {
+        method: "PUT",
+        body: JSON.stringify({ version: model.version ?? 0, enabled, channels: group.map(({channelId, weight, primary}) => ({channelId, weight, primary})) }),
+      });
+      const updated = data.model as ProjectModel;
+      setModels((current) => current.map((item) => item.model === model.model ? updated : item));
+      setEditingModel(null);
+      setMessage(`${model.model} 配置已保存`);
     } catch (caught) {
-      setModels(previousModels);
-      setError(
-        caught instanceof Error ? caught.message : "项目模型状态更新失败",
-      );
+      const detail = caught instanceof Error ? caught.message : "渠道配置保存失败";
+      if (editingModel) setDialogError(detail); else setError(detail);
     } finally {
       setBusy("");
     }
   }
 
-  function changeModelChannel(model: ProjectModel, channelId: string) {
-    const provider = channels.find((channel) => channel.id === channelId)?.provider ?? model.provider;
-    const previousModels = models;
-    const nextModels = models.map((item) =>
-      item.model === model.model ? { ...item, channelId, provider, upstreamModel: item.upstreamModels?.[provider] ?? item.upstreamModel } : item,
-    );
-    setModels(nextModels);
-    if (model.enabled)
-      void persistProjectModels(model.model, nextModels, previousModels);
-  }
-
-  function changeModelEnabled(
-    model: ProjectModel,
-    enabled: boolean,
-    candidates: Channel[],
-  ) {
-    const channelId =
-      model.channelId || (candidates.length === 1 ? candidates[0].id : "");
-    if (enabled && !channelId) {
-      setError("请先为该模型选择供应商渠道");
-      return;
-    }
-    const previousModels = models;
-    const nextModels = models.map((item) =>
-      item.model === model.model ? { ...item, enabled, channelId } : item,
-    );
-    void persistProjectModels(model.model, nextModels, previousModels);
+  function changeModelEnabled(model: ProjectModel, enabled: boolean) {
+    const members = model.channels ?? [];
+    if (!members.length) { openChannelEditor(model); return; }
+    void saveGroup(model, members, enabled);
   }
 
   return (
@@ -326,6 +302,23 @@ export default function ModelRelayPanel({
           </select>
         </label>
       </section>
+      {editingModel && <div className="modalBackdrop"><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-group-title">
+        <header><h2 id="channel-group-title">配置模型渠道 · {editingModel.displayName}</h2><button type="button" aria-label="关闭" onClick={() => setEditingModel(null)}>×</button></header>
+        <div className="channelGroupBody">
+          <p className="channelGroupNotice">当前仅主渠道处理新请求；权重暂不参与分配，主渠道不可用时不会自动切换。</p>
+          {dialogError && <div className="formError" role="alert">{dialogError}</div>}
+          {channels.filter((channel) => (editingModel.providers ?? [editingModel.provider]).includes(channel.provider)).map((channel) => {
+            const member = draftChannels.find((item) => item.channelId === channel.id);
+            return <div className="channelGroupRow" key={channel.id}>
+              <label><input type="checkbox" aria-label={`添加${channel.name}`} checked={!!member} disabled={channel.status !== "active" && !member} onChange={(event) => setDraftChannels((current) => event.target.checked ? [...current, {channelId:channel.id,name:channel.name,provider:channel.provider,status:channel.status,weight:1,primary:current.length === 0}] : current.filter((item) => item.channelId !== channel.id))} /> <b>{channel.name}</b><small>{providerLabel[channel.provider] || channel.provider} · {channel.status === "active" ? "可用" : "不可用"}</small></label>
+              {member && <><label>权重<input aria-label={`${channel.name}权重`} type="number" min="1" max="10000" value={member.weight || ""} onChange={(event) => setDraftChannels((current) => current.map((item) => item.channelId === channel.id ? {...item, weight:Number(event.target.value)} : item))} /></label>
+              <label><input type="radio" aria-label={`${channel.name}设为主渠道`} name="primary-channel" checked={member.primary} onChange={() => setDraftChannels((current) => current.map((item) => ({...item, primary:item.channelId === channel.id})))} /> 主渠道</label></>}
+            </div>;
+          })}
+          {!channels.some((channel) => (editingModel.providers ?? [editingModel.provider]).includes(channel.provider)) && <p className="emptyRow">暂无支持此模型的项目渠道，请联系超级管理员创建。</p>}
+        </div>
+        <footer className="channelGroupFooter"><button type="button" className="secondary" onClick={() => setEditingModel(null)}>取消</button><button type="button" className="primary" disabled={busy === `project-model:${editingModel.model}`} onClick={() => { if (!draftChannels.length || draftChannels.filter((item) => item.primary).length !== 1 || draftChannels.some((item) => !Number.isInteger(item.weight) || item.weight < 1 || item.weight > 10000)) { setDialogError("请选择渠道、指定一个主渠道，并填写 1–10000 的整数权重。"); return; } void saveGroup(editingModel,draftChannels,editingModel.enabled); }}>保存配置</button></footer>
+      </section></div>}
       {error && <div className="errorBanner">{error}</div>}
       {message && (
         <div className="successBanner">
@@ -398,14 +391,14 @@ export default function ModelRelayPanel({
           </div>
         </div>
         <ModelCatalogFilters
-          items={models}
+          items={models.map((model) => ({ ...model, provider: model.manufacturer || model.provider }))}
           provider={catalogProvider}
           modality={catalogModality}
           search={catalogSearch}
           onProviderChange={setCatalogProvider}
           onModalityChange={setCatalogModality}
           onSearchChange={setCatalogSearch}
-          providerLabels={providerLabel}
+          providerLabels={{ ...providerLabel, ...manufacturerLabel }}
           modalityLabels={modalityLabel}
           resultCount={filteredModels.length}
           searchLabel="搜索项目模型"
@@ -414,8 +407,8 @@ export default function ModelRelayPanel({
           <div className="relayModelTableHead">
             <span>模型</span>
             <span>类型</span>
-            <span>供应商渠道</span>
-            <span>固定上游模型</span>
+            <span>渠道组</span>
+            <span>当前主渠道</span>
             <span>状态</span>
           </div>
           {filteredModels.map((model) => {
@@ -443,7 +436,7 @@ export default function ModelRelayPanel({
                   <div className="relayModelIdentity">
                     <b>{model.model}</b>
                     <small>
-                      {providerLabel[model.provider] || model.provider}
+                      {manufacturerLabel[model.manufacturer || ""] || providerLabel[model.provider] || model.provider}
                     </small>
                   </div>
                 </div>
@@ -451,30 +444,15 @@ export default function ModelRelayPanel({
                   <ModelGlyph modality={model.modality} size={13} />
                   {modalityLabel[model.modality] || model.modality}
                 </span>
-                <label className="relayInlineControl">
-                  <select
-                    aria-label={`${model.displayName}渠道`}
-                    disabled={
-                      busy === `project-model:${model.model}` ||
-                      !candidates.length
-                    }
-                    value={model.channelId || ""}
-                    onChange={(event) =>
-                      changeModelChannel(model, event.target.value)
-                    }
-                  >
-                    <option value="">选择渠道</option>
-                    {candidates.map((channel) => (
-                      <option key={channel.id} value={channel.id}>
-                        {channel.name}
-                      </option>
-                    ))}
-                  </select>
+                <div className="relayInlineControl">
+                  <button type="button" className="secondary" aria-label={`配置${model.displayName}渠道`} onClick={() => openChannelEditor(model)} disabled={busy === `project-model:${model.model}`}>
+                    {(model.channels?.length ?? 0) ? `${model.channels?.length} 个渠道 · 配置` : "配置渠道"}
+                  </button>
                   {!candidates.length && <small>暂无可用渠道</small>}
-                </label>
+                </div>
                 <div className="relayFixedModel">
-                  <code>{model.upstreamModel || "未配置"}</code>
-                  <small>系统固定映射</small>
+                  <b>{model.channelName || "未配置"}</b>
+                  <small>{providerLabel[model.provider] || model.provider}</small>
                 </div>
                 <label className="relaySwitch">
                   <input
@@ -483,11 +461,7 @@ export default function ModelRelayPanel({
                     checked={model.enabled}
                     disabled={busy === `project-model:${model.model}`}
                     onChange={(event) =>
-                      changeModelEnabled(
-                        model,
-                        event.target.checked,
-                        candidates,
-                      )
+                      changeModelEnabled(model, event.target.checked)
                     }
                   />
                   <span aria-hidden="true">

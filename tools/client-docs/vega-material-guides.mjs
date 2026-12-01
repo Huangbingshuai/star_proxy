@@ -111,7 +111,7 @@ export const vegaMaterialReference = [
   '[文档首页](../../CLIENT_API.md) · [Vega视频与规格](vega.md) · [鉴权](basics.md) · [错误与重试](errors.md)',
   vegaMaterialIntro,
   '## 素材流程与接口概览',
-  '在左侧“Vega（腾讯云点播）→ 素材接口”逐项查阅。展示方式与火山素材接口一致，但使用独立的Vega协议，不共用资源ID，也不虚构供应商未提供的操作。全部为POST JSON。',
+  '在左侧“腾讯 → 素材接口”逐项查阅。展示方式与火山素材接口一致，但使用独立的Vega协议，不共用资源ID，也不虚构供应商未提供的操作。全部为POST JSON。',
   '非真人素材：登记素材（可省略GroupId）→ 查询素材任务 → 保存Output.AssetId和GroupId → 视频中使用asset://引用。国内真人素材：发起活体认证 → 本人完成H5认证 → 查询认证结果取得GroupId → 登记真人素材 → 查询素材任务 → 引用素材。',
   '这些接口不上传本地文件：FileInfo.Url必须是供应商可读取的地址。已有火山上传接口只在配置了对应TOS服务且具有权限时用于取得HTTP(S) URL，不会替代Vega登记步骤。素材、活体及存储可能产生供应商费用，不包含在视频按秒价格中；不要将创建操作作为免费的连通探测。',
   '| 操作 | 路径 |\n|---|---|\n' + vegaMaterialOperations.map(op => '| [' + op.label + '](#' + op.label + ') | `/v1/vega/' + op.action + '` |').join('\n'),
