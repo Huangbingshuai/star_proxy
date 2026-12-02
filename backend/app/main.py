@@ -15,6 +15,7 @@ from .config import Settings, get_settings
 from .database import Database
 from .errors import install_error_handlers
 from .maintenance import MaintenanceGate
+from .model_rate_limit import ModelRateService
 from .provider_relay import ProviderRelay
 from .quota import QuotaManager
 from .routers import admin, ark_compat, assets, auth, billing, internal, openai_compat, providers, vega
@@ -44,8 +45,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.admin_auth.validate_encrypted_totp_secret,
         )
         app.state.quota = QuotaManager(database)
+        app.state.model_rate = ModelRateService(database)
         app.state.billing = BillingManager(database)
         app.state.provider_relay = ProviderRelay(resolved, database)
+        app.state.provider_relay.model_rate = app.state.model_rate
         app.state.provider_relay.recover_interrupted_images()
         VegaResources(app.state.provider_relay).recover_interrupted_creates()
         app.state.volcengine = volcengine

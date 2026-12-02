@@ -14,6 +14,7 @@ async function setup(create: (init?: RequestInit) => Promise<Record<string, unkn
   await waitFor(() => expect(screen.queryByText("渠道加载中…")).not.toBeInTheDocument());
   await waitFor(() => expect(api).toHaveBeenCalledWith("/api/internal/provider/projects"));
   const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: /测试项目/ }));
   await user.click(screen.getByRole("button", { name: "创建渠道" }));
   const dialog = screen.getByRole("dialog");
   await user.type(within(dialog).getByLabelText("渠道名称"), "ModelTop测试渠道");
@@ -38,34 +39,18 @@ describe("渠道弹窗提交反馈", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByText("test-provider-secret")).not.toBeInTheDocument();
   });
-  it("Vega凭证成对提交，站点及SubAppId不混入Secret", async () => {
+  it("Vega 渠道提交 TokenHub API Key", async () => {
     const create = vi.fn().mockResolvedValue({ channel: {} });
     const { user, dialog } = await setup(create);
     await user.selectOptions(within(dialog).getByLabelText("供应商"), "vega");
-    await user.selectOptions(within(dialog).getByLabelText("腾讯云站点"), "international");
-    await user.type(within(dialog).getByLabelText("SubAppId"), "123456");
-    await user.type(within(dialog).getByLabelText(/^SecretId/), "example-id-12345678");
+    expect(within(dialog).queryByLabelText("SubAppId")).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "加密保存渠道" }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     const body = JSON.parse(create.mock.calls[0][0].body);
     expect(body.provider).toBe("vega");
-    expect(body.config).toEqual({ site: "international", subAppId: "123456" });
-    expect(JSON.parse(body.secret)).toEqual({ secretId: "example-id-12345678", secretKey: "test-provider-secret" });
+    expect(body.config).toEqual({});
+    expect(JSON.parse(body.secret)).toEqual({ apiKey: "test-provider-secret" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-  it("同一个Vega渠道允许只填写VL Token，不虚构视频凭证", async () => {
-    const create = vi.fn().mockResolvedValue({ channel: {} });
-    const { user, dialog } = await setup(create);
-    await user.selectOptions(within(dialog).getByLabelText("供应商"), "vega");
-    await user.type(within(dialog).getByLabelText("SubAppId"), "123456");
-    await user.clear(within(dialog).getByLabelText(/^SecretKey/));
-    await user.type(within(dialog).getByLabelText(/^Vega-VL API Token/), "test-vl-token-only");
-    await user.click(within(dialog).getByRole("button", { name: "加密保存渠道" }));
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-    const body = JSON.parse(create.mock.calls[0][0].body);
-    expect(body.provider).toBe("vega");
-    expect(JSON.parse(body.secret)).toEqual({ apiToken: "test-vl-token-only" });
-    expect(body.config).toEqual({ site: "domestic", subAppId: "123456" });
   });
   it.each([
     ["invalid_csrf_token", 403, "安全校验已失效"],

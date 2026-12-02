@@ -46,6 +46,7 @@ type Channel = {
   name: string;
   provider: string;
   status: string;
+  credentialId?: string | null;
 };
 type ProjectModel = {
   model: string;
@@ -56,23 +57,23 @@ type ProjectModel = {
   channels?: GroupChannel[];
   providers?: string[];
   upstreamModels?: Record<string, string>;
+  channelCapabilities?: Record<string, Record<string, unknown>>;
   channelMetering?: Record<string, { status: "compatible" | "unknown" | "incompatible"; message: string; missingMetrics: string[] }>;
   modality: string;
-  channelId?: string | null;
-  channelName?: string | null;
-  upstreamModel?: string | null;
   enabled: boolean;
 };
-type GroupChannel = { channelId: string; name: string; provider: string; status: string; weight: number; primary: boolean };
+type GroupChannel = { channelId: string; name: string; provider: string; status: string; weight: number; capabilities?: Record<string, unknown> };
 type Usage = {
   id: string;
   projectName: string;
   apiKeyId: string;
   model: string;
   provider: string;
+  channelName?: string | null;
   status: string;
   inputTokens?: number | null;
   outputTokens?: number | null;
+  totalTokens?: number | null;
   generatedImages?: number | null;
   videoSeconds?: number | null;
   inputCharacters?: number | null;
@@ -90,12 +91,12 @@ type Task = {
 
 const providerLabel: Record<string, string> = {
   openai: "OpenAI",
-  deepseek: "DeepSeek 官方",
+  deepseek: "DeepSeek",
   maxmodel: "MaxModel",
   modeltop: "ModelTop",
-  vega: "Vega（腾讯云点播）",
+  vega: "腾讯云 TokenHub",
   volcengine_ark: "火山方舟",
-  byteplus_modelark: "BytePlus ModelArk（海外）",
+  byteplus_modelark: "BytePlus ModelArk",
   volcengine_speech: "豆包语音",
   aliyun_bailian: "阿里百炼",
   minimax: "MiniMax",
@@ -108,6 +109,79 @@ const modalityLabel: Record<string, string> = {
   embedding: "向量",
   audio: "音频",
 };
+
+function channelCapabilitySummary(capabilities: Record<string, unknown> | undefined) {
+  if (!capabilities) return "能力未确认";
+  const labels: [string, string][] = [
+    ["chat", "Chat"], ["responses", "Responses"], ["stream", "流式"],
+    ["imageInput", "图片输入"], ["generations", "生图"], ["embeddings", "向量化"],
+    ["multimodal", "多模态向量"], ["speech", "语音合成"], ["transcriptions", "语音识别"],
+    ["text", "文本参考"], ["image", "图片参考"], ["video", "视频参考"], ["audio", "音频参考"],
+  ];
+  const available = labels.filter(([key]) => capabilities[key] === true).map(([, label]) => label);
+  return available.length ? available.join("、") : "能力未确认";
+}
+
+const CHANNEL_ALLOCATION_COLORS = ["#c95c47", "#287a66", "#4e78b8", "#b47b2d", "#7d61a8", "#34899a"];
+const CHANNEL_WEIGHT_TOTAL = 10_000;
+
+function formatSharePercent(value: number) {
+  if (!Number.isFinite(value)) return "0%";
+  return `${(Math.round(value * 100) / 100).toFixed(2).replace(/\.?0+$/, "")}%`;
+}
+
+function groupWeightTotal(group: GroupChannel[]) {
+  return group.reduce((sum, channel) => sum + Math.max(1, channel.weight || 1), 0);
+}
+
+function channelSharePercent(group: GroupChannel[], channelId: string) {
+  const channel = group.find((item) => item.channelId === channelId);
+  const total = groupWeightTotal(group);
+  return channel && total ? channel.weight / total * 100 : 0;
+}
+
+function proportionalChannelUnits(group: GroupChannel[], totalUnits: number) {
+  const unitsByChannel = new Map<string, number>();
+  if (!group.length || totalUnits < group.length) return unitsByChannel;
+
+  const distributableUnits = totalUnits - group.length;
+  const weightTotal = groupWeightTotal(group);
+  const allocations = group.map((item) => {
+    const exactUnits = distributableUnits * Math.max(1, item.weight || 1) / weightTotal;
+    return { channelId: item.channelId, units: 1 + Math.floor(exactUnits), remainder: exactUnits % 1 };
+  });
+  let remainingUnits = totalUnits - allocations.reduce((sum, item) => sum + item.units, 0);
+  for (const allocation of [...allocations].sort((a, b) => b.remainder - a.remainder)) {
+    if (remainingUnits <= 0) break;
+    allocation.units += 1;
+    remainingUnits -= 1;
+  }
+  for (const allocation of allocations) unitsByChannel.set(allocation.channelId, allocation.units);
+  return unitsByChannel;
+}
+
+function redistributeChannelShares(group: GroupChannel[], channelId: string, requestedPercent: number, fixedChannelIds: string[] = []) {
+  const target = group.find((item) => item.channelId === channelId);
+  const fixedIds = new Set(fixedChannelIds);
+  if (!target || fixedIds.has(channelId)) return group;
+  const fixed = group.filter((item) => fixedIds.has(item.channelId));
+  const others = group.filter((item) => item.channelId !== channelId && !fixedIds.has(item.channelId));
+  if (!others.length) return group;
+
+  const currentUnits = proportionalChannelUnits(group, CHANNEL_WEIGHT_TOTAL);
+  const fixedUnits = fixed.reduce((sum, item) => sum + (currentUnits.get(item.channelId) ?? 1), 0);
+  const targetUnits = Math.max(1, Math.min(
+    CHANNEL_WEIGHT_TOTAL - fixedUnits - others.length,
+    Math.round(requestedPercent * 100),
+  ));
+  const otherUnits = proportionalChannelUnits(others, CHANNEL_WEIGHT_TOTAL - fixedUnits - targetUnits);
+  return group.map((item) => ({
+    ...item,
+    weight: item.channelId === channelId ? targetUnits
+      : fixedIds.has(item.channelId) ? currentUnits.get(item.channelId) ?? item.weight
+        : otherUnits.get(item.channelId) ?? item.weight,
+  }));
+}
 
 function ModelGlyph({
   modality,
@@ -165,6 +239,7 @@ export default function ModelRelayPanel({
   const [message, setMessage] = useState("");
   const [editingModel, setEditingModel] = useState<ProjectModel | null>(null);
   const [draftChannels, setDraftChannels] = useState<GroupChannel[]>([]);
+  const [fixedChannelIds, setFixedChannelIds] = useState<string[]>([]);
   const [dialogError, setDialogError] = useState("");
 
   const activeProjectName = projects.some((item) => item.name === projectName)
@@ -261,6 +336,7 @@ export default function ModelRelayPanel({
 
   function openChannelEditor(model: ProjectModel) {
     setDialogError("");
+    setFixedChannelIds([]);
     setDraftChannels((model.channels ?? []).map((item) => ({ ...item })));
     setEditingModel(model);
   }
@@ -272,7 +348,7 @@ export default function ModelRelayPanel({
     try {
       const data = await adminApi(`/api/internal/project/${encodeURIComponent(activeProjectName)}/models/${encodeURIComponent(model.model)}/channels`, {
         method: "PUT",
-        body: JSON.stringify({ version: model.version ?? 0, enabled, channels: group.map(({channelId, weight, primary}) => ({channelId, weight, primary})) }),
+        body: JSON.stringify({ version: model.version ?? 0, enabled, channels: group.map(({channelId, weight}) => ({channelId, weight})) }),
       });
       const updated = data.model as ProjectModel;
       setModels((current) => current.map((item) => item.model === model.model ? updated : item));
@@ -326,19 +402,78 @@ export default function ModelRelayPanel({
       {editingModel && <div className="modalBackdrop"><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-group-title">
         <header><h2 id="channel-group-title">配置模型渠道 · {editingModel.displayName}</h2><button type="button" aria-label="关闭" onClick={() => setEditingModel(null)}>×</button></header>
         <div className="channelGroupBody">
-          <p className="channelGroupNotice">当前仅主渠道处理新请求；权重暂不参与分配，主渠道不可用时不会自动切换。</p>
+          <p className="channelGroupNotice">直接设置每个渠道的请求占比，合计始终为 100%。每次请求会先排除不可用或能力不兼容的渠道，再按剩余渠道比例随机分配；请求失败不会自动切换渠道。</p>
           {dialogError && <div className="formError" role="alert">{dialogError}</div>}
+          <section className="channelAllocationSummary" aria-label="渠道流量分配预览">
+            <div className="channelAllocationHead">
+              <div><strong>流量分配</strong><small>{fixedChannelIds.length ? `已固定 ${fixedChannelIds.length} 个渠道的占比；调整未固定渠道时，其他未固定渠道按当前比例同步变化。增删渠道会解除固定。` : "可固定多个渠道的占比；至少保留一个未固定渠道用于调整"}</small></div>
+              <div className="channelAllocationActions">
+                <span>{draftChannels.length ? `${draftChannels.length} 个渠道 · 合计 100%` : "待选择渠道"}</span>
+                {draftChannels.length > 1 && <button type="button" className="channelEqualizeButton" onClick={() => { setFixedChannelIds([]); setDraftChannels((current) => current.map((item) => ({ ...item, weight: 1 }))); }}>平均分配</button>}
+              </div>
+            </div>
+            {draftChannels.length ? <>
+              <div className="channelAllocationBar" role="img" aria-label={`流量分配：${draftChannels.map((item) => `${item.name} ${formatSharePercent(channelSharePercent(draftChannels, item.channelId))}`).join("，")}`}>
+                {draftChannels.map((item, index) => {
+                  const share = channelSharePercent(draftChannels, item.channelId);
+                  return <span key={item.channelId} className="channelAllocationSegment" title={`${item.name} · ${formatSharePercent(share)}`} style={{ width: `${share}%`, backgroundColor: CHANNEL_ALLOCATION_COLORS[index % CHANNEL_ALLOCATION_COLORS.length] }}>
+                    {share >= 14 && <b>{formatSharePercent(share)}</b>}
+                  </span>;
+                })}
+              </div>
+              <div className="channelAllocationLegend">
+                {draftChannels.map((item, index) => <span key={item.channelId}><i style={{ backgroundColor: CHANNEL_ALLOCATION_COLORS[index % CHANNEL_ALLOCATION_COLORS.length] }} />{item.name}<b>{formatSharePercent(channelSharePercent(draftChannels, item.channelId))}</b></span>)}
+              </div>
+            </> : <div className="channelAllocationEmpty">勾选下方可用渠道后，这里会显示实时分配比例。</div>}
+          </section>
+          <div className="channelGroupList">
           {channels.filter((channel) => (editingModel.providers ?? [editingModel.provider]).includes(channel.provider)).map((channel) => {
             const member = draftChannels.find((item) => item.channelId === channel.id);
-            return <div className="channelGroupRow" key={channel.id}>
-              <label><input type="checkbox" aria-label={`添加${channel.name}`} checked={!!member} disabled={channel.status !== "active" && !member} onChange={(event) => setDraftChannels((current) => event.target.checked ? [...current, {channelId:channel.id,name:channel.name,provider:channel.provider,status:channel.status,weight:1,primary:current.length === 0}] : current.filter((item) => item.channelId !== channel.id))} /> <b>{channel.name}</b><small>{providerLabel[channel.provider] || channel.provider} · {channel.status === "active" ? "可用" : "不可用"}</small><small>{editingModel.channelMetering?.[channel.provider]?.message || "计量兼容性未知，缺失时待核算"}{editingModel.channelMetering?.[channel.provider]?.missingMetrics.length ? `（${editingModel.channelMetering[channel.provider].missingMetrics.join("、")}）` : ""}</small></label>
-              {member && <><label>权重<input aria-label={`${channel.name}权重`} type="number" min="1" max="10000" value={member.weight || ""} onChange={(event) => setDraftChannels((current) => current.map((item) => item.channelId === channel.id ? {...item, weight:Number(event.target.value)} : item))} /></label>
-              <label><input type="radio" aria-label={`${channel.name}设为主渠道`} name="primary-channel" checked={member.primary} onChange={() => setDraftChannels((current) => current.map((item) => ({...item, primary:item.channelId === channel.id})))} /> 主渠道</label></>}
-            </div>;
+            const available = channel.status === "active" && !!channel.credentialId;
+            const share = member ? channelSharePercent(draftChannels, channel.id) : 0;
+            const fixedIds = new Set(fixedChannelIds);
+            const isFixed = fixedIds.has(channel.id);
+            const normalizedUnits = proportionalChannelUnits(draftChannels, CHANNEL_WEIGHT_TOTAL);
+            const fixedShare = draftChannels.reduce((sum, item) => sum + (fixedIds.has(item.channelId) && item.channelId !== channel.id ? normalizedUnits.get(item.channelId) ?? 0 : 0), 0) / 100;
+            const otherAdjustableCount = draftChannels.filter((item) => item.channelId !== channel.id && !fixedIds.has(item.channelId)).length;
+            const maxShare = Math.max(0.01, 100 - fixedShare - otherAdjustableCount * 0.01, isFixed ? share : 0);
+            const canSetFixed = isFixed || draftChannels.filter((item) => !fixedIds.has(item.channelId)).length > 1;
+            return <article className={`channelGroupCard ${member ? "selected" : ""}`} key={channel.id}>
+              <div className="channelGroupIdentity">
+                <label className="channelGroupToggle">
+                  <input type="checkbox" aria-label={`添加${channel.name}`} checked={!!member} disabled={!available && !member} onChange={(event) => {
+                    const checked = event.target.checked;
+                    setFixedChannelIds([]);
+                    setDraftChannels((current) => {
+                      if (!checked) return current.filter((item) => item.channelId !== channel.id);
+                      const averageWeight = current.length ? Math.max(1, Math.round(groupWeightTotal(current) / current.length)) : 1;
+                      return [...current, {channelId:channel.id,name:channel.name,provider:channel.provider,status:channel.status,weight:averageWeight}];
+                    });
+                  }} />
+                </label>
+                <div className="channelGroupMeta">
+                  <div className="channelGroupTitle"><b>{channel.name}</b><span className={`channelGroupStatus ${available ? "available" : "unavailable"}`}>{available ? "可用" : "不可用或缺少凭证"}</span></div>
+                  <small className="channelGroupProvider">{providerLabel[channel.provider] || channel.provider}</small>
+                  <small className="channelGroupCapabilities">支持：{channelCapabilitySummary(editingModel.channelCapabilities?.[channel.provider])}</small>
+                  <small className="channelGroupMetering">{editingModel.channelMetering?.[channel.provider]?.message || "计量兼容性未知，缺失时待核算"}{editingModel.channelMetering?.[channel.provider]?.missingMetrics.length ? `（${editingModel.channelMetering[channel.provider].missingMetrics.join("、")}）` : ""}</small>
+                </div>
+              </div>
+              {member ? <div className="channelShareControl">
+                <div className="channelShareHeading"><span>请求占比</span><strong>{formatSharePercent(share)}</strong>{draftChannels.length > 1 && <button type="button" className={`channelPinButton ${isFixed ? "active" : ""}`} disabled={!canSetFixed} aria-pressed={isFixed} aria-label={`${channel.name}${isFixed ? "取消固定比例" : "固定当前比例"}`} title={isFixed ? "取消固定，恢复自动分配" : canSetFixed ? "固定当前比例；调整其他渠道时保持不变" : "至少保留一个未固定渠道用于调整"} onClick={() => setFixedChannelIds((current) => current.includes(channel.id) ? current.filter((id) => id !== channel.id) : [...current, channel.id])}>{isFixed ? "已固定" : "固定比例"}</button>}</div>
+                {draftChannels.length > 1 ? <>
+                  {otherAdjustableCount > 0 ? <>
+                    <input type="range" min="0.01" max={maxShare} step="0.01" value={Math.min(share, maxShare)} disabled={isFixed} aria-label={`${channel.name}流量占比`} aria-valuetext={formatSharePercent(share)} onChange={(event) => setDraftChannels((current) => redistributeChannelShares(current, channel.id, Number(event.target.value), fixedChannelIds))} />
+                    <div className="channelShareScale"><span>较少</span><span>较多</span></div>
+                  </> : <small className="channelShareOnly">{isFixed ? "该渠道比例已固定" : "剩余比例由固定渠道自动确定"}</small>}
+                </> : <small className="channelShareOnly">唯一选中渠道，承接所有兼容请求</small>}
+              </div> : <span className="channelGroupExcluded">未参与分配</span>}
+              {member && <span className="channelGroupColor" aria-hidden="true" style={{ backgroundColor: CHANNEL_ALLOCATION_COLORS[draftChannels.findIndex((item) => item.channelId === channel.id) % CHANNEL_ALLOCATION_COLORS.length] }} />}
+            </article>;
           })}
+          </div>
           {!channels.some((channel) => (editingModel.providers ?? [editingModel.provider]).includes(channel.provider)) && <p className="emptyRow">暂无支持此模型的项目渠道，请联系超级管理员创建。</p>}
         </div>
-        <footer className="channelGroupFooter"><button type="button" className="secondary" onClick={() => setEditingModel(null)}>取消</button><button type="button" className="primary" disabled={busy === `project-model:${editingModel.model}`} onClick={() => { if (!draftChannels.length || draftChannels.filter((item) => item.primary).length !== 1 || draftChannels.some((item) => !Number.isInteger(item.weight) || item.weight < 1 || item.weight > 10000)) { setDialogError("请选择渠道、指定一个主渠道，并填写 1–10000 的整数权重。"); return; } void saveGroup(editingModel,draftChannels,editingModel.enabled); }}>保存配置</button></footer>
+        <footer className="channelGroupFooter"><button type="button" className="secondary" onClick={() => setEditingModel(null)}>取消</button><button type="button" className="primary" disabled={busy === `project-model:${editingModel.model}`} onClick={() => { if (!draftChannels.length || draftChannels.some((item) => !Number.isInteger(item.weight) || item.weight < 1 || item.weight > 10000)) { setDialogError("请至少选择一个渠道，并填写 1–10000 的整数权重。"); return; } void saveGroup(editingModel,draftChannels,editingModel.enabled); }}>保存配置</button></footer>
       </section></div>}
       {error && <div className="errorBanner">{error}</div>}
       {message && (
@@ -407,7 +542,7 @@ export default function ModelRelayPanel({
             </div>
             <h3>项目模型绑定</h3>
             <p>
-              按项目为模型配置渠道组并指定主渠道；权重暂不参与请求分配。
+              按项目为模型配置渠道组及相对权重，系统会按每次请求的能力与渠道可用性筛选候选。
             </p>
           </div>
         </div>
@@ -429,14 +564,14 @@ export default function ModelRelayPanel({
             <span>模型</span>
             <span>类型</span>
             <span>渠道组</span>
-            <span>当前主渠道</span>
+            <span>渠道权重</span>
             <span>状态</span>
           </div>
           {filteredModels.map((model) => {
             const candidates = channels.filter(
               (channel) =>
                 (model.providers ?? [model.provider]).includes(channel.provider) &&
-                channel.status === "active",
+                channel.status === "active" && Boolean(channel.credentialId),
             );
             return (
               <article
@@ -472,8 +607,9 @@ export default function ModelRelayPanel({
                   {!candidates.length && <small>暂无可用渠道</small>}
                 </div>
                 <div className="relayFixedModel">
-                  <b>{model.channelName || "未配置"}</b>
-                  <small>{providerLabel[model.provider] || model.provider}</small>
+                  {(model.channels ?? []).length ? model.channels?.map((item) => {
+                    return <div key={item.channelId}><b>{item.name}</b><small>{formatSharePercent(channelSharePercent(model.channels ?? [], item.channelId))} 请求占比</small></div>;
+                  }) : <b>未配置</b>}
                 </div>
                 <label className="relaySwitch">
                   <input
@@ -573,6 +709,7 @@ export default function ModelRelayPanel({
           <div className="tableRow tableHead">
             <span>时间</span>
             <span>模型 / 供应商</span>
+            <span>实际渠道</span>
             <span>业务 Key</span>
             <span>真实用量</span>
             <span>状态</span>
@@ -584,6 +721,7 @@ export default function ModelRelayPanel({
                 <b>{item.model}</b>
                 <small>{providerLabel[item.provider] || item.provider}</small>
               </div>
+              <span>{item.channelName || "未知渠道"}</span>
               <code>
                 {apiKeys.find((key) => key.id === item.apiKeyId)?.name ||
                   item.apiKeyId.slice(0, 8)}
@@ -593,6 +731,8 @@ export default function ModelRelayPanel({
                   ? `${item.inputTokens ?? "—"} / ${item.outputTokens ?? "—"} tokens`
                   : item.generatedImages != null
                     ? `${item.generatedImages} 张图片`
+                    : item.totalTokens != null
+                      ? `${item.totalTokens} tokens（总量）`
                     : item.videoSeconds != null
                       ? `${item.videoSeconds} 秒视频`
                       : item.inputCharacters != null

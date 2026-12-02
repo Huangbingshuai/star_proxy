@@ -6,25 +6,28 @@ import binascii
 import hashlib
 import json
 import os
+import random
 import re
 import ssl
 import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, AsyncIterator
+from types import SimpleNamespace
+from typing import Any, AsyncIterator, Callable
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
 from .config import Settings
+from .channel_health import ChannelHealth, classify_failure
 from .database import Database
 from .errors import ApiError
 from .modeltop import MODELTOP_MODELS
 from .security import ApiPrincipal
 from .token_usage import token_count, token_summary
 from . import vega
-from . import vega_image, vega_vl
+from . import vega_image
 from . import seedance_draft
 
 
@@ -42,6 +45,12 @@ PROVIDERS = {
 }
 ARK_PROVIDERS = frozenset({"volcengine_ark", "byteplus_modelark", "modeltop"})
 DEEPSEEK_MODELS = {"deepseek-v4.1-flash": "deepseek-flash", "deepseek-v4-pro": "deepseek-v4-pro"}
+TOKENHUB_TEXT_MODELS = {"deepseek-v4.1-flash": "deepseek-v4.1-flash", "deepseek-v4-pro": "deepseek-v4-pro", "glm-5.2": "glm-5.2"}
+TOKENHUB_SEEDREAM_MODELS = {
+    "doubao-seedream-5.0-pro": "seedream-image-v5.0-pro",
+    "dola-seedream-5.0-pro": "seedream-image-v5.0-pro",
+    "dola-seedream-5.0-flash": "seedream-image-v5.0-flash",
+}
 TERMINAL_TASK_STATUSES = {"succeeded", "failed", "canceled"}
 ACTIVE_TASK_STATUSES = {"queued", "running"}
 ALIYUN_REGIONS = {
@@ -77,6 +86,10 @@ def _json(value: Any) -> str:
 
 
 def _channel_model(alias: str, provider: str, upstream: str, capabilities: str) -> tuple[str, dict[str, Any]]:
+    if provider == "vega" and alias in TOKENHUB_TEXT_MODELS:
+        return TOKENHUB_TEXT_MODELS[alias], {"chat": True, "responses": True, "stream": True}
+    if provider == "vega" and alias in TOKENHUB_SEEDREAM_MODELS:
+        return TOKENHUB_SEEDREAM_MODELS[alias], {"generations": True, "imageInput": True, "maxInputImages": 10, "maxInputImageBytes": 30 * 1024 * 1024, "maxN": 1, "outputFormat": True}
     if provider == "deepseek" and alias in DEEPSEEK_MODELS:
         return DEEPSEEK_MODELS[alias], {"chat": True, "responses": True, "stream": True,
                                       "imageInput": alias == "deepseek-v4.1-flash"}
@@ -87,7 +100,7 @@ def _channel_model(alias: str, provider: str, upstream: str, capabilities: str) 
 
 
 def _model_providers(alias: str, default: str) -> list[str]:
-    return list(dict.fromkeys([default] + (["modeltop"] if alias in MODELTOP_MODELS else []) + (["deepseek"] if alias in DEEPSEEK_MODELS else [])))
+    return list(dict.fromkeys([default] + (["modeltop"] if alias in MODELTOP_MODELS else []) + (["deepseek"] if alias in DEEPSEEK_MODELS else []) + (["vega"] if alias in TOKENHUB_TEXT_MODELS or alias in TOKENHUB_SEEDREAM_MODELS else [])))
 
 
 def _model_manufacturer(alias: str) -> str | None:
@@ -174,6 +187,58 @@ def _contains_image_input(value: Any) -> bool:
     return False
 
 
+def _text_image_data_sizes(value: Any) -> list[int]:
+    if isinstance(value, dict):
+        return [size for item in value.values() for size in _text_image_data_sizes(item)]
+    if isinstance(value, list):
+        return [size for item in value for size in _text_image_data_sizes(item)]
+    if isinstance(value, str) and value.lower().startswith("data:image/"):
+        return [_decoded_image_data_url_size(value, None)]
+    return []
+
+
+def _text_image_count(value: Any) -> int:
+    if isinstance(value, dict):
+        return int(value.get("type") in {"image_url", "input_image"}) + sum(
+            _text_image_count(item) for item in value.values()
+        )
+    if isinstance(value, list):
+        return sum(_text_image_count(item) for item in value)
+    return 0
+
+
+def _contains_file_reference(value: Any) -> bool:
+    if isinstance(value, dict):
+        if isinstance(value.get("file_id"), str) or value.get("type") in {"file", "input_file"}:
+            return True
+        return any(_contains_file_reference(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_file_reference(item) for item in value)
+    return False
+
+
+def _tool_choice_targets(value: Any, names: set[str]) -> bool:
+    if isinstance(value, str):
+        return value in names
+    if isinstance(value, dict):
+        return any(
+            (key == "name" and isinstance(item, str) and item in names)
+            or _tool_choice_targets(item, names)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_tool_choice_targets(item, names) for item in value)
+    return False
+
+
+def _contains_asset_reference(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(_contains_asset_reference(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_asset_reference(item) for item in value)
+    return isinstance(value, str) and value.startswith("asset://")
+
+
 def _provider_request_id(headers: httpx.Headers, data: dict[str, Any] | None = None) -> str | None:
     for name in ("x-request-id", "request-id", "x-tt-logid", "x-log-id"):
         value = headers.get(name)
@@ -249,7 +314,7 @@ class CredentialVault:
         try:
             key = (
                 configured.get_secret_value().encode("ascii")
-                if configured is not None
+                if configured is not None and configured.get_secret_value()
                 else self._load_or_create_local_key()
             )
             self._cached_fernet = Fernet(key)
@@ -297,27 +362,46 @@ class ModelRoute:
 class ProviderRelay:
     @staticmethod
     def validate_deepseek_text_payload(route: ModelRoute, operation: str, payload: dict[str, Any]) -> None:
-        if route.provider != "deepseek" or operation != "responses":
+        if route.provider != "deepseek":
             return
-        unsupported = sorted(set(payload) & {"background", "conversation", "include", "metadata", "parallel_tool_calls", "previous_response_id", "prompt", "safety_identifier", "service_tier", "store", "stream_options", "truncation"})
+        unsupported = set()
+        if operation == "responses":
+            unsupported.update(set(payload) & {
+                "background", "context_management", "conversation", "include", "max_tool_calls",
+                "metadata", "parallel_tool_calls", "previous_response_id", "prompt",
+                "prompt_cache_key", "prompt_cache_retention", "safety_identifier", "service_tier",
+                "store", "stream_options", "truncation",
+            })
+        elif operation == "chat":
+            unsupported.update(set(payload) & {"frequency_penalty", "presence_penalty"})
         if unsupported:
-            raise ApiError("DeepSeek 官方渠道不支持这些 Responses 参数", 422, "text_parameter_unsupported", details={"fields": unsupported})
+            operation_name = "Responses" if operation == "responses" else "Chat"
+            raise ApiError(
+                f"DeepSeek 官方渠道不支持这些{operation_name}参数", 422,
+                "text_parameter_unsupported", details={"fields": sorted(unsupported)},
+            )
 
-    def __init__(self, settings: Settings, database: Database) -> None:
+    def __init__(self, settings: Settings, database: Database, routing_random: Callable[[], float] | None = None) -> None:
+        from .model_rate_limit import ModelRateService
         self.settings = settings
+        self.routing_random = routing_random or random.random
         self.database = database
+        self.model_rate = ModelRateService(database)
+        self.channel_health = ChannelHealth(database, threshold=settings.model_channel_failure_threshold,
+                                            cooldown_seconds=settings.model_channel_cooldown_seconds)
         self.vault = CredentialVault(settings, database.path)
         self.transport: httpx.AsyncBaseTransport | None = None
         self._image_jobs: set[asyncio.Task] = set()
 
-    def _model_timeout(self, *, generation: bool = False, stream: bool = False) -> httpx.Timeout:
+    def _model_timeout(self, *, generation: bool = False, stream: bool = False,
+                       connect_budget: float | None = None) -> httpx.Timeout:
         read = self.settings.upstream_timeout_seconds
         if generation:
             read = self.settings.model_generation_timeout_seconds
         elif stream:
             read = self.settings.model_stream_idle_timeout_seconds
         return httpx.Timeout(
-            read, connect=self.settings.model_connect_timeout_seconds,
+            read, connect=min(self.settings.model_connect_timeout_seconds, connect_budget) if connect_budget is not None else self.settings.model_connect_timeout_seconds,
             write=self.settings.model_write_timeout_seconds, pool=10.0,
         )
 
@@ -400,7 +484,9 @@ class ProviderRelay:
         if not isinstance(config, dict):
             raise ApiError("渠道配置必须是对象", 422, "provider_config_invalid")
         if provider == "vega":
-            return vega.channel_config(config)
+            if config:
+                raise ApiError("TokenHub Vega渠道不接受VOD站点或SubAppId配置", 422, "provider_config_field_forbidden")
+            return {}
         allowed: dict[str, set[str]] = {
             "openai": {"organization", "project"},
             "deepseek": set(),
@@ -458,7 +544,7 @@ class ProviderRelay:
             SELECT c.*, pc.id AS credential_id, pc.secret_hint
             FROM provider_channels c
             LEFT JOIN provider_credentials pc ON pc.channel_id=c.id AND pc.status='active'
-            WHERE c.deleted_at IS NULL
+            WHERE c.deleted_at IS NULL AND c.provider!='maxmodel'
         """
         params: tuple[Any, ...] = ()
         if project_name:
@@ -493,6 +579,8 @@ class ProviderRelay:
         actor_id: str,
     ) -> dict[str, Any]:
         self.require_enabled()
+        if provider == "maxmodel":
+            raise ApiError("MaxModel 渠道已退役", 422, "provider_not_supported")
         canonical_project = self.database.resolve_project_name(project_name)
         if canonical_project is None:
             raise ApiError("项目不存在", 404, "project_not_found")
@@ -501,7 +589,7 @@ class ProviderRelay:
             raise ApiError("渠道名称长度无效", 422, "provider_channel_name_invalid")
         normalized_config = self._validate_provider_config(provider, config)
         if provider == "vega":
-            vega.credentials(secret)
+            vega.tokenhub_api_key(secret)
         # The customer project is already bound to the canonical Volcengine
         # ProjectName. Never trust or require a second client-supplied value.
         if provider in {"volcengine_ark", "volcengine_speech"}:
@@ -536,16 +624,11 @@ class ProviderRelay:
             ).fetchone()
             if channel is None:
                 raise ApiError("供应商渠道不存在", 404, "provider_channel_not_found")
+            if channel["provider"] == "maxmodel":
+                raise ApiError("MaxModel 渠道已退役", 422, "provider_not_supported")
             if channel["provider"] == "vega":
-                try:
-                    patch = json.loads(secret)
-                except (ValueError, TypeError):
-                    patch = None
-                if not isinstance(patch, dict) or not patch or set(patch) - {"secretId", "secretKey", "apiToken"}:
-                    raise ApiError("请至少提供一项有效的Vega新凭证", 422, "vega_credentials_invalid")
-                active = connection.execute("SELECT secret_ciphertext FROM provider_credentials WHERE channel_id=? AND status='active'", (channel_id,)).fetchone()
-                previous = vega.credentials(self.vault.decrypt(active[0])) if active else {}
-                secret = _json(vega.credentials(_json({**previous, **patch})))
+                vega.tokenhub_api_key(secret)
+                secret = _json(vega.credentials(secret))
             ciphertext = self.vault.encrypt(secret)
             connection.execute(
                 "UPDATE provider_credentials SET status='retired',retired_at=CURRENT_TIMESTAMP "
@@ -560,6 +643,11 @@ class ProviderRelay:
             connection.execute(
                 "UPDATE provider_channels SET updated_at=CURRENT_TIMESTAMP WHERE id=?",
                 (channel_id,),
+            )
+            connection.execute(
+                "UPDATE channel_health SET generation=generation+1,"
+                "state=CASE WHEN state='half_open' THEN 'open' ELSE state END,"
+                "probe_token=NULL,probe_expires_at=NULL WHERE channel_id=?", (channel_id,)
             )
         return self.get_channel(channel_id) or {}
 
@@ -586,11 +674,21 @@ class ProviderRelay:
         with self.database.connect() as connection:
             cursor = connection.execute(
                 "UPDATE provider_channels SET status=?,updated_at=CURRENT_TIMESTAMP "
-                "WHERE id=? AND deleted_at IS NULL",
-                ("active" if enabled else "disabled", channel_id),
+                "WHERE id=? AND deleted_at IS NULL AND (?=0 OR provider!='maxmodel')",
+                ("active" if enabled else "disabled", channel_id, int(enabled)),
             )
             if cursor.rowcount != 1:
+                if enabled and connection.execute(
+                    "SELECT 1 FROM provider_channels WHERE id=? AND deleted_at IS NULL AND provider='maxmodel'",
+                    (channel_id,),
+                ).fetchone():
+                    raise ApiError("MaxModel 渠道已退役", 422, "provider_not_supported")
                 raise ApiError("供应商渠道不存在", 404, "provider_channel_not_found")
+            connection.execute(
+                "UPDATE channel_health SET generation=generation+1,"
+                "state=CASE WHEN state='half_open' THEN 'open' ELSE state END,"
+                "probe_token=NULL,probe_expires_at=NULL WHERE channel_id=?", (channel_id,)
+            )
         return self.get_channel(channel_id) or {}
 
     def delete_channel(self, channel_id: str) -> None:
@@ -653,111 +751,44 @@ class ProviderRelay:
             raise ApiError("项目不存在", 404, "project_not_found")
         with self.database.connect() as connection:
             rows = connection.execute(
-                """
-                SELECT m.*, b.channel_id, b.enabled AS binding_enabled, b.version,
-                       c.name AS channel_name, c.status AS channel_status,c.provider AS bound_provider
-                FROM model_catalog m
-                LEFT JOIN project_model_bindings b
-                  ON b.model_alias=m.alias AND b.project_name=?
-                LEFT JOIN provider_channels c ON c.id=b.channel_id
-                WHERE m.enabled=1
-                ORDER BY m.modality,m.alias
-                """,
-                (canonical,),
+                "SELECT m.*,b.enabled AS binding_enabled,b.version FROM model_catalog m "
+                "LEFT JOIN project_model_bindings b ON b.model_alias=m.alias AND b.project_name=? "
+                "WHERE m.enabled=1 ORDER BY m.modality,m.alias", (canonical,),
             ).fetchall()
             members = connection.execute(
-                "SELECT g.*,c.name,c.provider,c.status FROM project_model_channels g "
-                "JOIN provider_channels c ON c.id=g.channel_id WHERE g.project_name=? "
-                "ORDER BY g.is_primary DESC,c.name,c.id", (canonical,)
+                "SELECT g.project_name,g.model_alias,g.channel_id,g.weight,c.name,c.provider,c.status,"
+                "m.upstream_model,m.capabilities_json "
+                "FROM project_model_channels g JOIN provider_channels c ON c.id=g.channel_id "
+                "JOIN model_catalog m ON m.alias=g.model_alias "
+                "WHERE g.project_name=? AND c.deleted_at IS NULL AND c.provider!='maxmodel' ORDER BY c.name,c.id", (canonical,),
             ).fetchall()
         grouped: dict[str, list[dict[str, Any]]] = {}
         for member in members:
             grouped.setdefault(member["model_alias"], []).append({
-                "channelId": member["channel_id"], "name": member["name"],
-                "provider": member["provider"], "status": member["status"],
-                "weight": member["weight"], "primary": bool(member["is_primary"]),
+                "channelId": member["channel_id"], "name": member["name"], "provider": member["provider"],
+                "status": member["status"], "weight": member["weight"],
+                "capabilities": _channel_model(member["model_alias"], member["provider"],
+                                                member["upstream_model"], member["capabilities_json"])[1],
             })
-        return [
-            {
-                "model": row["alias"],
-                "displayName": row["display_name"],
-                "provider": row["bound_provider"] or row["provider"],
-                "manufacturer": _model_manufacturer(row["alias"]),
-                "providers": _model_providers(row["alias"], row["provider"]),
-                "upstreamModels": {provider: _channel_model(row["alias"],provider,row["upstream_model"],row["capabilities_json"])[0]
-                                   for provider in _model_providers(row["alias"],row["provider"])},
-                "modality": row["modality"],
-                "channelId": row["channel_id"],
-                "version": row["version"] or 0,
-                "channels": grouped.get(row["alias"], []),
-                "channelName": row["channel_name"],
-                "channelStatus": row["channel_status"],
-                "upstreamModel": _channel_model(row["alias"], row["bound_provider"] or row["provider"],row["upstream_model"],row["capabilities_json"])[0],
-                "enabled": bool(row["binding_enabled"]) if row["binding_enabled"] is not None else False,
-            }
-            for row in rows
-        ]
+        return [{
+            "model": row["alias"], "displayName": row["display_name"], "provider": row["provider"],
+            "manufacturer": _model_manufacturer(row["alias"]),
+            "providers": _model_providers(row["alias"], row["provider"]),
+            "channelCapabilities": {
+                provider: _channel_model(row["alias"], provider, row["upstream_model"], row["capabilities_json"])[1]
+                for provider in _model_providers(row["alias"], row["provider"])
+            },
+            "upstreamModels": {provider: _channel_model(row["alias"], provider, row["upstream_model"], row["capabilities_json"])[0]
+                               for provider in _model_providers(row["alias"], row["provider"])},
+            "modality": row["modality"], "version": row["version"] or 0,
+            "channels": grouped.get(row["alias"], []),
+            "enabled": bool(row["binding_enabled"]) if row["binding_enabled"] is not None else False,
+        } for row in rows]
 
     def set_project_models(
         self, project_name: str, bindings: list[dict[str, Any]], actor_id: str
     ) -> list[dict[str, Any]]:
-        canonical = self.database.resolve_project_name(project_name)
-        if canonical is None:
-            raise ApiError("项目不存在", 404, "project_not_found")
-        seen: set[str] = set()
-        with self.database.connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            if connection.execute(
-                "SELECT 1 FROM project_model_bindings WHERE project_name=? AND group_managed=1 LIMIT 1",
-                (canonical,),
-            ).fetchone():
-                raise ApiError("请刷新页面后使用渠道组管理接口", 409, "channel_group_update_required")
-            for item in bindings:
-                alias = str(item.get("model") or "").strip()
-                channel_id = str(item.get("channelId") or "").strip()
-                enabled = bool(item.get("enabled", True))
-                if not alias or alias in seen:
-                    raise ApiError("模型绑定存在空值或重复项", 422, "model_binding_invalid")
-                seen.add(alias)
-                model = connection.execute(
-                    "SELECT provider,upstream_model FROM model_catalog WHERE alias=? AND enabled=1",
-                    (alias,),
-                ).fetchone()
-                channel = connection.execute(
-                    "SELECT project_name,provider FROM provider_channels "
-                    "WHERE id=? AND deleted_at IS NULL", (channel_id,)
-                ).fetchone()
-                if model is None or channel is None:
-                    raise ApiError("模型或渠道不存在", 404, "model_or_channel_not_found")
-                if channel["project_name"] != canonical:
-                    raise ApiError("不能绑定其他项目的渠道", 403, "cross_project_channel_forbidden")
-                if channel["provider"] not in _model_providers(alias, model["provider"]):
-                    raise ApiError("模型与渠道供应商不匹配", 422, "model_provider_mismatch")
-                upstream_model = str(_channel_model(alias,channel["provider"],model["upstream_model"],"{}")[0] or "").strip()
-                if not upstream_model or len(upstream_model) > 256:
-                    raise ApiError("模型目录中的上游模型ID无效", 500, "model_catalog_invalid")
-                connection.execute(
-                    "INSERT INTO project_model_bindings "
-                    "(project_name,model_alias,channel_id,upstream_model,enabled,updated_by) "
-                    "VALUES (?,?,?,?,?,?) ON CONFLICT(project_name,model_alias) DO UPDATE SET "
-                    "channel_id=excluded.channel_id,upstream_model=excluded.upstream_model,"
-                    "enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP,version=version+1",
-                    (canonical, alias, channel_id, upstream_model, int(enabled), actor_id),
-                )
-                connection.execute("DELETE FROM project_model_channels WHERE project_name=? AND model_alias=?", (canonical, alias))
-                connection.execute(
-                    "INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight,is_primary) VALUES (?,?,?,1,1)",
-                    (canonical, alias, channel_id),
-                )
-            if seen:
-                placeholders = ",".join("?" for _ in seen)
-                connection.execute(
-                    f"DELETE FROM project_model_bindings WHERE project_name=? AND model_alias NOT IN ({placeholders})",
-                    (canonical, *sorted(seen)),
-                )
-            else:
-                connection.execute("DELETE FROM project_model_bindings WHERE project_name=?", (canonical,))
-        return self.project_models(canonical)
+        raise ApiError("请升级客户端并使用渠道组管理接口", 409, "channel_group_update_required")
 
     def set_model_channel_group(
         self, project_name: str, alias: str, channels: list[dict[str, Any]],
@@ -779,15 +810,13 @@ class ProviderRelay:
             ).fetchone()
             if model is None:
                 raise ApiError("模型不存在", 404, "model_or_channel_not_found")
-            seen: set[str] = set()
-            primary: tuple[str, str] | None = None
             if not channels:
                 raise ApiError("渠道组不能为空", 422, "model_binding_invalid")
+            seen: set[str] = set()
+            normalized: list[tuple[str, int]] = []
             for item in channels:
-                channel_id = item.get("channelId")
-                weight = item.get("weight")
-                is_primary = item.get("primary")
-                if not isinstance(channel_id, str) or not channel_id or channel_id in seen or type(weight) is not int or not 1 <= weight <= 10000 or type(is_primary) is not bool:
+                channel_id, weight = item.get("channelId"), item.get("weight")
+                if not isinstance(channel_id, str) or not channel_id or channel_id in seen or type(weight) is not int or not 1 <= weight <= 10000:
                     raise ApiError("渠道或权重无效", 422, "model_binding_invalid")
                 seen.add(channel_id)
                 channel = connection.execute(
@@ -797,119 +826,312 @@ class ProviderRelay:
                     raise ApiError("渠道不存在", 404, "model_or_channel_not_found")
                 if channel["project_name"] != canonical:
                     raise ApiError("不能绑定其他项目的渠道", 403, "cross_project_channel_forbidden")
+                if channel["provider"] == "maxmodel":
+                    raise ApiError("MaxModel 渠道已退役", 422, "provider_not_supported")
                 if channel["provider"] not in _model_providers(alias, model["provider"]):
                     raise ApiError("模型与渠道不兼容", 422, "model_provider_mismatch")
-                if is_primary:
-                    if primary is not None:
-                        raise ApiError("必须指定一个主渠道", 422, "model_binding_invalid")
-                    primary = (channel_id, _channel_model(alias, channel["provider"], model["upstream_model"], "{}")[0])
-            if primary is None:
-                raise ApiError("必须指定一个主渠道", 422, "model_binding_invalid")
+                upstream = str(_channel_model(alias, channel["provider"], model["upstream_model"], "{}")[0] or "").strip()
+                if not upstream or len(upstream) > 256:
+                    raise ApiError("模型目录中的上游模型ID无效", 500, "model_catalog_invalid")
+                normalized.append((channel_id, weight))
             connection.execute(
-                "INSERT INTO project_model_bindings(project_name,model_alias,channel_id,upstream_model,enabled,updated_by,version,group_managed) "
-                "VALUES (?,?,?,?,?,?,1,1) ON CONFLICT(project_name,model_alias) DO UPDATE SET group_managed=1, "
-                "channel_id=excluded.channel_id,upstream_model=excluded.upstream_model,enabled=excluded.enabled,"
-                "updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP,version=version+1",
-                (canonical, alias, primary[0], primary[1], int(enabled), actor_id),
+                "INSERT INTO project_model_bindings(project_name,model_alias,enabled,updated_by,version) "
+                "VALUES (?,?,?, ?,1) ON CONFLICT(project_name,model_alias) DO UPDATE SET "
+                "enabled=excluded.enabled,updated_by=excluded.updated_by,"
+                "updated_at=CURRENT_TIMESTAMP,version=version+1",
+                (canonical, alias, int(enabled), actor_id),
             )
-            connection.execute("DELETE FROM project_model_channels WHERE project_name=? AND model_alias=?", (canonical, alias))
+            existing = connection.execute(
+                "SELECT channel_id FROM project_model_channels WHERE project_name=? AND model_alias=?", (canonical, alias)
+            ).fetchall()
             connection.executemany(
-                "INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight,is_primary) VALUES (?,?,?,?,?)",
-                [(canonical, alias, c["channelId"], c["weight"], int(c["primary"])) for c in channels],
+                "DELETE FROM project_model_channels WHERE project_name=? AND model_alias=? AND channel_id=?",
+                [(canonical, alias, row["channel_id"]) for row in existing if row["channel_id"] not in seen],
+            )
+            connection.executemany(
+                "INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight) VALUES (?,?,?,?) "
+                "ON CONFLICT(project_name,model_alias,channel_id) DO UPDATE SET weight=excluded.weight",
+                [(canonical, alias, channel_id, weight) for channel_id, weight in normalized],
             )
         return next(item for item in self.project_models(canonical) if item["model"] == alias)
 
-    def resolve(self, principal: ApiPrincipal, alias: str) -> ModelRoute:
+    def resolve(
+        self, principal: ApiPrincipal, alias: str, *, operation: str | None = None,
+        stream: bool = False, multimodal: bool = False,
+        compatible: Callable[[ModelRoute], bool] | None = None,
+        resource_bound: bool = False,
+        resilient: bool = False,
+        excluded_channels: set[str] | None = None,
+    ) -> ModelRoute:
         self.require_enabled()
         with self.database.connect() as connection:
-            row = connection.execute(
+            rows = connection.execute(
                 """
-                SELECT m.alias,m.display_name,c.provider,m.modality,m.protocol,m.capabilities_json,
-                       m.upstream_model,c.id AS channel_id,c.name AS channel_name,c.config_json,
-                       pc.id AS credential_id,pc.secret_ciphertext
+                  SELECT m.alias,m.display_name,m.provider AS model_provider,m.modality,m.protocol,m.capabilities_json,
+                       m.upstream_model,g.weight,c.provider,c.id AS channel_id,c.name AS channel_name,c.config_json,
+                         pc.id AS credential_id,pc.secret_ciphertext,h.state AS health_state,
+                         h.cooldown_until,h.probe_expires_at,
+                         (SELECT COUNT(*) FROM project_model_channels members
+                          WHERE members.project_name=b.project_name AND members.model_alias=b.model_alias) AS group_size
                 FROM model_catalog m
-                JOIN project_model_bindings b
-                  ON b.model_alias=m.alias AND b.project_name=? AND b.enabled=1
-                JOIN provider_channels c
-                  ON c.id=b.channel_id AND c.project_name=? AND c.status='active'
+                JOIN project_model_bindings b ON b.model_alias=m.alias AND b.project_name=? AND b.enabled=1
+                JOIN project_model_channels g ON g.project_name=b.project_name AND g.model_alias=b.model_alias
+                JOIN provider_channels c ON c.id=g.channel_id AND c.project_name=b.project_name
+                  AND c.status='active' AND c.deleted_at IS NULL AND c.provider!='maxmodel'
                 JOIN provider_credentials pc ON pc.channel_id=c.id AND pc.status='active'
+                LEFT JOIN channel_health h ON h.project_name=g.project_name AND h.model_alias=g.model_alias AND h.channel_id=g.channel_id
                 WHERE m.alias=? AND m.enabled=1
+                ORDER BY c.id
                 """,
-                (principal.project_name, principal.project_name, alias),
-            ).fetchone()
-        if row is None:
-            raise ApiError("当前项目未启用该模型或渠道不可用", 403, "model_not_allowed")
-        secret = self.vault.decrypt(row["secret_ciphertext"])
-        if row["provider"] == "vega":
-            (vega.api_token if row["modality"] == "text" else vega.tc3_credentials)(secret)
-        return ModelRoute(
-            alias=row["alias"],
-            display_name=row["display_name"],
-            provider=row["provider"],
-            modality=row["modality"],
-            protocol=row["protocol"],
-            capabilities=_channel_model(alias,row["provider"],row["upstream_model"],row["capabilities_json"])[1],
-            upstream_model=_channel_model(alias,row["provider"],row["upstream_model"],row["capabilities_json"])[0],
-            channel_id=row["channel_id"],
-            channel_name=row["channel_name"],
-            channel_config=_loaded(row["config_json"], {}),
-            credential_id=row["credential_id"],
-            secret=secret,
-        )
+                (principal.project_name, alias),
+            ).fetchall()
+            if resource_bound and rows and int(rows[0]["group_size"]) > 1:
+                raise ApiError(
+                    "asset://素材绑定原渠道，当前多渠道组无法确认资源归属；请改用HTTP(S)素材URL",
+                    422, "provider_resource_route_ambiguous",
+                )
+        if not rows:
+            raise ApiError("当前项目未启用该模型或没有可用渠道", 403, "model_not_allowed")
+        candidates: list[tuple[int, ModelRoute]] = []
+        unsupported = False
+        unavailable = False
+        compatibility_errors: list[ApiError] = []
+        for row in rows:
+            try:
+                secret = self.vault.decrypt(row["secret_ciphertext"])
+                if row["provider"] == "vega":
+                    vega.tokenhub_api_key(secret)
+                config = _loaded(row["config_json"], {})
+                upstream_model, capabilities = _channel_model(
+                    alias, row["provider"], row["upstream_model"], row["capabilities_json"]
+                )
+                route = ModelRoute(
+                    alias=row["alias"], display_name=row["display_name"], provider=row["provider"],
+                    modality=row["modality"], protocol=row["protocol"], capabilities=capabilities,
+                    upstream_model=upstream_model, channel_id=row["channel_id"],
+                    channel_name=row["channel_name"], channel_config=config,
+                    credential_id=row["credential_id"], secret=secret,
+                )
+            except (ApiError, ValueError, TypeError):
+                continue
+            if operation and not self._route_supports_operation(route, operation, stream=stream, multimodal=multimodal):
+                unsupported = True
+                expected_modality = {"chat": "text", "responses": "text", "embeddings": "embedding", "image": "image", "video": "video", "tts": "audio", "audio_generation": "audio", "asr": "audio"}.get(operation)
+                if expected_modality and route.modality != expected_modality:
+                    compatibility_errors.append(ApiError("模型不支持该接口类型", 422, "model_modality_mismatch"))
+                elif operation in {"tts", "audio_generation", "asr"}:
+                    compatibility_errors.append(ApiError("模型不支持该接口类型", 422, "model_modality_mismatch"))
+                elif stream and self._route_supports_operation(route, operation, stream=False, multimodal=multimodal):
+                    compatibility_errors.append(ApiError("模型不支持流式调用", 422, "model_stream_unsupported"))
+                continue
+            if compatible is not None:
+                try:
+                    if not compatible(route):
+                        unsupported = True
+                        continue
+                except ApiError as error:
+                    unsupported = True
+                    compatibility_errors.append(error)
+                    continue
+            if resilient:
+                state = row["health_state"]
+                now = time.time()
+                blocked = (route.channel_id in (excluded_channels or set()) or
+                           state == "open" and (row["cooldown_until"] or 0) > now or
+                           state == "half_open" and (row["probe_expires_at"] or 0) > now)
+                if blocked:
+                    unavailable = True
+                    continue
+            candidates.append((int(row["weight"]), route))
+        if not candidates:
+            if unavailable:
+                raise ApiError("当前模型没有可用的健康渠道，请稍后重试", 503, "model_channels_unavailable")
+            if unsupported:
+                if compatibility_errors and len(compatibility_errors) == len(rows) and all(
+                    error.code == compatibility_errors[0].code for error in compatibility_errors
+                ):
+                    raise compatibility_errors[0]
+                raise ApiError("没有渠道确认支持此请求的操作或参数", 422, "model_operation_unsupported")
+            raise ApiError("当前项目模型没有有效渠道凭证", 403, "model_not_allowed")
+        total_weight = sum(weight for weight, _ in candidates)
+        target = self.routing_random() * total_weight
+        if not 0 <= target < total_weight:
+            raise ApiError("渠道选路随机源返回了无效值", 500, "routing_random_invalid")
+        for weight, route in candidates:
+            if target < weight:
+                return route
+            target -= weight
+        return candidates[-1][1]
 
     def available_models(self, principal: ApiPrincipal) -> list[dict[str, Any]]:
         self.require_enabled()
         with self.database.connect() as connection:
             rows = connection.execute(
                 """
-                SELECT m.alias,m.display_name,m.modality,m.capabilities_json,m.upstream_model,c.provider,c.config_json
+                SELECT m.alias,m.display_name,m.modality,m.capabilities_json,m.upstream_model,m.provider AS model_provider,
+                       c.provider,c.id AS channel_id,pc.secret_ciphertext
                 FROM model_catalog m
-                JOIN project_model_bindings b
-                  ON b.model_alias=m.alias AND b.project_name=? AND b.enabled=1
-                JOIN provider_channels c
-                  ON c.id=b.channel_id AND c.project_name=? AND c.status='active'
+                JOIN project_model_bindings b ON b.model_alias=m.alias AND b.project_name=? AND b.enabled=1
+                JOIN project_model_channels g ON g.project_name=b.project_name AND g.model_alias=b.model_alias
+                JOIN provider_channels c ON c.id=g.channel_id AND c.project_name=b.project_name
+                  AND c.status='active' AND c.deleted_at IS NULL AND c.provider!='maxmodel'
                 JOIN provider_credentials pc ON pc.channel_id=c.id AND pc.status='active'
-                WHERE m.enabled=1
-                ORDER BY m.alias
-                """,
-                (principal.project_name, principal.project_name),
+                WHERE m.enabled=1 ORDER BY m.alias,c.id
+                """, (principal.project_name,),
             ).fetchall()
-        return [
-            {
-                "id": row["alias"],
-                "object": "model",
-                "created": 0,
-                "owned_by": "richbest",
-                "display_name": row["display_name"],
-                "modality": row["modality"],
-                "provider": row["provider"],
-                "manufacturer": _model_manufacturer(row["alias"]),
-                "capabilities": {**_channel_model(row["alias"],row["provider"],row["upstream_model"],row["capabilities_json"])[1],
-                                 **({"billingSite": _loaded(row["config_json"], {}).get("site")} if row["provider"] == "vega" else {})},
-            }
-            for row in rows
-        ]
+        grouped: dict[str, list[tuple[Any, dict[str, Any]]]] = {}
+        for row in rows:
+            try:
+                if row["provider"] == "vega":
+                    vega.tokenhub_api_key(self.vault.decrypt(row["secret_ciphertext"]))
+                capabilities = _channel_model(row["alias"], row["provider"], row["upstream_model"], row["capabilities_json"])[1]
+            except ApiError:
+                continue
+            grouped.setdefault(row["alias"], []).append((row, capabilities))
+        result = []
+        for candidates in grouped.values():
+            row = candidates[0][0]
+            provider_set = sorted({candidate[0]["provider"] for candidate in candidates})
+            keys = set.intersection(*(set(capabilities) for _, capabilities in candidates))
+            capabilities: dict[str, Any] = {}
+            for key in keys:
+                values = [candidate[1][key] for candidate in candidates]
+                if all(isinstance(value, bool) for value in values):
+                    capabilities[key] = all(values)
+                elif all(isinstance(value, list) for value in values):
+                    capabilities[key] = [item for item in values[0] if all(item in value for value in values[1:])]
+                elif all(value == values[0] for value in values):
+                    capabilities[key] = values[0]
+            result.append({
+                "id": row["alias"], "object": "model", "created": 0, "owned_by": "richbest",
+                "display_name": row["display_name"], "modality": row["modality"],
+                "provider": row["model_provider"], "providers": provider_set,
+                "manufacturer": _model_manufacturer(row["alias"]), "capabilities": capabilities,
+            })
+        return result
+
+    @staticmethod
+    def _route_supports_operation(
+        route: ModelRoute, operation: str, *, stream: bool = False, multimodal: bool = False
+    ) -> bool:
+        capabilities = route.capabilities
+        if operation in {"chat", "responses"}:
+            return route.modality == "text" and bool(capabilities.get(operation)) and (not stream or bool(capabilities.get("stream")))
+        if operation == "embeddings":
+            return route.modality == "embedding" and bool(capabilities.get("embeddings")) and (not multimodal or bool(capabilities.get("multimodal")))
+        if operation == "image":
+            return route.modality == "image" and (
+                capabilities.get("generations") is True or capabilities.get("asyncTasks") is True
+            )
+        if operation == "video":
+            return route.modality == "video" and route.protocol in {"async_video", "modeltop_video"}
+        if operation in {"tts", "audio_generation", "asr"}:
+            expected = {"tts": "speech_tts", "audio_generation": "speech_audio_generation", "asr": "speech_asr"}[operation]
+            return route.modality == "audio" and route.protocol == expected
+        return False
 
     def validate_text_operation(
-        self, principal: ApiPrincipal, alias: str, operation: str, *, stream: bool
+        self, principal: ApiPrincipal, alias: str, operation: str, *, stream: bool,
+        payload: dict[str, Any] | None = None,
+        resilient: bool = False, excluded_channels: set[str] | None = None,
     ) -> ModelRoute:
-        route = self.resolve(principal, alias)
-        if route.modality != "text":
-            raise ApiError("该模型不支持文本接口", 422, "model_modality_mismatch")
-        if not route.capabilities.get(operation):
-            raise ApiError(
-                "该模型不支持当前文本接口",
-                422,
-                "model_operation_unsupported",
-                details={"operation": operation},
-            )
-        if stream and not route.capabilities.get("stream"):
-            raise ApiError("该模型不支持流式输出", 422, "model_stream_unsupported")
-        return route
+        request = payload or {}
+        has_image = _contains_image_input(request)
+        image_count = _text_image_count(request)
+        image_data_sizes = _text_image_data_sizes(request)
+        def compatible(route: ModelRoute) -> bool:
+            if has_image and not route.capabilities.get("imageInput"):
+                raise ApiError("模型不支持图片输入", 422, "model_image_input_unsupported")
+            if image_count:
+                maximum_images = {"deepseek": 600, "volcengine_ark": 3600}.get(route.provider)
+                if maximum_images is None or image_count > maximum_images:
+                    return False
+            if image_data_sizes:
+                maximum_bytes = {"deepseek": 32 * 1024 * 1024, "volcengine_ark": 50_000_000}.get(route.provider)
+                if maximum_bytes is None:
+                    return False
+                if any(size > maximum_bytes for size in image_data_sizes):
+                    return False
+            if _contains_file_reference(request) and not (
+                route.provider == "deepseek" and route.alias == "deepseek-v4.1-flash"
+            ):
+                return False
+            if operation == "responses":
+                if route.provider != "deepseek" and {"safety_check", "title"} & set(request):
+                    return False
+                tools = request.get("tools")
+                if tools is not None:
+                    if not isinstance(tools, list):
+                        return False
+                    tool_types = []
+                    for tool in tools:
+                        if not isinstance(tool, dict):
+                            return False
+                        tool_type = tool.get("type")
+                        if not isinstance(tool_type, str):
+                            return False
+                        tool_types.append(tool_type)
+                        if tool_type == "function":
+                            continue
+                        if tool_type == "tool_search":
+                            if not (route.provider == "deepseek" and route.alias == "deepseek-v4.1-flash"
+                                    and tool.get("execution") == "client"):
+                                return False
+                            continue
+                        if tool_type == "web_search":
+                            if not (route.provider == "deepseek" and route.alias == "deepseek-v4-pro"):
+                                return False
+                            continue
+                        if tool_type in {"deepseek_web_search", "deepseek_read_url"}:
+                            if route.provider != "deepseek" or route.alias != "deepseek-v4.1-flash":
+                                return False
+                            continue
+                        if tool_type == "custom" and route.provider == "deepseek" and tool.get("name") == "apply_patch":
+                            continue
+                        return False
+                    if "web_search" in tool_types and {"deepseek_web_search", "deepseek_read_url"} & set(tool_types):
+                        return False
+                    deepseek_tools = {"deepseek_web_search", "deepseek_read_url"} & set(tool_types)
+                    if deepseek_tools and (
+                        set(tool_types) - deepseek_tools
+                        or "functions" in request
+                        or "function_call" in request
+                        or {"safety_check", "title"} & set(request)
+                        or _tool_choice_targets(request.get("tool_choice"), deepseek_tools)
+                    ):
+                        return False
+            elif operation == "chat":
+                tools = request.get("tools")
+                if tools is not None:
+                    if not isinstance(tools, list) or any(not isinstance(tool, dict) for tool in tools):
+                        return False
+                    tool_types = [tool.get("type") for tool in tools]
+                    if any(
+                        not isinstance(tool_type, str)
+                        or tool_type not in {"function", "deepseek_web_search", "deepseek_read_url"}
+                        for tool_type in tool_types
+                    ):
+                        return False
+                    deepseek_tools = {"deepseek_web_search", "deepseek_read_url"} & set(tool_types)
+                    if deepseek_tools and (
+                        route.provider != "deepseek"
+                        or route.alias != "deepseek-v4.1-flash"
+                        or set(tool_types) - deepseek_tools
+                        or "functions" in request
+                        or "function_call" in request
+                        or _tool_choice_targets(request.get("tool_choice"), deepseek_tools)
+                    ):
+                        return False
+            self.validate_deepseek_text_payload(route, operation, request)
+            if {"thinking_enabled", "reasoning_split"} & set(request):
+                return False
+            return True
+        return self.resolve(principal, alias, operation=operation, stream=stream, compatible=compatible,
+                            resilient=resilient, excluded_channels=excluded_channels)
 
     def _base_url(self, route: ModelRoute) -> str:
-        if route.provider == "vega" and route.modality == "text":
-            return vega_vl.BASE_URL
+        if route.provider == "vega" and route.modality == "text" and route.alias in TOKENHUB_TEXT_MODELS:
+            return "https://tokenhub.tencentmaas.com/v1"
         if route.provider == "modeltop":
             return "https://modeltop.ai/api/v3" if route.modality == "video" else "https://modeltop.ai/v1"
         if route.provider == "openai":
@@ -936,8 +1158,8 @@ class ProviderRelay:
 
     @staticmethod
     def _headers(route: ModelRoute) -> dict[str, str]:
-        if route.provider == "vega" and route.modality == "text":
-            return {"authorization": f"Bearer {vega.api_token(route.secret)}", "content-type": "application/json"}
+        if route.provider == "vega":
+            return {"authorization": f"Bearer {vega.tokenhub_api_key(route.secret)}", "content-type": "application/json"}
         if route.provider == "volcengine_speech":
             return {"x-api-key": route.secret, "content-type": "application/json"}
         headers = {"authorization": f"Bearer {route.secret}", "content-type": "application/json"}
@@ -954,17 +1176,24 @@ class ProviderRelay:
 
     async def _request(
         self, route: ModelRoute, method: str, path: str, payload: dict[str, Any] | None = None,
-        *, extra_headers: dict[str, str] | None = None,
+        *, extra_headers: dict[str, str] | None = None, connect_budget: float | None = None,
     ) -> tuple[httpx.Response, dict[str, Any]]:
         if route.provider == "vega" and route.modality != "text":
-            return await self._vega_request(route, path.removeprefix("/"), payload or {})
+            if not vega.is_tokenhub_secret(route.secret):
+                raise ApiError("腾讯云点播渠道已退役；旧任务不再查询，请为新请求配置 TokenHub API Key",
+                               410, "legacy_vod_retired")
+            if route.modality not in {"video", "image"}:
+                raise ApiError("TokenHub Vega 文本模型已退役", 410, "vega_model_retired")
+            return await self._tokenhub_request(route, method, path, payload or {}, connect_budget=connect_budget)
+        submitted = False
         try:
             async with httpx.AsyncClient(
-                timeout=self._model_timeout(generation=method == "POST" and (
+                timeout=self._model_timeout(connect_budget=connect_budget, generation=method == "POST" and (
                     route.modality in {"text", "image", "audio"} or path == "/contents/generations/tasks"
                 )),
                 transport=self.transport,
             ) as client:
+                submitted = method == "POST"
                 response = await client.request(
                     method,
                     f"{self._base_url(route)}{path}",
@@ -992,8 +1221,7 @@ class ProviderRelay:
                 elif isinstance(data.get("msg"), str) and data["msg"]:
                     message = data["msg"][:500]
             if route.provider == "vega":
-                for secret in vega.credentials(route.secret).values():
-                    message = message.replace(secret, "[REDACTED]")
+                message = message.replace(vega.tokenhub_api_key(route.secret), "[REDACTED]")
             raise ApiError(
                 message,
                 response.status_code if 400 <= response.status_code < 600 else 502,
@@ -1004,29 +1232,66 @@ class ProviderRelay:
             raise ApiError("模型供应商返回了无效响应", 502, "provider_response_invalid")
         return response, data
 
-    async def _vega_request(self, route: ModelRoute, action: str, payload: dict[str, Any]):
-        url, headers, body = vega.signed_request(route.secret, route.channel_config, action, payload, _now_epoch())
+    @staticmethod
+    def _is_tokenhub_route(route: ModelRoute) -> bool:
+        return route.provider == "vega" and vega.is_tokenhub_secret(route.secret)
+
+    async def _tokenhub_request(
+        self, route: ModelRoute, method: str, path: str, payload: dict[str, Any], *, connect_budget: float | None = None
+    ) -> tuple[httpx.Response, dict[str, Any]]:
+        valid_paths = {
+            ("POST", "/v1/wand/vega-videos/tasks"),
+            ("POST", "/v1/wand/vega-images/generations"),
+            ("POST", "/v1/wand/si-image/generation"),
+        }
+        is_task_query = method == "GET" and re.fullmatch(
+            r"/v1/wand/vega-(?:videos|images)/tasks/[A-Za-z0-9_-]{1,512}", path
+        )
+        if (method, path) not in valid_paths and not is_task_query:
+            raise ApiError("TokenHub请求路径无效", 500, "provider_adapter_invalid")
+        url = "https://tokenhub.tencentmaas.com" + path
+        headers = {"Authorization": f"Bearer {vega.tokenhub_api_key(route.secret)}",
+                   "Content-Type": "application/json"}
+        submitted = False
         try:
-            async with httpx.AsyncClient(timeout=self._model_timeout(), transport=self.transport) as client:
-                response = await client.post(url, headers=headers, content=body)
+            async with httpx.AsyncClient(timeout=self._model_timeout(generation=method == "POST", connect_budget=connect_budget),
+                                         transport=self.transport) as client:
+                submitted = method == "POST"
+                response = await client.request(method, url, headers=headers,
+                                                json=payload if method != "GET" else None)
         except httpx.RequestError as error:
-            raise self._transport_error(error, submitted=action.startswith("Create")) from error
+            raise self._transport_error(error, submitted=method == "POST") from error
+        except ssl.SSLError as error:
+            raise self._ssl_error(submitted=submitted) from error
         try:
-            data = response.json().get("Response")
-        except (ValueError, AttributeError):
-            data = None
+            data = response.json()
+        except ValueError as error:
+            raise ApiError("TokenHub返回了无效响应", 502, "provider_response_invalid") from error
         if not isinstance(data, dict):
-            raise ApiError("Vega供应商返回了无效响应", 502, "provider_response_invalid")
-        error = data.get("Error")
-        if response.status_code >= 400 or isinstance(error, dict):
-            error = error if isinstance(error, dict) else {}
-            message = str(error.get("Message") or "Vega供应商拒绝了请求")[:500]
-            for secret in vega.credentials(route.secret).values():
-                message = message.replace(secret, "[REDACTED]")
-            code = str(error.get("Code") or "UpstreamError")
-            status = 429 if code.startswith("LimitExceeded") or code.startswith("RequestLimitExceeded") else 502
-            raise ApiError(message, status, "vega_request_failed", details={
-                "upstreamCode": code, "upstreamRequestId": data.get("RequestId"), "automaticRetry": False})
+            raise ApiError("TokenHub返回了无效响应", 502, "provider_response_invalid")
+        task_error = (
+            method == "GET" and str(data.get("status") or "").lower() == "failed"
+            and isinstance(data.get("error"), dict)
+        )
+        if response.status_code >= 400 or (isinstance(data.get("error"), dict) and not task_error):
+            detail = data.get("error") if isinstance(data.get("error"), dict) else data
+            message = str(detail.get("message") or data.get("message") or "TokenHub请求失败")[:500]
+            message = message.replace(vega.tokenhub_api_key(route.secret), "[REDACTED]")
+            status = 429 if response.status_code == 429 else 502
+            error = ApiError(message, status, "tokenhub_request_failed", details={
+                "upstreamCode": str(detail.get("code") or "upstream_error")[:128],
+                "upstreamRequestId": data.get("request_id") if isinstance(data.get("request_id"), str) else None,
+                "automaticRetry": False,
+                "outcomeUnknown": method == "POST" and response.status_code >= 500,
+            })
+            error.upstream_status = response.status_code
+            raise error
+        if task_error:
+            detail = dict(data["error"])
+            detail["message"] = str(detail.get("message") or "TokenHub任务失败").replace(
+                vega.tokenhub_api_key(route.secret), "[REDACTED]"
+            )[:500]
+            data["error"] = detail
         return response, data
 
     async def test_channel(self, channel_id: str) -> dict[str, Any]:
@@ -1062,7 +1327,7 @@ class ProviderRelay:
                 "volcengine_speech": "豆包语音", "maxmodel": "MaxModel",
                 "byteplus_modelark": "BytePlus ModelArk",
                 "modeltop": "ModelTop",
-                "vega": "Vega（腾讯云点播）",
+                "vega": "Vega（腾讯云 TokenHub）",
             }[route.provider]
             message = f"{provider_name}没有可靠的免费凭证探测接口，请绑定模型后从用户端发起一次真实测试"
             with self.database.connect() as connection:
@@ -1109,9 +1374,6 @@ class ProviderRelay:
         usage_dimension: str | None = None,
     ) -> None:
         usage = usage or {}
-        if route.provider == "vega" and route.modality == "text":
-            usage = vega_vl.normalized_usage(usage)
-            usage_dimension = route.channel_config["site"]
         input_tokens = token_count(usage.get("prompt_tokens", usage.get("input_tokens")))
         output_tokens = token_count(usage.get("completion_tokens", usage.get("output_tokens")))
         total_tokens = token_count(usage.get("total_tokens"))
@@ -1237,7 +1499,7 @@ class ProviderRelay:
     async def embeddings(
         self, principal: ApiPrincipal, alias: str, payload: dict[str, Any], *, multimodal: bool
     ) -> tuple[dict[str, Any], str]:
-        route = self.resolve(principal, alias)
+        route = self.resolve(principal, alias, operation="embeddings", multimodal=multimodal)
         if route.modality != "embedding" or not route.capabilities.get("embeddings"):
             raise ApiError("该模型不支持向量化接口", 422, "model_modality_mismatch")
         if multimodal and not route.capabilities.get("multimodal"):
@@ -1303,7 +1565,7 @@ class ProviderRelay:
     async def synthesize_speech(
         self, principal: ApiPrincipal, alias: str, payload: dict[str, Any]
     ) -> tuple[bytes, str, str]:
-        route = self.resolve(principal, alias)
+        route = self.resolve(principal, alias, operation="tts")
         if route.modality != "audio" or route.protocol != "speech_tts":
             raise ApiError("该模型不支持语音合成接口", 422, "model_modality_mismatch")
         text = str(payload.get("input") or "").strip()
@@ -1385,7 +1647,7 @@ class ProviderRelay:
     async def generate_audio(
         self, principal: ApiPrincipal, alias: str, payload: dict[str, Any]
     ) -> tuple[dict[str, Any], str]:
-        route = self.resolve(principal, alias)
+        route = self.resolve(principal, alias, operation="audio_generation")
         if route.modality != "audio" or route.protocol != "speech_audio_generation":
             raise ApiError("该模型不支持音频生成接口", 422, "model_modality_mismatch")
         prompt = str(payload.get("prompt") or "").strip()
@@ -1425,9 +1687,6 @@ class ProviderRelay:
         payload: dict[str, Any],
         idempotency_key: str | None,
     ) -> dict[str, Any]:
-        route = self.resolve(principal, alias)
-        if route.modality != "audio" or route.protocol != "speech_asr":
-            raise ApiError("该模型不支持录音文件识别接口", 422, "model_modality_mismatch")
         audio_url = str(payload.get("url") or "").strip()
         if not audio_url.startswith("https://") or len(audio_url) > 2048:
             raise ApiError("url必须是公网可访问的HTTPS音频地址", 422, "audio_url_invalid")
@@ -1437,6 +1696,18 @@ class ProviderRelay:
             "language": str(payload.get("language") or "").strip() or None,
             "enable_speaker_info": bool(payload.get("enable_speaker_info", False)),
         }
+        if idempotency_key:
+            existing = self._find_idempotent_task(
+                principal, "transcription", idempotency_key, _request_hash("transcription", normalized)
+            )
+            if existing:
+                if existing['project_name'] != principal.project_name:
+                    raise ApiError('录音识别任务不存在', 404, 'transcription_task_not_found')
+                self.model_rate.check(principal, existing['model_alias'], 'inference', existing_task=True)
+                return self._transcription_public(existing)
+        self.require_enabled()
+        alias = self.model_rate.check(principal, alias, 'inference')
+        route = self.resolve(principal, alias, operation="asr")
         task, created = self._create_task(
             principal, route, "transcription", normalized, idempotency_key
         )
@@ -1550,22 +1821,57 @@ class ProviderRelay:
 
     async def text_json(
         self, principal: ApiPrincipal, alias: str, operation: str, payload: dict[str, Any],
-        *, user_session_id: str | None = None,
+        *, user_session_id: str | None = None, route: ModelRoute | None = None,
     ) -> tuple[dict[str, Any], str | None]:
-        route = self.validate_text_operation(principal, alias, operation, stream=False)
-        self.validate_deepseek_text_payload(route, operation, payload)
-        if route.provider == "vega":
-            payload = vega_vl.validate_payload(payload, pro=not route.capabilities.get("textOnly", True))
-        elif {"thinking_enabled", "reasoning_split"} & set(payload):
+        if {"thinking_enabled", "reasoning_split"} & set(payload):
             raise ApiError("该模型不支持Vega-VL推理参数", 422, "text_parameter_unsupported")
-        if _contains_image_input(payload) and not route.capabilities.get("imageInput"):
-            raise ApiError("该模型不支持图片理解", 422, "model_image_input_unsupported")
         path = "/chat/completions" if operation == "chat" else "/responses"
-        upstream_payload = dict(payload)
-        upstream_payload["model"] = route.upstream_model
-        upstream_payload["stream"] = False
-        response, data = await self._request(route, "POST", path, upstream_payload,
-            extra_headers=vega_vl.session_header(principal, user_session_id) if route.provider == "vega" else None)
+        attempted: set[str] = set()
+        deadline = time.monotonic() + self.settings.model_connect_timeout_seconds
+        last_error: ApiError | None = None
+        while len(attempted) < 3:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 and last_error is not None:
+                raise last_error
+            try:
+                candidate = route or self.validate_text_operation(
+                    principal, alias, operation, stream=False, payload=payload,
+                    resilient=True, excluded_channels=attempted,
+                )
+            except ApiError:
+                if last_error is not None:
+                    raise last_error
+                raise
+            route = None
+            attempted.add(candidate.channel_id)
+            self.validate_deepseek_text_payload(candidate, operation, payload)
+            if _contains_image_input(payload) and not candidate.capabilities.get("imageInput"):
+                raise ApiError("该模型不支持图片理解", 422, "model_image_input_unsupported")
+            ticket = self.channel_health.acquire(principal.project_name, alias, candidate.channel_id)
+            if ticket is None:
+                continue
+            upstream_payload = dict(payload)
+            upstream_payload["model"] = candidate.upstream_model
+            upstream_payload["stream"] = False
+            async with self.channel_health.hold(ticket):
+                try:
+                    response, data = await self._request(candidate, "POST", path, upstream_payload,
+                                                         connect_budget=max(0.001, remaining))
+                except ApiError as error:
+                    classification = classify_failure(error)
+                    if classification.category:
+                        self.channel_health.failure(ticket, classification.category)
+                    if not classification.safe_to_retry:
+                        raise
+                    last_error = error
+                    continue
+                self.channel_health.success(ticket)
+            route = candidate
+            break
+        else:
+            if last_error is not None:
+                raise last_error
+            raise ApiError("当前模型没有可用的健康渠道，请稍后重试", 503, "model_channels_unavailable")
         data["model"] = route.alias
         request_id = _provider_request_id(response.headers, data) or f"req_{uuid.uuid4().hex}"
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
@@ -1581,13 +1887,60 @@ class ProviderRelay:
 
     async def text_stream(
         self, principal: ApiPrincipal, alias: str, operation: str, payload: dict[str, Any],
-        *, user_session_id: str | None = None,
+        *, user_session_id: str | None = None, route: ModelRoute | None = None,
     ) -> AsyncIterator[bytes]:
-        route = self.validate_text_operation(principal, alias, operation, stream=True)
+        attempted: set[str] = set()
+        deadline = time.monotonic() + self.settings.model_connect_timeout_seconds
+        last_error: ApiError | None = None
+        while len(attempted) < 3:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 and last_error is not None:
+                raise last_error
+            try:
+                candidate = route or self.validate_text_operation(
+                    principal, alias, operation, stream=True, payload=payload,
+                    resilient=True, excluded_channels=attempted,
+                )
+            except ApiError:
+                if last_error is not None:
+                    raise last_error
+                raise
+            route = None
+            attempted.add(candidate.channel_id)
+            ticket = self.channel_health.acquire(principal.project_name, alias, candidate.channel_id)
+            if ticket is None:
+                continue
+            emitted = False
+            async with self.channel_health.hold(ticket):
+                try:
+                    async for chunk in self._text_stream_once(
+                        principal, alias, operation, payload, user_session_id=user_session_id,
+                        route=candidate, connect_budget=max(0.001, remaining),
+                    ):
+                        emitted = True
+                        yield chunk
+                except ApiError as error:
+                    classification = classify_failure(error)
+                    if classification.category:
+                        self.channel_health.failure(ticket, classification.category)
+                    if emitted or not classification.safe_to_retry:
+                        raise
+                    last_error = error
+                    continue
+                self.channel_health.success(ticket)
+            return
+        if last_error is not None:
+            raise last_error
+        raise ApiError("当前模型没有可用的健康渠道，请稍后重试", 503, "model_channels_unavailable")
+
+    async def _text_stream_once(
+        self, principal: ApiPrincipal, alias: str, operation: str, payload: dict[str, Any],
+        *, user_session_id: str | None = None, route: ModelRoute | None = None,
+        connect_budget: float | None = None,
+    ) -> AsyncIterator[bytes]:
+        route = route or self.validate_text_operation(principal, alias, operation, stream=True, payload=payload)
         self.validate_deepseek_text_payload(route, operation, payload)
-        if route.provider == "vega":
-            payload = vega_vl.validate_payload(payload, pro=not route.capabilities.get("textOnly", True))
-        elif {"thinking_enabled", "reasoning_split"} & set(payload):
+        if {"thinking_enabled", "reasoning_split"} & set(payload):
             raise ApiError("该模型不支持Vega-VL推理参数", 422, "text_parameter_unsupported")
         if _contains_image_input(payload) and not route.capabilities.get("imageInput"):
             raise ApiError("该模型不支持图片理解", 422, "model_image_input_unsupported")
@@ -1597,7 +1950,7 @@ class ProviderRelay:
         upstream_payload["stream"] = True
         try:
             client = httpx.AsyncClient(
-                timeout=self._model_timeout(stream=True),
+                timeout=self._model_timeout(stream=True, connect_budget=connect_budget),
                 transport=self.transport,
             )
         except ssl.SSLError as error:
@@ -1607,11 +1960,12 @@ class ProviderRelay:
         request_id = f"req_{uuid.uuid4().hex}"
         stream_completed = False
         stream_error = False
+        known_unsent = False
         try:
             async with client.stream(
                 "POST",
                 f"{self._base_url(route)}{path}",
-                headers={**self._headers(route), **(vega_vl.session_header(principal, user_session_id) if route.provider == "vega" else {})},
+                headers=self._headers(route),
                 json=upstream_payload,
             ) as response:
                 provider_request_id = _provider_request_id(response.headers)
@@ -1622,13 +1976,6 @@ class ProviderRelay:
                     except ValueError:
                         data = {}
                     message = data.get("message") if isinstance(data, dict) else None
-                    if route.provider == "vega" and isinstance(data, dict):
-                        upstream_error = data.get("error")
-                        if isinstance(upstream_error, dict):
-                            message = upstream_error.get("message") or message
-                        message = str(message or "模型供应商拒绝了流式请求")
-                        for secret in vega.credentials(route.secret).values():
-                            message = message.replace(secret, "[REDACTED]")
                     raise ApiError(
                         str(message or "模型供应商拒绝了流式请求")[:500],
                         response.status_code,
@@ -1646,24 +1993,17 @@ class ProviderRelay:
                             event = json.loads(line[5:].strip())
                         except ValueError:
                             stream_error = True
-                            if route.provider == "vega":
-                                raise ApiError("Vega-VL返回了无效流式数据", 502, "provider_response_invalid")
                             yield f"{line}\n".encode("utf-8")
                             continue
                         if isinstance(event, dict):
                             if event.get("error"):
                                 stream_error = True
-                                if route.provider == "vega":
-                                    safe_event = _json(event)
-                                    for secret in vega.credentials(route.secret).values():
-                                        safe_event = safe_event.replace(_json(secret)[1:-1], "[REDACTED]")
-                                    event = json.loads(safe_event)
                             if "model" in event:
                                 event["model"] = route.alias
                             if isinstance(event.get("usage"), dict):
                                 usage = event["usage"]
                             nested = event.get("response")
-                            if route.provider == "deepseek" and operation == "responses" and isinstance(nested, dict):
+                            if route.provider in {"deepseek", "vega"} and operation == "responses" and isinstance(nested, dict):
                                 if "model" in nested:
                                     nested["model"] = route.alias
                                 if event.get("type") == "response.completed" and isinstance(nested.get("usage"), dict):
@@ -1673,22 +2013,23 @@ class ProviderRelay:
                         yield f"data: {_json(event)}\n".encode("utf-8")
                     else:
                         yield f"{line}\n".encode("utf-8")
-                if route.provider == "vega" and not stream_completed:
-                    raise ApiError("Vega-VL流式响应未完成，请核对结果，勿盲目重试", 502, "provider_stream_incomplete")
         except httpx.RequestError as error:
-            raise self._transport_error(error, submitted=True) from error
+            failure = self._transport_error(error, submitted=True)
+            known_unsent = classify_failure(failure).safe_to_retry
+            raise failure from error
         except ssl.SSLError as error:
             raise self._ssl_error(submitted=True) from error
         finally:
             await client.aclose()
-            self._record_usage(
+            if not known_unsent:
+                self._record_usage(
                 request_id=request_id,
                 principal=principal,
                 route=route,
                 status="succeeded" if usage and (route.provider != "vega" or stream_completed and not stream_error) else "unknown",
                 provider_request_id=provider_request_id,
-                usage=usage,
-            )
+                    usage=usage,
+                )
 
     def _find_idempotent_task(
         self, principal: ApiPrincipal, operation: str, idempotency_key: str, request_hash: str
@@ -1744,11 +2085,10 @@ class ProviderRelay:
                 isinstance(item, dict) and item.get("type") == "video_url" for item in content
             )
             if route.provider == "vega":
-                billing_metadata["vegaSite"] = route.channel_config["site"]
-                billing_metadata["resolution"] = str(resolution or route.capabilities["defaultResolution"]).lower()
+                billing_metadata["providerTransport"] = "tokenhub"
         elif operation == "image":
             if route.provider == "vega":
-                billing_metadata["vegaSite"] = route.channel_config["site"]
+                billing_metadata["providerTransport"] = "tokenhub"
             image = payload.get("image")
             billing_metadata["inputImageCount"] = len(image) if isinstance(image, list) else int(
                 isinstance(image, str) and bool(image.strip())
@@ -1839,6 +2179,33 @@ class ProviderRelay:
             )
         if route.provider == "modeltop":
             return self._modeltop_image_payload(route, payload)
+        if route.provider == "vega" and route.alias in TOKENHUB_SEEDREAM_MODELS:
+            allowed = {"model", "prompt", "image", "n", "size", "response_format", "output_format", "watermark", "stream"}
+            unsupported = sorted(set(payload) - allowed)
+            if unsupported:
+                raise ApiError("TokenHub图片模型不支持这些参数", 422, "image_parameter_unsupported", details={"fields": unsupported})
+            prompt = payload.get("prompt")
+            if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 600:
+                raise ApiError("TokenHub图片提示词须为1到600个字符", 422, "image_prompt_invalid")
+            size = payload.get("size", "2K")
+            if not isinstance(size, str):
+                raise ApiError("TokenHub图片尺寸无效", 422, "image_size_invalid")
+            if size not in {"1K", "1.5K", "2K"}:
+                match = re.fullmatch(r"(\d{1,5})x(\d{1,5})", size)
+                width, height = (int(match[1]), int(match[2])) if match else (0, 0)
+                if not width or not height or not 921600 <= width * height <= 4624220 or max(width, height) > 16 * min(width, height):
+                    raise ApiError("TokenHub图片尺寸无效", 422, "image_size_invalid")
+            if payload.get("output_format", "png") not in {"png", "jpeg"}:
+                raise ApiError("TokenHub图片格式仅支持png或jpeg", 422, "image_output_format_unsupported")
+            if "watermark" in payload and not isinstance(payload["watermark"], bool):
+                raise ApiError("watermark必须为布尔值", 422, "image_parameter_unsupported")
+            upstream = {key: payload[key] for key in ("prompt", "size", "response_format", "output_format", "watermark") if key in payload}
+            upstream["model"] = route.upstream_model
+            if image is not None:
+                upstream["images"] = [image] if isinstance(image, str) else image
+            if len(_json(upstream).encode("utf-8")) > 20_000_000:
+                raise ApiError("TokenHub图片请求体不能超过20 MB", 422, "image_input_too_large")
+            return upstream
         if route.provider not in ARK_PROVIDERS:
             upstream = dict(payload)
             upstream["model"] = route.upstream_model
@@ -1990,13 +2357,37 @@ class ProviderRelay:
         payload: dict[str, Any],
         idempotency_key: str | None,
     ) -> dict[str, Any]:
-        route = self.resolve(principal, alias)
-        if route.modality != "image":
-            raise ApiError("该模型不支持图片接口", 422, "model_modality_mismatch")
-        if route.provider == "vega":
-            from .vega_image_relay import VegaImages
-            return await VegaImages(self).generate(principal, alias, payload, idempotency_key)
-        existing = self._find_idempotent_task(principal, "image", idempotency_key, _request_hash("image", payload)) if idempotency_key else None
+        # Historical MaxModel requests must be replayable after retirement,
+        # but may never trigger a new upstream request or bypass model access.
+        self.require_enabled()
+        legacy = None
+        if idempotency_key:
+            with self.database.connect() as connection:
+                legacy = connection.execute(
+                    "SELECT b.enabled AS binding_enabled,m.enabled AS model_enabled FROM inference_tasks t JOIN provider_channels c ON c.id=t.channel_id "
+                    "JOIN project_model_bindings b ON b.project_name=t.project_name AND b.model_alias=t.model_alias "
+                    "JOIN model_catalog m ON m.alias=t.model_alias "
+                    "WHERE t.api_key_id=? AND t.project_name=? AND t.model_alias=? AND t.operation='image' "
+                    "AND t.idempotency_key=? AND c.provider='maxmodel'",
+                    (principal.id, principal.project_name, alias, idempotency_key),
+                ).fetchone()
+        if legacy:
+            if not legacy["binding_enabled"] or not legacy["model_enabled"]:
+                raise ApiError("当前项目未启用该模型", 403, "model_not_allowed")
+            existing = self._find_idempotent_task(principal, "image", idempotency_key, _request_hash("image", payload))
+            if existing is None:
+                raise ApiError("历史生图任务不存在", 404, "image_task_not_found")
+        else:
+            from .vega_image import MODELS as VEGA_IMAGE_MODELS
+            if alias in VEGA_IMAGE_MODELS:
+                from .vega_image_relay import VegaImages
+                return await VegaImages(self).generate(principal, alias, payload, idempotency_key)
+            existing = self._find_idempotent_task(principal, "image", idempotency_key, _request_hash("image", payload)) if idempotency_key else None
+            if not existing:
+                route = self.resolve(
+                    principal, alias, operation="image",
+                    compatible=lambda candidate: self._image_upstream_payload(candidate, payload) is not None,
+                )
         if existing:
             task, created = existing, False
         else:
@@ -2030,7 +2421,8 @@ class ProviderRelay:
         self, principal: ApiPrincipal, route: ModelRoute, upstream: dict[str, Any], task: dict[str, Any]
     ) -> dict[str, Any]:
         try:
-            response, data = await self._request(route, "POST", "/images/generations", upstream)
+            image_path = "/v1/wand/si-image/generation" if route.provider == "vega" and route.alias in TOKENHUB_SEEDREAM_MODELS else "/images/generations"
+            response, data = await self._request(route, "POST", image_path, upstream)
             provider_id: str | None = None
             if route.provider == "maxmodel":
                 data, provider_id = self._maxmodel_image_response(response, data)
@@ -2054,7 +2446,7 @@ class ProviderRelay:
         data["model"] = route.alias
         provider_id = provider_id or _provider_request_id(response.headers, data)
         images = data.get("data") if isinstance(data.get("data"), list) else []
-        if route.provider in {"byteplus_modelark", "modeltop"}:
+        if route.provider in {"byteplus_modelark", "modeltop"} or route.alias in TOKENHUB_SEEDREAM_MODELS and route.provider == "vega":
             # A partial batch can contain error entries. Only actual outputs
             # count as successful images; an empty/malformed response is not free usage.
             images = [item for item in images if isinstance(item, dict) and (item.get("url") or item.get("b64_json")) and not item.get("error")]
@@ -2066,6 +2458,8 @@ class ProviderRelay:
                     )
                 raise ApiError("模型供应商未返回成功生成的图片", 502, "provider_response_invalid")
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        if route.provider == "vega" and route.alias in TOKENHUB_SEEDREAM_MODELS and isinstance(data.get("tokenhub_usage"), dict):
+            usage = {"total_tokens": data["tokenhub_usage"].get("total_tokens")}
         with self.database.connect() as connection:
             connection.execute(
                 "UPDATE inference_tasks SET status='succeeded',progress=100,provider_request_id=?,"
@@ -2113,7 +2507,10 @@ class ProviderRelay:
 
     def _video_submit_payload(self, route: ModelRoute, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         if route.provider == "vega":
-            return "/CreateAigcVideoTask", vega.submit_payload(route, payload)
+            if not vega.is_tokenhub_secret(route.secret):
+                raise ApiError("腾讯云点播渠道已退役；请为新请求配置 TokenHub API Key",
+                               410, "legacy_vod_retired")
+            return "/v1/wand/vega-videos/tasks", vega.tokenhub_video_payload(route, payload)
         if route.provider in ARK_PROVIDERS:
             return self._volcengine_video_submit_payload(route, payload)
         if route.provider == "aliyun_bailian":
@@ -2467,23 +2864,58 @@ class ProviderRelay:
         payload: dict[str, Any],
         idempotency_key: str | None,
     ) -> dict[str, Any]:
-        route = self.resolve(principal, alias)
-        if route.modality != "video":
-            raise ApiError("该模型不支持视频接口", 422, "model_modality_mismatch")
         if idempotency_key:
             existing = self._find_idempotent_task(principal, "video", idempotency_key, _request_hash("video", payload))
             if existing:
+                if existing['project_name'] != principal.project_name:
+                    raise ApiError('视频任务不存在', 404, 'video_task_not_found')
+                self.model_rate.check(principal, existing["model_alias"], 'inference', existing_task=True)
+                if existing["status"] not in TERMINAL_TASK_STATUSES:
+                    old_route = self._task_route(existing)
+                    if old_route.provider == "vega" and not self._is_tokenhub_route(old_route):
+                        raise ApiError("腾讯云点播渠道已退役；历史未完成任务不再查询",
+                                       410, "legacy_vod_retired", details={"taskId": existing["id"]})
                 return self._video_public(existing)
-        parent_id = seedance_draft.validate(route, payload)
-        billing_context = None
+        self.require_enabled()
+        alias = self.model_rate.check(principal, alias, 'inference')
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        content = metadata.get("content")
+        has_draft_ref = isinstance(content, list) and any(isinstance(item, dict) and item.get("type") == "draft_task" for item in content)
+        reference_id = None
+        if has_draft_ref and alias == seedance_draft.MODEL:
+            validation_route = SimpleNamespace(alias=alias, provider="volcengine_ark", capabilities={"draft": True})
+            reference_id = seedance_draft.validate(validation_route, payload)
         parent = None
-        if parent_id:
+        if isinstance(reference_id, str) and reference_id.startswith("vid_") and 5 <= len(reference_id) <= 128:
             try:
-                parent = self.get_local_task(principal, parent_id)
+                parent = self.get_local_task(principal, reference_id)
             except ApiError as error:
                 if error.code != "video_task_not_found":
                     raise
                 raise ApiError("样片任务不存在或不属于当前业务Key", 404, "video_draft_not_found") from error
+        def video_compatible(candidate: ModelRoute) -> bool:
+            if parent is not None and candidate.channel_id != parent["channel_id"]:
+                return False
+            self._video_submit_payload(candidate, payload)
+            return True
+        try:
+            route = self.resolve(
+                principal, alias, operation="video", compatible=video_compatible,
+                resource_bound=_contains_asset_reference(payload),
+            )
+        except ApiError as error:
+            if parent is not None and error.code == "model_operation_unsupported":
+                raise ApiError("样片原渠道不可用于当前模型，请恢复原渠道绑定或重新生成样片", 409, "video_draft_route_changed") from error
+            raise
+        if route.modality != "video":
+            raise ApiError("该模型不支持视频接口", 422, "model_modality_mismatch")
+        if self._is_tokenhub_route(route) and not idempotency_key:
+            raise ApiError("TokenHub视频任务必须提供Idempotency-Key", 422, "idempotency_key_required")
+        parent_id = seedance_draft.validate(route, payload)
+        billing_context = None
+        if parent_id:
+            if parent is None:
+                raise ApiError("样片任务不存在或不属于当前业务Key", 404, "video_draft_not_found")
             billing_context = seedance_draft.source_context(parent, route, _now_epoch())
             # Keep the accepted Draft's account/credential version. Current
             # resolve() above still enforces active channel and Key permission.
@@ -2494,12 +2926,6 @@ class ProviderRelay:
         path, upstream_payload = self._video_submit_payload(route, payload)
         if parent is not None:
             upstream_payload["content"][0]["draft_task"]["id"] = parent["upstream_task_id"]
-        if route.provider == "vega":
-            from .vega_resources import VegaResources
-            resources = VegaResources(self)
-            for item in upstream_payload.get("FileInfos", []):
-                if item["Url"].startswith("asset://"):
-                    resources.owns(principal, route, "AssetId", item["Url"][8:].rstrip("/"))
         task, created = self._create_task(principal, route, "video", payload, idempotency_key, billing_context=billing_context)
         if not created:
             return self._video_public(task)
@@ -2509,7 +2935,7 @@ class ProviderRelay:
                 output = data.get("output") if isinstance(data.get("output"), dict) else {}
                 upstream_task_id = output.get("task_id")
             elif route.provider == "vega":
-                upstream_task_id = data.get("TaskId")
+                upstream_task_id = data.get("id")
             elif route.provider in ARK_PROVIDERS:
                 upstream_task_id = data.get("id")
             else:
@@ -2517,8 +2943,14 @@ class ProviderRelay:
                 if not upstream_task_id and isinstance(data.get("task"), dict):
                     upstream_task_id = data["task"].get("id")
             if not isinstance(upstream_task_id, (str, int)) or not str(upstream_task_id):
-                raise ApiError("供应商未返回任务ID", 502, "provider_task_id_missing")
-            provider_id = data.get("RequestId") if route.provider == "vega" else _provider_request_id(response.headers, data)
+                raise ApiError("供应商未返回任务ID", 502, "provider_task_id_missing",
+                               details={"outcomeUnknown": self._is_tokenhub_route(route)})
+            if route.provider == "vega" and self._is_tokenhub_route(route) and not re.fullmatch(
+                r"[A-Za-z0-9_-]{1,512}", str(upstream_task_id)
+            ):
+                raise ApiError("TokenHub返回了无效任务ID，请勿更换幂等键重试", 502,
+                               "provider_task_id_invalid", details={"outcomeUnknown": True})
+            provider_id = data.get("request_id") if route.provider == "vega" else _provider_request_id(response.headers, data)
             with self.database.connect() as connection:
                 connection.execute(
                     "UPDATE inference_tasks SET upstream_task_id=?,status='queued',provider_request_id=?,"
@@ -2532,6 +2964,12 @@ class ProviderRelay:
                     "completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
                     (error.code, error.message, task["id"]),
                 )
+            outcome_unknown = error.details.get("outcomeUnknown", error.code in {
+                "provider_response_invalid", "provider_response_timeout", "provider_unreachable",
+            })
+            if self._is_tokenhub_route(route) and outcome_unknown:
+                self._record_usage(request_id=task["id"], task_id=task["id"], principal=principal,
+                                   route=route, status="unknown")
             raise
         return self._video_public(self.get_local_task(principal, task["id"]))
 
@@ -2542,9 +2980,6 @@ class ProviderRelay:
         payload: dict[str, Any],
         idempotency_key: str | None,
     ) -> dict[str, Any]:
-        route = self.resolve(principal, alias)
-        if route.modality != "video":
-            raise ApiError("该模型不支持视频接口", 422, "model_modality_mismatch")
         metadata = {
             key: value
             for key, value in payload.items()
@@ -2655,17 +3090,22 @@ class ProviderRelay:
         task = self.get_local_task(principal, task_id)
         if task.get("operation") != "video":
             raise ApiError("视频任务不存在", 404, "video_task_not_found")
-        if task["status"] in TERMINAL_TASK_STATUSES or not task.get("upstream_task_id"):
+        if task["status"] in TERMINAL_TASK_STATUSES:
             return self._video_public(task)
         route = self._task_route(task)
+        if route.provider == "vega" and not self._is_tokenhub_route(route):
+            raise ApiError("腾讯云点播渠道已退役；历史未完成任务不再查询",
+                           410, "legacy_vod_retired", details={"taskId": task_id})
+        if not task.get("upstream_task_id"):
+            return self._video_public(task)
         upstream_id = task["upstream_task_id"]
         error_code_value: str | None = None
         if route.provider == "vega":
-            response, data = await self._request(route, "POST", "/DescribeTaskDetail", {"TaskId": upstream_id})
-            result = vega.video_result(data)
+            response, data = await self._request(route, "GET", f"/v1/wand/vega-videos/tasks/{upstream_id}")
+            result = vega.tokenhub_video_result(data)
             status, result_url, usage = result["status"], result["url"], result["usage"]
-            seconds_value = result.get("seconds")
-            error, error_code_value = result.get("error"), result.get("error_code")
+            seconds_value = result["seconds"]
+            error, error_code_value = result["error"], result["error_code"]
             metadata = result["metadata"]
         elif route.provider == "aliyun_bailian":
             response, data = await self._request(route, "GET", f"/tasks/{upstream_id}")
@@ -2748,7 +3188,7 @@ class ProviderRelay:
             seconds = float(seconds_value) if seconds_value is not None else None
         except (TypeError, ValueError):
             seconds = None
-        provider_id = data.get("RequestId") if route.provider == "vega" else _provider_request_id(response.headers, data)
+        provider_id = data.get("request_id") if route.provider == "vega" else _provider_request_id(response.headers, data)
         provider_id = provider_id or task.get("provider_request_id")
         progress = 100 if status in TERMINAL_TASK_STATUSES else (50 if status == "running" else 0)
         error_code = error_code_value if status == "failed" else None

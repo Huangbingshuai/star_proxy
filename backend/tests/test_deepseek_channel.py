@@ -91,8 +91,8 @@ def test_v41_flash_replaces_legacy_alias_and_preserves_project_group_and_history
         connection.execute("INSERT INTO projects(name,display_name) VALUES ('legacy','Legacy')")
         connection.execute("INSERT INTO provider_channels(id,project_name,name,provider) VALUES ('ark','legacy','Ark','volcengine_ark')")
         connection.execute("INSERT INTO model_catalog(alias,display_name,provider,modality,protocol,upstream_model) VALUES ('deepseek-v4-flash','DeepSeek V4 Flash','volcengine_ark','text','openai_text','deepseek-v4-flash-260425')")
-        connection.execute("INSERT INTO project_model_bindings(project_name,model_alias,channel_id,upstream_model,enabled,updated_by,version,group_managed) VALUES ('legacy','deepseek-v4-flash','ark','deepseek-v4-flash-260425',1,'admin',4,1)")
-        connection.execute("INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight,is_primary) VALUES ('legacy','deepseek-v4-flash','ark',7,1)")
+        connection.execute("INSERT INTO project_model_bindings(project_name,model_alias,enabled,updated_by,version) VALUES ('legacy','deepseek-v4-flash',1,'admin',4)")
+        connection.execute("INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight) VALUES ('legacy','deepseek-v4-flash','ark',7)")
         connection.execute("INSERT INTO billing_model_rates(id,model_alias,metric,resolution,effective_month,unit_size,unit_price_micros,created_by) VALUES ('old-rate','deepseek-v4-flash','input_tokens','','2026-10',1000000,2000000,'admin')")
         connection.execute("INSERT INTO request_logs(api_key_id,project_name,action,status_code,duration_ms,model_alias) VALUES ('legacy-key','legacy','chat',200,1,'deepseek-v4-flash')")
         connection.execute("DELETE FROM app_migrations WHERE id='deepseek-v4-1-flash-replacement-v1'")
@@ -100,8 +100,8 @@ def test_v41_flash_replaces_legacy_alias_and_preserves_project_group_and_history
     database.initialize()
     database.initialize()
     with database.connect() as connection:
-        assert connection.execute("SELECT channel_id,upstream_model,version,group_managed FROM project_model_bindings WHERE project_name='legacy' AND model_alias='deepseek-v4.1-flash'").fetchone()[:] == ('ark','deepseek-v4-1-flash-261017',4,1)
-        assert connection.execute("SELECT channel_id,weight,is_primary FROM project_model_channels WHERE project_name='legacy' AND model_alias='deepseek-v4.1-flash'").fetchone()[:] == ('ark',7,1)
+        assert connection.execute("SELECT version FROM project_model_bindings WHERE project_name='legacy' AND model_alias='deepseek-v4.1-flash'").fetchone()[:] == (4,)
+        assert connection.execute("SELECT channel_id,weight FROM project_model_channels WHERE project_name='legacy' AND model_alias='deepseek-v4.1-flash'").fetchone()[:] == ('ark',7)
         assert connection.execute("SELECT enabled FROM model_catalog WHERE alias='deepseek-v4-flash'").fetchone()[0] == 0
         assert connection.execute("SELECT unit_price_micros FROM billing_model_rates WHERE id='old-rate'").fetchone()[0] == 2000000
         assert connection.execute("SELECT model_alias FROM request_logs WHERE api_key_id='legacy-key'").fetchone()[0] == 'deepseek-v4-flash'
@@ -115,3 +115,25 @@ def test_v41_flash_fresh_catalog_does_not_seed_sales_price_or_legacy_alias(tmp_p
         assert connection.execute("SELECT upstream_model,enabled FROM model_catalog WHERE alias='deepseek-v4.1-flash'").fetchone()[:] == ('deepseek-v4-1-flash-261017',1)
         assert connection.execute("SELECT COUNT(*) FROM model_catalog WHERE alias='deepseek-v4-flash'").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM billing_sales_rates WHERE model_alias='deepseek-v4.1-flash'").fetchone()[0] == 0
+
+@pytest.mark.parametrize('alias', ['deepseek-v4-pro', 'deepseek-v4.1-flash', 'glm-5.2'])
+def test_tokenhub_text_channel_is_opt_in_and_uses_official_api(tmp_path, alias):
+    with relay_client(tmp_path) as client:
+        key_id, key, original = provision(client, provider='volcengine_ark', alias=alias, upstream_model='ignored')
+        relay = client.app.state.provider_relay
+        channel = relay.create_channel(project_name='relay_project', name='TokenHub', provider='vega', config={}, secret=json.dumps({'apiKey':'tokenhub-secret-example'}), actor_id='admin')
+        model = next(item for item in relay.project_models('relay_project') if item['model'] == alias)
+        assert 'vega' in model['providers']
+        assert [item['channelId'] for item in model['channels']] == [original['id']]
+        relay.set_model_channel_group('relay_project', alias, [{'channelId':channel['id'],'weight':1}], True, model['version'], 'admin')
+        def handler(request):
+            assert str(request.url) == 'https://tokenhub.tencentmaas.com/v1/chat/completions'
+            assert request.headers['authorization'] == 'Bearer tokenhub-secret-example'
+            assert json.loads(request.content)['model'] == alias
+            return httpx.Response(200, json={'id':'tokenhub-call','choices':[{'message':{'content':'ok'}}], 'usage':{'prompt_tokens':2,'completion_tokens':1,'total_tokens':3}})
+        relay.transport = httpx.MockTransport(handler)
+        response = client.post('/v1/chat/completions', headers={'Authorization':'Bearer '+key}, json={'model':alias,'messages':[{'role':'user','content':'hi'}]})
+        assert response.status_code == 200
+        with client.app.state.database.connect() as connection:
+            usage = connection.execute("SELECT channel_id,total_tokens FROM inference_usage WHERE request_id='tokenhub-call'").fetchone()
+            assert tuple(usage) == (channel['id'],3)

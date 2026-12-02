@@ -91,12 +91,14 @@ def test_gpt_image_alias_migration_handles_legacy_bindings(
         channel = relay.create_channel(
             project_name="legacy-image",
             name=f"legacy-{provider}",
-            provider=provider,
+            provider="openai" if provider == "maxmodel" else provider,
             config={},
             secret=f"legacy-{provider}-secret",
             actor_id="super-admin",
         )
         with client.app.state.database.connect() as connection:
+            if provider == "maxmodel":
+                connection.execute("UPDATE provider_channels SET provider='maxmodel' WHERE id=?", (channel["id"],))
             connection.execute(
                 "INSERT INTO model_catalog"
                 "(alias,display_name,provider,modality,protocol,upstream_model,capabilities_json) "
@@ -105,10 +107,11 @@ def test_gpt_image_alias_migration_handles_legacy_bindings(
             )
             connection.execute(
                 "INSERT INTO project_model_bindings"
-                "(project_name,model_alias,channel_id,upstream_model,enabled,updated_by) "
-                "VALUES (?,?,?,?,1,?)",
-                ("legacy-image", "image2.0", channel["id"], "gpt-image-2", "admin"),
+                "(project_name,model_alias,enabled,updated_by) "
+                "VALUES (?,?,1,?)",
+                ("legacy-image", "image2.0", "admin"),
             )
+            connection.execute("INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight) VALUES (?,?,?,1)", ("legacy-image", "image2.0", channel["id"]))
 
         Database(client.app.state.database.path).initialize()
 
@@ -122,7 +125,7 @@ def test_gpt_image_alias_migration_handles_legacy_bindings(
             binding_count = connection.execute(
                 "SELECT COUNT(*) FROM project_model_bindings WHERE model_alias='gpt-image-2'"
             ).fetchone()[0]
-        assert provider == "maxmodel"
+        assert provider == "modeltop"
         assert legacy_count == 0
         assert binding_count == expected_bindings
 
@@ -144,25 +147,21 @@ def provision(
         project_name=project_name,
         name=f"{provider}-production",
         provider=provider,
-        config=config or ({"site": "domestic", "subAppId": "123456"} if provider == "vega" else {}),
-        secret=json.dumps({"secretId": "example-id-12345678", "secretKey": "example-key-12345678",
-                           **({"apiToken": "mock-vl-token-12345678"} if alias.startswith("wand-vega-vl-") else {})}) if provider == "vega" else f"secret-{provider}-abcdefgh",
+        config=config or {},
+        secret=json.dumps({"apiKey": "mock-tokenhub-key-12345678"}) if provider == "vega" else f"secret-{provider}-abcdefgh",
         actor_id="super-admin",
     )
-    relay.set_project_models(
-        project_name,
-        [
-            {
-                "model": alias,
-                "channelId": channel["id"],
-                "upstreamModel": upstream_model,
-                "enabled": True,
-            }
-        ],
-        "business-admin",
-    )
+    relay.set_model_channel_group(project_name, alias, [{"channelId": channel["id"], "weight": 1}], True, 0, "business-admin")
     return key_id, secret, channel
 
+
+
+def configure_test_bindings(relay, project_name, bindings, actor_id):
+    """Prepare groups through the current management API used by these tests."""
+    for item in bindings:
+        current = next(m for m in relay.project_models(project_name) if m["model"] == item["model"])
+        relay.set_model_channel_group(project_name, item["model"],
+            [{"channelId": item["channelId"], "weight": 1}], item.get("enabled", True), current["version"], actor_id)
 
 def test_default_disabled_isolated_from_existing_api(tmp_path: Path) -> None:
     app = create_app(build_settings(tmp_path / "disabled.db"))
@@ -212,11 +211,7 @@ def test_credentials_are_encrypted_masked_and_cross_project_binding_is_rejected(
         assert "secret" not in channel
 
         with pytest.raises(ApiError) as error:
-            relay.set_project_models(
-                "project_b",
-                [{"model": "glm-5.2", "channelId": channel["id"], "upstreamModel": "ignored-model"}],
-                "admin",
-            )
+            relay.set_model_channel_group("project_b", "glm-5.2", [{"channelId": channel["id"], "weight": 1}], True, 0, "admin")
         assert error.value.code == "cross_project_channel_forbidden"
 
 
@@ -239,7 +234,7 @@ def test_project_model_access_and_channel_status_are_immediate_for_all_keys(tmp_
         with client.app.state.database.connect() as connection:
             assert connection.execute("SELECT COUNT(*) FROM api_key_model_permissions").fetchone()[0] == 0
 
-        client.app.state.provider_relay.set_project_models("relay_project", [], "admin")
+        client.app.state.provider_relay.set_model_channel_group("relay_project", "glm-5.2", [{"channelId": channel["id"], "weight": 1}], False, 1, "admin")
         assert client.get("/v1/models", headers=headers).json()["data"] == []
         assert client.get("/v1/models", headers=second_headers).json()["data"] == []
         denied = client.post(
@@ -250,11 +245,7 @@ def test_project_model_access_and_channel_status_are_immediate_for_all_keys(tmp_
         assert denied.status_code == 403
         assert denied.json()["error"]["code"] == "model_not_allowed"
 
-        client.app.state.provider_relay.set_project_models(
-            "relay_project",
-            [{"model": "glm-5.2", "channelId": channel["id"], "enabled": True}],
-            "admin",
-        )
+        client.app.state.provider_relay.set_model_channel_group("relay_project", "glm-5.2", [{"channelId": channel["id"], "weight": 1}], True, 2, "admin")
         assert [item["id"] for item in client.get("/v1/models", headers=second_headers).json()["data"]] == ["glm-5.2"]
         client.app.state.provider_relay.set_channel_status(channel["id"], False)
         assert client.get("/v1/models", headers=headers).json()["data"] == []
@@ -501,7 +492,7 @@ def test_seed_audio_and_async_asr_protocols(tmp_path: Path) -> None:
             project_name="speech-project", name="speech", provider="volcengine_speech", config={},
             secret="secret-volcengine_speech-abcdefgh", actor_id="super-admin",
         )
-        relay.set_project_models("speech-project", [
+        configure_test_bindings(relay, "speech-project", [
             {"model": "doubao-seed-audio-1.0", "channelId": channel["id"], "enabled": True},
             {"model": "doubao-seedasr-2.0", "channelId": channel["id"], "enabled": True},
         ], "admin")
@@ -535,7 +526,7 @@ def test_speech_validation_guards_and_manual_channel_test(tmp_path: Path) -> Non
             project_name="speech-guards", name="speech", provider="volcengine_speech", config={},
             secret="speech-secret-abcdefgh", actor_id="owner",
         )
-        relay.set_project_models("speech-guards", [
+        configure_test_bindings(relay, "speech-guards", [
             {"model": "doubao-seed-tts-2.0", "channelId": channel["id"], "enabled": True},
             {"model": "doubao-seedasr-2.0", "channelId": channel["id"], "enabled": True},
             {"model": "doubao-seed-audio-1.0", "channelId": channel["id"], "enabled": True},
@@ -594,7 +585,7 @@ def test_multimodal_embedding_and_speech_error_mapping(tmp_path: Path) -> None:
             json={"model": "doubao-embedding-vision", "input": [{"type": "text", "text": "hello"}]},
         )
         assert good.status_code == 200
-        relay.set_project_models("relay_project", [
+        configure_test_bindings(relay, "relay_project", [
             {"model": "doubao-embedding-vision", "channelId": channel["id"], "enabled": True},
             {"model": "glm-5.2", "channelId": channel["id"], "enabled": True},
         ], "admin")
@@ -689,7 +680,7 @@ def test_audio_generation_unknown_duration_and_asr_submit_failure(tmp_path: Path
             project_name="speech-errors", name="speech", provider="volcengine_speech", config={},
             secret="speech-secret-abcdefgh", actor_id="owner",
         )
-        relay.set_project_models("speech-errors", [
+        configure_test_bindings(relay, "speech-errors", [
             {"model": "doubao-seed-audio-1.0", "channelId": channel["id"], "enabled": True},
             {"model": "doubao-seedasr-2.0", "channelId": channel["id"], "enabled": True},
         ], "admin")
@@ -731,28 +722,23 @@ def test_image_idempotency_prevents_duplicates_and_conflicts(tmp_path: Path) -> 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
-        assert request.url == httpx.URL("https://aiapi.maxmaas.com/v1/images/generations")
-        assert request.headers["authorization"] == "Bearer secret-maxmodel-abcdefgh"
+        assert request.url == httpx.URL("https://modeltop.ai/v1/images/generations")
+        assert request.headers["authorization"] == "Bearer secret-modeltop-abcdefgh"
         payload = json.loads(request.content)
         assert payload["model"] == "gpt-image-2"
         return httpx.Response(
             200,
             json={
-                "code": 200,
-                "msg": "",
-                "request_id": "maxmodel-image-request",
-                "data": {
-                    "created": 1,
-                    "data": [{"url": "https://cdn.example.com/image.png"}],
-                    "usage": {"input_tokens": 3, "output_tokens": 7, "total_tokens": 10},
-                },
+                "created": 1,
+                "data": [{"url": "https://cdn.example.com/image.png"}],
+                "usage": {"input_tokens": 3, "output_tokens": 7, "total_tokens": 10},
             },
         )
 
     with relay_client(tmp_path) as client:
         _, secret, _ = provision(
             client,
-            provider="maxmodel",
+            provider="modeltop",
             alias="gpt-image-2",
             upstream_model="ignored-model",
         )
@@ -788,32 +774,12 @@ def test_image_idempotency_prevents_duplicates_and_conflicts(tmp_path: Path) -> 
 def test_maxmodel_envelope_errors_are_not_reported_as_success(
     tmp_path: Path, body: dict, expected_code: str
 ) -> None:
-    with relay_client(tmp_path) as client:
-        _, secret, _ = provision(
-            client,
-            provider="maxmodel",
-            alias="gpt-image-2",
-            upstream_model="ignored-model",
-        )
-        client.app.state.provider_relay.transport = httpx.MockTransport(
-            lambda _: httpx.Response(200, json=body)
-        )
-        response = client.post(
-            "/v1/images/generations",
-            headers={"Authorization": f"Bearer {secret}"},
-            json={"model": "gpt-image-2", "prompt": "cat"},
-        )
-        with client.app.state.database.connect() as connection:
-            task = connection.execute(
-                "SELECT status,error_code FROM inference_tasks WHERE operation='image'"
-            ).fetchone()
-            usage_count = connection.execute("SELECT COUNT(*) FROM inference_usage").fetchone()[0]
+    from app.errors import ApiError
+    from app.provider_relay import ProviderRelay
 
-    assert response.status_code in {401, 502}
-    assert response.json()["error"]["code"] == expected_code
-    assert task["status"] == "failed"
-    assert task["error_code"] == expected_code
-    assert usage_count == 0
+    with pytest.raises(ApiError) as caught:
+        ProviderRelay._maxmodel_image_response(httpx.Response(200), body)
+    assert caught.value.code == expected_code
 
 
 @pytest.mark.parametrize(
@@ -1106,7 +1072,7 @@ def test_volcengine_video_advanced_payloads_are_filtered_and_forwarded(tmp_path:
             },
         )
 
-        relay.set_project_models(
+        configure_test_bindings(relay,
             "relay_project",
             [{"model": "doubao-seedance-1.0-pro", "channelId": channel["id"], "enabled": True}],
             "admin",
@@ -1282,7 +1248,7 @@ def test_volcengine_video_model_capability_validation(tmp_path: Path) -> None:
         )
         assert fixed_camera_20.json()["error"]["code"] == "video_camera_unsupported"
 
-        relay.set_project_models(
+        configure_test_bindings(relay,
             "relay_project",
             [{"model": "doubao-seedance-1.0-pro", "channelId": channel["id"], "enabled": True}],
             "admin",
@@ -1635,9 +1601,8 @@ def test_schema_migration_is_idempotent_and_catalog_has_no_default_bindings(tmp_
         "dola-seedream-5.0-pro", "dola-seedream-5.0-lite", "dola-seedream-5.0-flash",
         "wan3.0-video", "doubao-embedding-vision", "doubao-seed-tts-2.0",
         "doubao-seedasr-2.0", "doubao-seed-audio-1.0",
-        "vega-1.0-lite", "vega-1.0-pro", "vega-1.0-pro-fast", "vega-1.0-pro-mini", "vega-1.5-pro",
+        "vega-1.0-lite",
         "vega-image-1.0-lite", "vega-image-1.0-flash", "vega-image-1.0-pro",
-        "wand-vega-vl-1.0-lite", "wand-vega-vl-1.0-flash", "wand-vega-vl-1.0-pro",
     ])
     with app.state.database.connect() as connection:
         upstream_models = dict(
@@ -1696,17 +1661,10 @@ def test_schema_migration_is_idempotent_and_catalog_has_no_default_bindings(tmp_
         "doubao-seed-tts-2.0": "seed-tts-2.0",
         "doubao-seedasr-2.0": "volc.seedasr.auc",
         "doubao-seed-audio-1.0": "seed-audio-1.0",
-        "vega-1.0-lite": "1.0-lite",
-        "vega-1.0-pro": "1.0-pro",
-        "vega-1.0-pro-fast": "1.0-pro-fast",
-        "vega-1.0-pro-mini": "1.0-pro-mini",
-        "vega-1.5-pro": "1.5-pro",
-        "vega-image-1.0-lite": "1.0-lite",
-        "vega-image-1.0-flash": "1.0-flash",
-        "vega-image-1.0-pro": "1.0-pro",
-        "wand-vega-vl-1.0-lite": "wand-vega-vl-1.0-lite",
-        "wand-vega-vl-1.0-flash": "wand-vega-vl-1.0-flash",
-        "wand-vega-vl-1.0-pro": "wand-vega-vl-1.0-pro",
+        "vega-1.0-lite": "wand-vega-video-1.0-lite",
+        "vega-image-1.0-lite": "wand-vega-image-lite",
+        "vega-image-1.0-flash": "wand-vega-image-flash",
+        "vega-image-1.0-pro": "wand-vega-image-pro",
     }
     assert seedream_capabilities
     assert all(
@@ -1858,7 +1816,7 @@ def test_catalog_separates_model_manufacturer_from_channel_adapter(tmp_path: Pat
         assert catalog["dreamina-seedance-2.5"]["manufacturer"] == "bytedance"
         assert catalog["dreamina-seedance-2.5"]["providers"] == ["byteplus_modelark", "modeltop"]
         assert catalog["gpt-image-2"]["manufacturer"] == "openai"
-        assert catalog["vega-1.0-pro"]["manufacturer"] == "tencent"
+        assert catalog["vega-1.0-lite"]["manufacturer"] == "tencent"
         assert catalog["glm-5.2"]["upstreamModel"] == "glm-5-2-260617"
         assert catalog["glm-5.2"]["capabilities"]["chat"] is True
 
@@ -1885,8 +1843,8 @@ def test_legacy_binding_migrates_to_channel_group_once(tmp_path: Path) -> None:
         assert tuple(connection.execute("SELECT channel_id,credential_id,upstream_model FROM inference_tasks WHERE id='t'").fetchone()) == ('c','cred','glm-5-2-260617')
         assert connection.execute("SELECT channel_id FROM inference_usage WHERE id='u'").fetchone()[0] == 'c'
         assert connection.execute("SELECT total_micros FROM billing_statements WHERE id='b'").fetchone()[0] == 42
-        row = connection.execute("SELECT channel_id,weight,is_primary FROM project_model_channels WHERE project_name='p' AND model_alias='glm-5.2'").fetchone()
-        assert tuple(row) == ('c', 1, 1)
+        row = connection.execute("SELECT channel_id,weight FROM project_model_channels WHERE project_name='p' AND model_alias='glm-5.2'").fetchone()
+        assert tuple(row) == ('c', 1)
         connection.execute("UPDATE project_model_channels SET weight=37 WHERE project_name='p' AND model_alias='glm-5.2'")
     db.initialize()
     with db.connect() as connection:
@@ -1898,6 +1856,10 @@ def test_channel_group_migration_failure_rolls_back_marker_and_rows(tmp_path: Pa
     db = Database(tmp_path / 'migration-rollback.db')
     db.initialize()
     with db.connect() as connection:
+        connection.execute("DROP TABLE project_model_channels")
+        connection.execute("DROP TABLE project_model_bindings")
+        connection.execute("CREATE TABLE project_model_bindings (project_name TEXT NOT NULL, model_alias TEXT NOT NULL, channel_id TEXT NOT NULL, upstream_model TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, updated_by TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(project_name,model_alias), FOREIGN KEY(project_name) REFERENCES projects(name) ON DELETE CASCADE, FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT, FOREIGN KEY(channel_id) REFERENCES provider_channels(id) ON DELETE RESTRICT)")
+        connection.execute("CREATE TABLE project_model_channels (project_name TEXT NOT NULL,model_alias TEXT NOT NULL,channel_id TEXT NOT NULL,weight INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(project_name,model_alias,channel_id),FOREIGN KEY(project_name,model_alias) REFERENCES project_model_bindings(project_name,model_alias))")
         connection.execute("INSERT INTO projects(name,display_name) VALUES ('p','Project')")
         connection.execute("INSERT INTO provider_channels(id,project_name,name,provider) VALUES ('c','p','Channel','volcengine_ark')")
         connection.execute("INSERT INTO project_model_bindings(project_name,model_alias,channel_id,upstream_model) VALUES ('p','glm-5.2','c','glm-5-2-260617')")
@@ -1923,8 +1885,7 @@ def test_channel_group_update_is_atomic_project_scoped_and_versioned(tmp_path: P
         members = [{'channelId': first, 'weight': 70, 'primary': True}, {'channelId': second, 'weight': 30, 'primary': False}]
         result = relay.set_model_channel_group('group-a', 'glm-5.2', members, True, 0, 'admin')
         assert result['version'] == 1
-        assert result['channelId'] == first
-        assert [(m['channelId'], m['weight'], m['primary']) for m in result['channels']] == [(first, 70, True), (second, 30, False)]
+        assert [(m['channelId'], m['weight']) for m in result['channels']] == [(first, 70), (second, 30)]
         with pytest.raises(ApiError) as stale:
             relay.set_model_channel_group('group-a', 'glm-5.2', members, True, 0, 'admin')
         assert stale.value.status_code == 409
@@ -1937,8 +1898,6 @@ def test_channel_group_update_is_atomic_project_scoped_and_versioned(tmp_path: P
         for invalid in (
             [members[0], members[0]],
             [{'channelId': first, 'weight': 0, 'primary': True}],
-            [{'channelId': first, 'weight': 1, 'primary': False}],
-            [{'channelId': first, 'weight': 1, 'primary': True}, {'channelId': second, 'weight': 1, 'primary': True}],
         ):
             with pytest.raises(ApiError):
                 relay.set_model_channel_group('group-a', 'glm-5.2', invalid, True, 1, 'admin')
@@ -1963,7 +1922,6 @@ def test_deepseek_v41_group_accepts_two_official_channel_instances_and_ark(tmp_p
         assert [(entry['provider'], entry['channelId']) for entry in result['channels']] == [
             ('deepseek', first['id']), ('deepseek', second['id']), ('volcengine_ark', ark['id']),
         ]
-        assert result['channelId'] == first['id']
         with pytest.raises(ApiError) as duplicate:
             relay.set_model_channel_group('deepseek-group', 'deepseek-v4.1-flash', [members[0], members[0]], True, 1, 'admin')
         assert duplicate.value.code == 'model_binding_invalid'
@@ -1975,37 +1933,40 @@ def test_channel_group_api_rejects_stale_and_invalid_updates(tmp_path: Path) -> 
         relay = client.app.state.provider_relay
         channel = relay.create_channel(project_name='api-group', name='ark', provider='volcengine_ark', config={}, secret='secret-abcdefgh', actor_id='owner')
         url = '/api/internal/project/api-group/models/glm-5.2/channels'
-        payload = {'version': 0, 'enabled': True, 'channels': [{'channelId': channel['id'], 'weight': 5, 'primary': True}]}
+        payload = {'version': 0, 'enabled': True, 'channels': [{'channelId': channel['id'], 'weight': 5}]}
         response = client.put(url, headers=ADMIN_HEADERS, json=payload)
         assert response.status_code == 200
         assert response.json()['model']['channels'][0]['weight'] == 5
         assert client.put(url, headers=ADMIN_HEADERS, json=payload).status_code == 409
         payload['version'] = 1
+        for legacy in ({'primary': True}, {'isPrimary': True}, {'is_primary': True}):
+            obsolete = {**payload, 'channels': [{**payload['channels'][0], **legacy}]}
+            rejected = client.put(url, headers=ADMIN_HEADERS, json=obsolete)
+            assert rejected.status_code == 409
+            assert rejected.json()['error']['code'] == 'channel_group_update_required'
+        old_write = client.put('/api/internal/project/api-group/models', headers=ADMIN_HEADERS,
+                               json={'bindings': [{'model': 'glm-5.2', 'channelId': channel['id'], 'enabled': True}]})
+        assert old_write.status_code == 409
+        current = next(item for item in relay.project_models('api-group') if item['model'] == 'glm-5.2')
+        assert current['version'] == 1 and current['channels'][0]['weight'] == 5
         payload['channels'][0]['weight'] = 0
         assert client.put(url, headers=ADMIN_HEADERS, json=payload).status_code == 422
 
 
-def test_primary_channel_controls_discovery_pricing_and_unavailable_routing(tmp_path: Path) -> None:
+def test_available_group_member_controls_discovery_and_routing(tmp_path: Path) -> None:
+    from app.security import ApiPrincipal
     with relay_client(tmp_path) as client:
-        _, key, first = provision(client, provider='byteplus_modelark', alias='dreamina-seedance-2.5', upstream_model='dreamina-seedance-2-5-260628')
+        key_id, key, first = provision(client, provider='byteplus_modelark', alias='dreamina-seedance-2.5', upstream_model='ignored')
         relay = client.app.state.provider_relay
         second = relay.create_channel(project_name='relay_project', name='modeltop', provider='modeltop', config={}, secret='secret-modeltop-abcdefgh', actor_id='owner')
-        members = [{'channelId': first['id'], 'weight': 999, 'primary': False}, {'channelId': second['id'], 'weight': 1, 'primary': True}]
-        relay.set_model_channel_group('relay_project', 'dreamina-seedance-2.5', members, True, 1, 'admin')
-        headers = {'Authorization': f'Bearer {key}'}
-        models = client.get('/v1/models', headers=headers).json()['data']
-        model = next(m for m in models if m['id'] == 'dreamina-seedance-2.5')
-        assert model['provider'] == 'modeltop'
-        assert model['manufacturer'] == 'bytedance'
-        assert model['capabilities']['cancelSupported'] is False
-        price = client.get('/v1/pricing', headers=headers, params={'model': 'dreamina-seedance-2.5'}).json()['data'][0]
-        assert price['provider'] == 'modeltop'
+        relay.set_model_channel_group('relay_project', 'dreamina-seedance-2.5', [{'channelId': first['id'], 'weight': 3}, {'channelId': second['id'], 'weight': 1}], True, 1, 'admin')
+        principal = ApiPrincipal(key_id, 'relay_project')
+        relay.routing_random = lambda: 0.0
+        assert relay.resolve(principal, 'dreamina-seedance-2.5').channel_id == min(first['id'], second['id'])
         relay.set_channel_status(second['id'], False)
-        assert not any(m['id'] == 'dreamina-seedance-2.5' for m in client.get('/v1/models', headers=headers).json()['data'])
-        denied = client.post('/api/v3/contents/generations/tasks', headers=headers, json={'model': 'dreamina-seedance-2.5', 'content': [{'type': 'text', 'text': 'test'}]})
-        assert denied.status_code == 403
-        assert denied.json()['error']['code'] == 'model_not_allowed'
-        relay.set_channel_status(second['id'], True)
-        with client.app.state.database.connect() as connection:
-            connection.execute("UPDATE provider_credentials SET status='retired' WHERE channel_id=?", (second['id'],))
-        assert client.post('/api/v3/contents/generations/tasks', headers=headers, json={'model': 'dreamina-seedance-2.5', 'content': [{'type': 'text', 'text': 'test'}]}).status_code == 403
+        assert any(m['id'] == 'dreamina-seedance-2.5' for m in client.get('/v1/models', headers={'Authorization': f'Bearer {key}'}).json()['data'])
+        assert relay.resolve(principal, 'dreamina-seedance-2.5').channel_id == first['id']
+        relay.set_channel_status(first['id'], False)
+        with pytest.raises(ApiError) as error:
+            relay.resolve(principal, 'dreamina-seedance-2.5')
+        assert error.value.code == 'model_not_allowed'

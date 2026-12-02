@@ -44,7 +44,7 @@ class AdminSensitiveAction(ApiModel):
 class AdminProviderChannelCreate(ApiModel):
     project_name: str = Field(min_length=1, max_length=64, pattern=PROJECT_NAME_PATTERN)
     name: str = Field(min_length=1, max_length=100)
-    provider: str = Field(pattern=r"^(openai|deepseek|maxmodel|modeltop|volcengine_ark|byteplus_modelark|volcengine_speech|aliyun_bailian|minimax|vega)$")
+    provider: str = Field(pattern=r"^(openai|deepseek|modeltop|volcengine_ark|byteplus_modelark|volcengine_speech|aliyun_bailian|minimax|vega)$")
     config: dict[str, Any] = Field(default_factory=dict)
     secret: str = Field(min_length=8, max_length=4096)
     current_password: str = Field(min_length=1, max_length=128)
@@ -245,7 +245,6 @@ class ProjectModelsUpdate(ApiModel):
 class ProjectModelChannel(ApiModel):
     channel_id: str = Field(min_length=1, max_length=80)
     weight: int = Field(ge=1, le=10000, strict=True)
-    primary: bool = Field(strict=True)
 
 
 class ProjectModelChannelsUpdate(ApiModel):

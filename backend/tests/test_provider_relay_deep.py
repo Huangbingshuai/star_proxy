@@ -99,6 +99,10 @@ def test_vault_and_provider_config_validation_branches(tmp_path: Path) -> None:
     assert "automatic-provider-secret" not in key_path.read_text(encoding="ascii")
     restarted = CredentialVault(build_settings(tmp_path / "automatic.db"))
     assert restarted.decrypt(encrypted_automatic) == "automatic-provider-secret"
+    empty_config = CredentialVault(build_settings(
+        tmp_path / "automatic.db", provider_credential_encryption_key=SecretStr("")
+    ))
+    assert empty_config.decrypt(encrypted_automatic) == "automatic-provider-secret"
     assert error_code(invalid._fernet) == "provider_encryption_key_invalid"
     assert error_code(lambda: valid.encrypt("short")) == "provider_secret_invalid"
     assert error_code(lambda: valid.decrypt(Fernet.generate_key().decode())) == "provider_secret_decrypt_failed"
@@ -225,27 +229,16 @@ def test_project_binding_validation_and_access_branches(tmp_path: Path) -> None:
             secret="openai-secret-abcdefgh", actor_id="owner"
         )
         assert error_code(lambda: relay.project_models("missing")) == "project_not_found"
-        assert error_code(lambda: relay.set_project_models("missing", [], "admin")) == "project_not_found"
-        duplicate = [
-            {"model": "glm-5.2", "channelId": ark["id"], "upstreamModel": "ep-1"},
-            {"model": "glm-5.2", "channelId": ark["id"], "upstreamModel": "ep-2"},
-        ]
-        assert error_code(lambda: relay.set_project_models("binding", duplicate, "admin")) == "model_binding_invalid"
-        assert error_code(lambda: relay.set_project_models(
-            "binding", [{"model": "missing", "channelId": ark["id"], "upstreamModel": "ep"}], "admin"
-        )) == "model_or_channel_not_found"
-        assert error_code(lambda: relay.set_project_models(
-            "binding", [{"model": "glm-5.2", "channelId": openai["id"], "upstreamModel": "ep"}], "admin"
-        )) == "model_provider_mismatch"
-
-        saved = relay.set_project_models(
-            "binding", [{"model": "glm-5.2", "channelId": ark["id"], "upstreamModel": "client-override"}], "admin"
-        )
-        assert next(item for item in saved if item["model"] == "glm-5.2")["upstreamModel"] == "glm-5-2-260617"
-        assert relay.resolve(ApiPrincipal(key_id, "binding"), "glm-5.2").alias == "glm-5.2"
-        relay.set_project_models("binding", [], "admin")
-        assert relay.project_models("binding")[0]["enabled"] is False
+        assert error_code(lambda: relay.set_project_models("binding", [], "admin")) == "channel_group_update_required"
+        duplicate = [{"channelId": ark["id"], "weight": 1}] * 2
+        assert error_code(lambda: relay.set_model_channel_group("binding", "glm-5.2", duplicate, True, 0, "admin")) == "model_binding_invalid"
+        assert error_code(lambda: relay.set_model_channel_group("binding", "missing", [{"channelId": ark["id"], "weight": 1}], True, 0, "admin")) == "model_or_channel_not_found"
+        assert error_code(lambda: relay.set_model_channel_group("binding", "glm-5.2", [{"channelId": openai["id"], "weight": 1}], True, 0, "admin")) == "model_provider_mismatch"
+        relay.set_model_channel_group("binding", "glm-5.2", [{"channelId": ark["id"], "weight": 1}], True, 0, "admin")
+        assert relay.resolve(ApiPrincipal(key_id, "binding"), "glm-5.2").upstream_model == "glm-5-2-260617"
+        relay.set_model_channel_group("binding", "glm-5.2", [{"channelId": ark["id"], "weight": 1}], False, 1, "admin")
         assert error_code(lambda: relay.resolve(ApiPrincipal(key_id, "binding"), "glm-5.2")) == "model_not_allowed"
+
 
 
 @pytest.mark.asyncio
@@ -305,8 +298,8 @@ async def test_channel_test_success_and_failure_persist_result(tmp_path: Path) -
         assert relay.get_channel(channel["id"])["lastTestStatus"] == "failed"
 
         maxmodel = relay.create_channel(
-            project_name="test-channel", name="maxmodel", provider="maxmodel", config={},
-            secret="maxmodel-secret-abcdefgh", actor_id="owner"
+            project_name="test-channel", name="modeltop", provider="modeltop", config={},
+            secret="modeltop-secret-abcdefgh", actor_id="owner"
         )
         paths.clear()
         manual = await relay.test_channel(maxmodel["id"])
@@ -344,7 +337,7 @@ def test_public_parameter_validation_and_openai_error_contract(tmp_path: Path) -
 
     with relay_client(tmp_path / "images") as client:
         _, secret, _ = provision(
-            client, provider="maxmodel", alias="gpt-image-2", upstream_model="gpt-image-real"
+            client, provider="modeltop", alias="gpt-image-2", upstream_model="gpt-image-real"
         )
         headers = {"Authorization": f"Bearer {secret}"}
         images = [
@@ -369,7 +362,7 @@ def test_public_parameter_validation_and_openai_error_contract(tmp_path: Path) -
 def test_image_failure_in_progress_failed_replay_and_modality(tmp_path: Path) -> None:
     with relay_client(tmp_path) as client:
         key_id, secret, _ = provision(
-            client, provider="maxmodel", alias="gpt-image-2", upstream_model="gpt-image-real"
+            client, provider="modeltop", alias="gpt-image-2", upstream_model="gpt-image-real"
         )
         relay = client.app.state.provider_relay
         headers = {"Authorization": f"Bearer {secret}", "Idempotency-Key": "failed-image"}

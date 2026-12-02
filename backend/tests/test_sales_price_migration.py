@@ -145,7 +145,7 @@ def test_old_vega_site_prices_require_one_sales_choice(tmp_path):
     db = Database(tmp_path / 'sites.db')
     db.initialize()
     manager = BillingManager(db)
-    conflict = manager.get_rate('vega-1.0-pro', current_month())['migrationConflict']
+    conflict = manager.get_rate('vega-1.0-lite', current_month())['migrationConflict']
     assert conflict and {candidate['source'] for candidate in conflict['candidates']} == {'domestic', 'international'}
     for candidate in conflict['candidates']:
         assert all(not rule['dimension'].startswith(('domestic', 'international')) for rule in candidate['rules'])

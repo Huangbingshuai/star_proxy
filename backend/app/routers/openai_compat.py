@@ -65,6 +65,18 @@ def _payload(value: Any) -> dict[str, Any]:
     return dict(value)
 
 
+def _check_image_rate(request: Request, principal, alias: str, payload: dict, idempotency_key: str | None) -> str:
+    from ..provider_relay import _request_hash
+    relay = request.app.state.provider_relay
+    relay.require_enabled()
+    existing = relay._find_idempotent_task(principal, 'image', idempotency_key, _request_hash('image', payload)) if idempotency_key else None
+    if existing and existing['project_name'] != principal.project_name:
+        raise ApiError('生图任务不存在', 404, 'image_task_not_found')
+    return request.app.state.model_rate.check(
+        principal, existing['model_alias'] if existing else alias, 'inference', existing_task=bool(existing)
+    )
+
+
 @router.get("/models")
 def models(request: Request, principal: PrincipalDependency) -> dict:
     return {"object": "list", "data": request.app.state.provider_relay.available_models(principal)}
@@ -99,21 +111,18 @@ async def _text(
     if "stream" in payload and not isinstance(payload["stream"], bool):
         raise ApiError("stream必须是布尔值", 422, "stream_parameter_invalid", details={"param": "stream"})
     alias = str(payload["model"]).strip()
+    request.app.state.provider_relay.require_enabled()
+    alias = request.app.state.model_rate.check(principal, alias, 'inference')
     stream = payload.get("stream") is True
     if stream:
         route = request.app.state.provider_relay.validate_text_operation(
-            principal, alias, operation, stream=True
+            principal, alias, operation, stream=True, payload=payload
         )
         request.app.state.provider_relay.validate_deepseek_text_payload(route, operation, payload)
-        # Reject invalid Vega media/headers before sending a successful SSE status.
-        if route.provider == "vega":
-            from .. import vega_vl
-            vega_vl.validate_payload(payload, pro=not route.capabilities.get("textOnly", True))
-            vega_vl.session_header(principal, request.headers.get("Tx-User-Session-Id"))
         async def events():
             try:
                 async for chunk in request.app.state.provider_relay.text_stream(principal, alias, operation, payload,
-                    user_session_id=request.headers.get("Tx-User-Session-Id")):
+                    user_session_id=request.headers.get("Tx-User-Session-Id"), route=route):
                     yield chunk
             except ApiError as error:
                 # Headers are already sent; return a structured SSE error,
@@ -184,6 +193,7 @@ async def images_generations(
     if idempotency_key is not None and not (1 <= len(idempotency_key) <= 128):
         raise ApiError("Idempotency-Key长度无效", 422, "idempotency_key_invalid")
     alias = str(payload["model"]).strip()
+    alias = _check_image_rate(request, principal, alias, payload, idempotency_key)
     data = await request.app.state.provider_relay.generate_image(
         principal, alias, payload, idempotency_key
     )
@@ -211,8 +221,10 @@ async def _embedding(
     dimensions = payload.get("dimensions")
     if dimensions is not None and dimensions not in {1024, 2048}:
         raise ApiError("dimensions仅支持1024或2048", 422, "embedding_dimensions_invalid")
+    request.app.state.provider_relay.require_enabled()
+    alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference')
     data, request_id = await request.app.state.provider_relay.embeddings(
-        principal, str(payload["model"]).strip(), payload, multimodal=multimodal
+        principal, alias, payload, multimodal=multimodal
     )
     return JSONResponse(content=data, headers={"X-Request-Id": request_id})
 
@@ -245,8 +257,10 @@ async def audio_speech(
     unknown = sorted(set(payload) - SPEECH_FIELDS)
     if unknown:
         raise ApiError("语音合成请求包含不支持的字段", 422, "audio_parameter_unsupported", details={"fields": unknown})
+    request.app.state.provider_relay.require_enabled()
+    alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference')
     content, media_type, request_id = await request.app.state.provider_relay.synthesize_speech(
-        principal, str(payload["model"]).strip(), payload
+        principal, alias, payload
     )
     return Response(content=content, media_type=media_type, headers={"X-Request-Id": request_id})
 
@@ -276,6 +290,10 @@ async def audio_transcription_status(
     request: Request,
     principal: PrincipalDependency,
 ):
+    task = request.app.state.provider_relay.get_local_task(principal, task_id)
+    if task['operation'] != 'transcription':
+        raise ApiError('录音识别任务不存在', 404, 'transcription_task_not_found')
+    request.app.state.model_rate.check(principal, task['model_alias'], 'query', existing_task=True)
     return JSONResponse(content=await request.app.state.provider_relay.refresh_transcription(principal, task_id))
 
 
@@ -289,7 +307,9 @@ async def audio_generations(
     unknown = sorted(set(payload) - AUDIO_GENERATION_FIELDS)
     if unknown:
         raise ApiError("音频生成请求包含不支持的字段", 422, "audio_parameter_unsupported", details={"fields": unknown})
+    request.app.state.provider_relay.require_enabled()
+    alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference')
     data, request_id = await request.app.state.provider_relay.generate_audio(
-        principal, str(payload["model"]).strip(), payload
+        principal, alias, payload
     )
     return JSONResponse(content=data, headers={"X-Request-Id": request_id})

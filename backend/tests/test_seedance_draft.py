@@ -168,13 +168,30 @@ def test_unfinished_source_and_disabled_or_changed_channel_do_not_submit(harness
     h.client.get(PATH + "/" + parent, headers=h.headers)
     other = h.relay.create_channel(project_name="relay_project", name="other-channel", provider="volcengine_ark",
                                    secret="mock-other-account-abcdefgh", config={}, actor_id="admin")
-    h.relay.set_project_models("relay_project", [{"model": MODEL, "channelId": other["id"]}], "admin")
+    h.relay.set_model_channel_group("relay_project", MODEL, [{"channelId": other["id"], "weight": 1}], True, 1, "admin")
     changed = create(h, final_payload(parent), "changed-channel")
     assert changed.status_code == 409 and changed.json()["error"]["code"] == "video_draft_route_changed"
     with h.client.app.state.database.connect() as c:
         c.execute("UPDATE provider_channels SET status='disabled' WHERE id=?", (other["id"],))
     assert create(h, final_payload(parent), "disabled").status_code == 403
     assert len(h.submitted) == 1
+
+
+def test_final_uses_original_channel_when_another_group_member_would_be_selected(harness):
+    h = harness
+    parent = make_draft(h)
+    other = h.relay.create_channel(project_name="relay_project", name="other-channel", provider="volcengine_ark",
+                                   secret="mock-other-account-abcdefgh", config={}, actor_id="admin")
+    h.relay.set_model_channel_group("relay_project", MODEL, [
+        {"channelId": h.channel["id"], "weight": 1}, {"channelId": other["id"], "weight": 9999}], True, 1, "admin")
+    h.relay.routing_random = lambda: 0.0 if other["id"] < h.channel["id"] else 0.999999
+    final = create(h, final_payload(parent), "group-final")
+    assert final.status_code == 200, final.text
+    assert h.submitted["provider-task-1"]["authorization"] == h.submitted["provider-task-2"]["authorization"]
+    with h.relay.database.connect() as connection:
+        source = connection.execute("SELECT channel_id,credential_id FROM inference_tasks WHERE id=?", (parent,)).fetchone()
+        result = connection.execute("SELECT channel_id,credential_id FROM inference_tasks WHERE id=?", (final.json()["id"],)).fetchone()
+    assert tuple(source) == tuple(result)
 
 
 def test_unknown_missing_and_failed_supplier_tasks_are_not_promoted(harness):

@@ -151,7 +151,7 @@ def test_current_schema_upgrade_preserves_channels_credentials_and_history(tmp_p
         project_name="existing", name="Existing", provider="volcengine_ark",
         config={}, secret="existing-provider-secret", actor_id="owner",
     )
-    relay.set_project_models("existing", [{"model": "existing-video", "channelId": channel["id"]}], "owner")
+    relay.set_model_channel_group("existing", "existing-video", [{"channelId": channel["id"], "weight": 1}], True, 0, "owner")
     principal = ApiPrincipal("old-key", "existing")
     route = relay.resolve(principal, "existing-video")
     task, _ = relay._create_task(principal, route, "video", {"prompt": "old"}, "old-idempotency")
@@ -257,10 +257,10 @@ def test_byteplus_channel_validation_project_boundary_and_free_probe(tmp_path: P
             assert rejected.value.code == "provider_config_field_forbidden"
         create_project(client, "other_project")
         with pytest.raises(ApiError) as cross_project:
-            relay.set_project_models("other_project", [{"model": MODELS[0][0], "channelId": channel["id"]}], "admin")
+            relay.set_model_channel_group("other_project", MODELS[0][0], [{"channelId": channel["id"], "weight": 1}], True, 0, "admin")
         assert cross_project.value.code == "cross_project_channel_forbidden"
         with pytest.raises(ApiError) as mismatch:
-            relay.set_project_models("relay_project", [{"model": "doubao-seedance-2.5", "channelId": channel["id"]}], "admin")
+            relay.set_model_channel_group("relay_project", "doubao-seedance-2.5", [{"channelId": channel["id"], "weight": 1}], True, 0, "admin")
         assert mismatch.value.code == "model_provider_mismatch"
         with client.app.state.database.connect() as connection:
             dump = " ".join(connection.iterdump())
@@ -277,7 +277,7 @@ def test_byteplus_channel_validation_project_boundary_and_free_probe(tmp_path: P
 @pytest.mark.parametrize(("extra", "code"), [
     ({"duration": 31}, "video_duration_invalid"),
     ({"duration": 3}, "video_duration_invalid"),
-    ({"resolution": "4k"}, "video_resolution_invalid"),
+    ({"resolution": "8k"}, "video_resolution_invalid"),
     ({"service_tier": "flex"}, "video_service_tier_invalid"),
     ({"seed": 1}, "video_seed_unsupported"),
     ({"camera_fixed": True}, "video_camera_unsupported"),
@@ -349,7 +349,6 @@ def test_byteplus_20_capability_limits_are_enforced(tmp_path: Path) -> None:
         cases = [
             ({"resolution": "1080p"}, "video_resolution_invalid"),
             ({"duration": 16}, "video_duration_invalid"),
-            ({"return_last_frame": True}, "video_last_frame_unsupported"),
             ({"output_format": "mov"}, "video_output_format_invalid"),
             ({"content": [image] * 10}, "video_content_limit"),
             ({"content": [{"type": "audio_url", "audio_url": {"url": "https://example.com/a.mp3"}, "role": "reference_audio"}]}, "video_content_invalid"),
@@ -419,7 +418,7 @@ def test_byteplus_token_billing_has_independent_prices_and_pending_unknown_usage
             "currency": "USD",
             "fxRateToCny": str(USD_CNY_FX),
         }
-        assert len(rate["editableRules"]) == 6
+        assert len(rate["editableRules"]) == 8
         assert all(rule["metric"] == "output_tokens" and rule["unitPriceYuan"] is None for rule in rate["editableRules"])
         billing.set_project_terms("relay_project", month, True, 8000, SUPER_ACTOR)
         relay = client.app.state.provider_relay

@@ -31,7 +31,8 @@ BYTEPLUS_SEEDANCE_CAPABILITIES = {
     "smartDuration": True, "resolutions": ["480p", "720p"],
     "maxContent": 20, "maxN": 1, "cameraFixed": False, "seed": False,
     "serviceTiers": ["default"], "maxImages": 9, "maxVideos": 3,
-    "maxAudios": 3, "audioOnly": False, "returnLastFrame": False,
+    "maxAudios": 3, "audioOnly": False, "returnLastFrame": True,
+    "outputFormats": ["mp4"],
     "billingMetric": "output_tokens", "billingUnit": 1000000,
 }
 BYTEPLUS_SEEDREAM_CAPABILITIES = {
@@ -66,8 +67,8 @@ BUILTIN_MODEL_CATALOG = (
     ("doubao-seedance-2.0-mini", "Doubao Seedance 2.0 Mini", "volcengine_ark", "video", "async_video", "doubao-seedance-2-0-mini-260615", {"text": True, "image": True, "video": True, "audio": True, "durationMin": 4, "durationMax": 15, "smartDuration": True, "resolutions": ["480p", "720p"], "maxContent": 20, "maxN": 1}),
     ("doubao-seedance-1.0-pro", "Doubao Seedance 1.0 Pro", "volcengine_ark", "video", "async_video", "doubao-seedance-1-0-pro-250528", {"text": True, "image": True, "durationMin": 2, "durationMax": 12, "frames": True, "resolutions": ["480p", "720p", "1080p"], "maxN": 1}),
     ("doubao-seedance-1.0-pro-fast", "Doubao Seedance 1.0 Pro Fast", "volcengine_ark", "video", "async_video", "doubao-seedance-1-0-pro-fast-251015", {"text": True, "image": True, "durationMin": 2, "durationMax": 12, "frames": True, "resolutions": ["480p", "720p", "1080p"], "maxN": 1}),
-    ("dreamina-seedance-2.5", "Dreamina Seedance 2.5", "byteplus_modelark", "video", "async_video", "dreamina-seedance-2-5-260628", {**BYTEPLUS_SEEDANCE_CAPABILITIES, "durationMax": 30, "resolutions": ["480p", "720p", "1080p"], "maxContent": 50, "maxImages": 30, "maxVideos": 10, "maxAudios": 10, "audioOnly": True, "returnLastFrame": True, "outputFormats": ["mp4", "mov"]}),
-    ("dreamina-seedance-2.0", "Dreamina Seedance 2.0", "byteplus_modelark", "video", "async_video", "dreamina-seedance-2-0-260128", {**BYTEPLUS_SEEDANCE_CAPABILITIES, "resolutions": ["480p", "720p", "1080p"]}),
+    ("dreamina-seedance-2.5", "Dreamina Seedance 2.5", "byteplus_modelark", "video", "async_video", "dreamina-seedance-2-5-260628", {**BYTEPLUS_SEEDANCE_CAPABILITIES, "durationMax": 30, "resolutions": ["480p", "720p", "1080p", "4k"], "maxContent": 50, "maxImages": 30, "maxVideos": 10, "maxAudios": 10, "audioOnly": True, "returnLastFrame": True, "outputFormats": ["mp4", "mov"]}),
+    ("dreamina-seedance-2.0", "Dreamina Seedance 2.0", "byteplus_modelark", "video", "async_video", "dreamina-seedance-2-0-260128", {**BYTEPLUS_SEEDANCE_CAPABILITIES, "resolutions": ["480p", "720p", "1080p", "4k"]}),
     ("dreamina-seedance-2.0-fast", "Dreamina Seedance 2.0 Fast", "byteplus_modelark", "video", "async_video", "dreamina-seedance-2-0-fast-260128", {**BYTEPLUS_SEEDANCE_CAPABILITIES}),
     ("dreamina-seedance-2.0-mini", "Dreamina Seedance 2.0 Mini", "byteplus_modelark", "video", "async_video", "dreamina-seedance-2-0-mini-260615", {**BYTEPLUS_SEEDANCE_CAPABILITIES}),
     ("dola-seedream-5.0-pro", "Dola Seedream 5.0 Pro", "byteplus_modelark", "image", "openai_image", "dola-seedream-5-0-pro-260628", {**BYTEPLUS_SEEDREAM_CAPABILITIES, "optimizePromptModes": ["standard", "fast"], "billingPixelThreshold": 2610000}),
@@ -75,7 +76,6 @@ BUILTIN_MODEL_CATALOG = (
     ("dola-seedream-5.0-lite", "Dola Seedream 5.0 Lite", "byteplus_modelark", "image", "openai_image", "seedream-5-0-lite-260128", {**BYTEPLUS_SEEDREAM_CAPABILITIES, "maxInputImages": 14, "sequentialImages": True, "maxN": 15, "sizes": ["2K", "3K", "4K"], "defaultSize": "2K", "minPixels": 3686400, "maxPixels": 16777216, "optimizePromptModes": ["standard"]}),
     ("wan3.0-video", "Wan 3.0 Video", "aliyun_bailian", "video", "async_video", "wan3.0-video", {"image": True, "maxN": 1}),
     ("minimax-h3", "MiniMax H3", "minimax", "video", "async_video", "MiniMax-H3", {"image": True, "maxN": 1}),
-    ("gpt-image-2", "GPT Image 2", "maxmodel", "image", "openai_image", "gpt-image-2", {"generations": True}),
     ("doubao-embedding-vision", "Doubao Embedding Vision", "volcengine_ark", "embedding", "ark_embedding", "doubao-embedding-vision-251215", {"embeddings": True, "multimodal": True, "inputTypes": ["text", "image", "video"], "dimensions": [1024, 2048], "billingMetric": "input_tokens", "billingUnit": 1000000}),
     ("doubao-seed-tts-2.0", "Doubao Seed TTS 2.0", "volcengine_speech", "audio", "speech_tts", "seed-tts-2.0", {"speech": True, "formats": ["mp3", "pcm", "ogg_opus"], "billingMetric": "characters", "billingUnit": 10000}),
     ("doubao-seedasr-2.0", "Doubao Seed ASR 2.0", "volcengine_speech", "audio", "speech_asr", "volc.seedasr.auc", {"transcriptions": True, "async": True, "billingMetric": "audio_second", "billingUnit": 3600}),
@@ -116,6 +116,13 @@ BUILTIN_DISABLED_MODEL_ALIASES = frozenset({
     "seededit-3.0-i2i",
     "doubao-seed-1.8",
     "doubao-seed-1.6-vision",
+    "vega-1.0-pro",
+    "vega-1.0-pro-fast",
+    "vega-1.0-pro-mini",
+    "vega-1.5-pro",
+    "wand-vega-vl-1.0-lite",
+    "wand-vega-vl-1.0-flash",
+    "wand-vega-vl-1.0-pro",
 })
 
 
@@ -179,6 +186,19 @@ CREATE TABLE IF NOT EXISTS api_call_totals (
     id INTEGER PRIMARY KEY CHECK(id=1),
     requests_total INTEGER NOT NULL DEFAULT 0,
     errors_total INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS model_rate_settings (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1))
+);
+INSERT OR IGNORE INTO model_rate_settings(id,enabled) VALUES (1,1);
+CREATE TABLE IF NOT EXISTS model_rate_overrides (
+    api_key_id TEXT NOT NULL,
+    model_alias TEXT NOT NULL,
+    operation TEXT NOT NULL CHECK(operation IN ('inference','query','cancel')),
+    qps INTEGER NOT NULL CHECK(qps > 0),
+    PRIMARY KEY(api_key_id, model_alias, operation),
+    FOREIGN KEY(api_key_id) REFERENCES api_keys(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS video_usage (
     api_key_id TEXT NOT NULL,
@@ -485,17 +505,13 @@ CREATE TABLE IF NOT EXISTS model_catalog (
 CREATE TABLE IF NOT EXISTS project_model_bindings (
     project_name TEXT NOT NULL,
     model_alias TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    upstream_model TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     updated_by TEXT,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     version INTEGER NOT NULL DEFAULT 1,
-    group_managed INTEGER NOT NULL DEFAULT 0 CHECK(group_managed IN (0,1)),
     PRIMARY KEY(project_name, model_alias),
     FOREIGN KEY(project_name) REFERENCES projects(name) ON DELETE CASCADE,
-    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT,
-    FOREIGN KEY(channel_id) REFERENCES provider_channels(id) ON DELETE RESTRICT
+    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT
 );
 CREATE TABLE IF NOT EXISTS api_key_model_permissions (
     api_key_id TEXT NOT NULL,
@@ -512,13 +528,12 @@ CREATE TABLE IF NOT EXISTS project_model_channels (
     model_alias TEXT NOT NULL,
     channel_id TEXT NOT NULL,
     weight INTEGER NOT NULL DEFAULT 1 CHECK(weight BETWEEN 1 AND 10000),
-    is_primary INTEGER NOT NULL DEFAULT 0 CHECK(is_primary IN (0,1)),
     PRIMARY KEY(project_name,model_alias,channel_id),
     FOREIGN KEY(project_name,model_alias) REFERENCES project_model_bindings(project_name,model_alias) ON UPDATE CASCADE ON DELETE CASCADE,
     FOREIGN KEY(channel_id) REFERENCES provider_channels(id) ON DELETE RESTRICT
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_project_model_channels_primary
-    ON project_model_channels(project_name,model_alias) WHERE is_primary=1;
+CREATE INDEX IF NOT EXISTS idx_project_model_channels_channel_id
+    ON project_model_channels(channel_id);
 CREATE TABLE IF NOT EXISTS inference_tasks (
     id TEXT PRIMARY KEY,
     api_key_id TEXT NOT NULL,
@@ -797,8 +812,6 @@ CREATE INDEX IF NOT EXISTS idx_provider_channels_project_status
     ON provider_channels(project_name, status);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_credentials_active
     ON provider_credentials(channel_id) WHERE status='active';
-CREATE INDEX IF NOT EXISTS idx_project_model_bindings_channel
-    ON project_model_bindings(channel_id, enabled);
 CREATE INDEX IF NOT EXISTS idx_api_key_model_permissions_key
     ON api_key_model_permissions(api_key_id, enabled);
 CREATE INDEX IF NOT EXISTS idx_inference_tasks_lookup
@@ -910,28 +923,41 @@ def _migrate_deepseek_flash(connection: sqlite3.Connection) -> None:
     if not connection.execute("SELECT 1 FROM model_catalog WHERE alias=?", (old,)).fetchone():
         connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (migration,))
         return
-    bindings = connection.execute(
-        "SELECT b.*,c.provider FROM project_model_bindings b JOIN provider_channels c ON c.id=b.channel_id WHERE b.model_alias=?", (old,)
-    ).fetchall()
+    binding_columns = {
+        row["name"] for row in connection.execute("PRAGMA table_info(project_model_bindings)")
+    }
+    if "channel_id" in binding_columns:
+        bindings = connection.execute(
+            "SELECT b.*,c.provider FROM project_model_bindings b "
+            "LEFT JOIN provider_channels c ON c.id=b.channel_id WHERE b.model_alias=?", (old,)
+        ).fetchall()
+    else:
+        bindings = connection.execute(
+            "SELECT b.*,NULL AS provider FROM project_model_bindings b WHERE b.model_alias=?", (old,)
+        ).fetchall()
     for binding in bindings:
         project = binding["project_name"]
-        if binding["provider"] != "volcengine_ark" or connection.execute("SELECT 1 FROM project_model_bindings WHERE project_name=? AND model_alias=?", (project, new)).fetchone():
-            continue
         connection.execute(
-            "INSERT INTO project_model_bindings(project_name,model_alias,channel_id,upstream_model,enabled,updated_by,version,group_managed) VALUES (?,?,?,?,?,?,?,?)",
-            (project, new, binding["channel_id"], "deepseek-v4-1-flash-261017", binding["enabled"], binding["updated_by"], binding["version"], binding["group_managed"]),
+            "INSERT OR IGNORE INTO project_model_bindings(project_name,model_alias,enabled,updated_by,updated_at,version) "
+            "VALUES (?,?,?,?,?,?)",
+            (project, new, binding["enabled"], binding["updated_by"], binding["updated_at"], binding["version"]),
         )
-        connection.execute(
-            "INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight,is_primary) SELECT g.project_name,?,g.channel_id,g.weight,g.is_primary FROM project_model_channels g JOIN provider_channels c ON c.id=g.channel_id WHERE g.project_name=? AND g.model_alias=? AND c.provider='volcengine_ark'",
-            (new, project, old),
+        members = connection.execute(
+            "SELECT g.channel_id,g.weight,c.provider FROM project_model_channels g "
+            "JOIN provider_channels c ON c.id=g.channel_id "
+            "WHERE g.project_name=? AND g.model_alias=? AND c.provider IN ('volcengine_ark','deepseek')",
+            (project, old),
+        ).fetchall()
+        if (
+            not members and "channel_id" in binding_columns
+            and binding["provider"] in {"volcengine_ark", "deepseek"}
+        ):
+            members = [{"channel_id": binding["channel_id"], "weight": 1, "provider": binding["provider"]}]
+        connection.executemany(
+            "INSERT OR IGNORE INTO project_model_channels(project_name,model_alias,channel_id,weight) "
+            "VALUES (?,?,?,?)",
+            [(project, new, member["channel_id"], member["weight"]) for member in members],
         )
-        if not connection.execute("SELECT 1 FROM project_model_channels WHERE project_name=? AND model_alias=? AND is_primary=1", (project, new)).fetchone():
-            promoted = connection.execute(
-                "UPDATE project_model_channels SET is_primary=1 WHERE project_name=? AND model_alias=? AND channel_id=?",
-                (project, new, binding["channel_id"]),
-            ).rowcount
-            if not promoted:
-                connection.execute("INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight,is_primary) VALUES (?,?,?,1,1)", (project, new, binding["channel_id"]))
     connection.execute(
         "INSERT OR IGNORE INTO api_key_model_permissions(api_key_id,model_alias,enabled,updated_by) SELECT api_key_id,?,enabled,updated_by FROM api_key_model_permissions WHERE model_alias=?", (new, old)
     )
@@ -1185,8 +1211,6 @@ class Database:
             }
             if "version" not in binding_columns:
                 connection.execute("ALTER TABLE project_model_bindings ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
-            if "group_managed" not in binding_columns:
-                connection.execute("ALTER TABLE project_model_bindings ADD COLUMN group_managed INTEGER NOT NULL DEFAULT 0 CHECK(group_managed IN (0,1))")
             if model_catalog_columns and "upstream_model" not in model_catalog_columns:
                 connection.execute(
                     "ALTER TABLE model_catalog ADD COLUMN upstream_model TEXT NOT NULL DEFAULT ''"
@@ -1232,6 +1256,12 @@ class Database:
             )
             connection.execute(
                 "INSERT OR IGNORE INTO system_monitor_state(id) VALUES (1)"
+            )
+            # Retain legacy MaxModel rows for task and billing references while
+            # preventing them from receiving new inference requests.
+            connection.execute(
+                "UPDATE provider_channels SET status='disabled',updated_at=CURRENT_TIMESTAMP "
+                "WHERE provider='maxmodel' AND status!='disabled'"
             )
             # The legacy image2.0 alias originally used direct OpenAI access.
             # Clear those bindings before the alias migration so an existing
@@ -1343,13 +1373,62 @@ class Database:
                 connection.execute("DELETE FROM model_catalog WHERE alias=?", (legacy_alias,))
             group_migration = "project-model-channel-groups-v1"
             if not connection.execute("SELECT 1 FROM app_migrations WHERE id=?", (group_migration,)).fetchone():
-                connection.execute(
-                    "INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight,is_primary) "
-                    "SELECT b.project_name,b.model_alias,b.channel_id,1,1 FROM project_model_bindings b "
-                    "WHERE NOT EXISTS (SELECT 1 FROM project_model_channels g "
-                    "WHERE g.project_name=b.project_name AND g.model_alias=b.model_alias)"
-                )
+                if "channel_id" in binding_columns:
+                    connection.execute(
+                        "INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight) "
+                        "SELECT b.project_name,b.model_alias,b.channel_id,1 FROM project_model_bindings b "
+                        "WHERE NOT EXISTS (SELECT 1 FROM project_model_channels g "
+                        "WHERE g.project_name=b.project_name AND g.model_alias=b.model_alias)"
+                    )
                 connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (group_migration,))
+            routing_migration = "weighted-model-routing-remove-primary-v2"
+            if not connection.execute("SELECT 1 FROM app_migrations WHERE id=?", (routing_migration,)).fetchone():
+                connection.execute("DROP INDEX IF EXISTS idx_project_model_bindings_channel")
+                channel_members = connection.execute(
+                    "SELECT project_name,model_alias,channel_id,weight FROM project_model_channels"
+                ).fetchall()
+                connection.execute("DROP TABLE project_model_channels")
+                legacy_binding_columns = {
+                    row["name"] for row in connection.execute("PRAGMA table_info(project_model_bindings)")
+                }
+                if {"channel_id", "upstream_model", "group_managed"} & legacy_binding_columns:
+                    connection.execute(
+                        "CREATE TABLE project_model_bindings_new ("
+                        "project_name TEXT NOT NULL,model_alias TEXT NOT NULL,"
+                        "enabled INTEGER NOT NULL DEFAULT 1,updated_by TEXT,"
+                        "updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,version INTEGER NOT NULL DEFAULT 1,"
+                        "PRIMARY KEY(project_name,model_alias),"
+                        "FOREIGN KEY(project_name) REFERENCES projects(name) ON DELETE CASCADE,"
+                        "FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT)"
+                    )
+                    connection.execute(
+                        "INSERT INTO project_model_bindings_new "
+                        "(project_name,model_alias,enabled,updated_by,updated_at,version) "
+                        "SELECT project_name,model_alias,enabled,updated_by,updated_at,version "
+                        "FROM project_model_bindings"
+                    )
+                    connection.execute("DROP TABLE project_model_bindings")
+                    connection.execute(
+                        "ALTER TABLE project_model_bindings_new RENAME TO project_model_bindings"
+                    )
+                connection.execute(
+                    "CREATE TABLE project_model_channels ("
+                    "project_name TEXT NOT NULL,model_alias TEXT NOT NULL,channel_id TEXT NOT NULL,"
+                    "weight INTEGER NOT NULL DEFAULT 1 CHECK(weight BETWEEN 1 AND 10000),"
+                    "PRIMARY KEY(project_name,model_alias,channel_id),"
+                    "FOREIGN KEY(project_name,model_alias) REFERENCES project_model_bindings(project_name,model_alias) ON UPDATE CASCADE ON DELETE CASCADE,"
+                    "FOREIGN KEY(channel_id) REFERENCES provider_channels(id) ON DELETE RESTRICT)"
+                )
+                connection.executemany(
+                    "INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight) "
+                    "VALUES (?,?,?,?)",
+                    [tuple(member) for member in channel_members],
+                )
+                connection.execute(
+                    "CREATE INDEX idx_project_model_channels_channel_id "
+                    "ON project_model_channels(channel_id)"
+                )
+                connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (routing_migration,))
             official_rate_migration = f"official-volcengine-rates-{VOLCENGINE_RATE_VERSION}"
             if not connection.execute(
                 "SELECT 1 FROM app_migrations WHERE id=?", (official_rate_migration,)
@@ -1409,6 +1488,27 @@ class Database:
                     ),
                 )
             connection.execute("DELETE FROM quota_reservations")
+            # Create after legacy channel-group rebuilds, which replace their parent table.
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS channel_health (
+                    project_name TEXT NOT NULL,
+                    model_alias TEXT NOT NULL,
+                    channel_id TEXT NOT NULL,
+                    state TEXT NOT NULL DEFAULT 'healthy' CHECK(state IN ('healthy','open','half_open')),
+                    failure_count INTEGER NOT NULL DEFAULT 0 CHECK(failure_count >= 0),
+                    last_error_class TEXT,
+                    last_failure_at REAL,
+                    cooldown_until REAL,
+                    probe_token TEXT,
+                    probe_expires_at REAL,
+                    generation INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(project_name,model_alias,channel_id),
+                    FOREIGN KEY(project_name,model_alias,channel_id)
+                        REFERENCES project_model_channels(project_name,model_alias,channel_id)
+                        ON UPDATE CASCADE ON DELETE CASCADE
+                )
+            """)
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_channel_health_cooldown ON channel_health(state,cooldown_until)")
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:

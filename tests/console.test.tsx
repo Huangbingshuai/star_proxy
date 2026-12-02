@@ -62,7 +62,7 @@ function installFetch(data: MockData = {}) {
   }> = [{ id: "channel-ark", projectName: "customer_a", name: "客户A方舟", provider: "volcengine_ark", config: { projectName: "customer_a" }, status: "active", secretHint: "ark****1234", lastTestStatus: "success", lastTestLatencyMs: 88 }];
   const modelCatalog = [
     { id: "glm-5.2", displayName: "GLM 5.2", manufacturer: "zhipu", provider: "volcengine_ark", modality: "text", upstreamModel: "glm-5-2-260617", enabled: true },
-    { id: "gpt-image-2", displayName: "GPT Image 2", manufacturer: "openai", provider: "maxmodel", modality: "image", upstreamModel: "gpt-image-2", enabled: true },
+    { id: "gpt-image-2", displayName: "GPT Image 2", manufacturer: "openai", provider: "modeltop", modality: "image", upstreamModel: "gpt-image-2", enabled: true },
   ];
   const calls: Array<{ path: string; init?: RequestInit }> = [];
   let authenticated = false;
@@ -127,7 +127,7 @@ function installFetch(data: MockData = {}) {
       providerChannels = [...providerChannels, { id: "channel-new", projectName: body.projectName, name: body.name, provider: body.provider, config: body.config, status: "active", secretHint: "new****cret", lastTestStatus: undefined, lastTestLatencyMs: undefined }];
       return jsonResponse({ channel: providerChannels.at(-1) }, 201);
     }
-    if (url.pathname === "/api/internal/provider/channels") return jsonResponse({ channels: [...(url.searchParams.get("projectName") ? providerChannels.filter((item) => item.projectName === url.searchParams.get("projectName")) : providerChannels), ...(data.modeltop ? [{ id: "channel-modeltop", projectName: "customer_a", name: "客户A ModelTop", provider: "modeltop", status: "active" }, { id: "channel-maxmodel", projectName: "customer_a", name: "客户A MaxModel", provider: "maxmodel", status: "active" }] : [])] });
+    if (url.pathname === "/api/internal/provider/channels") return jsonResponse({ channels: [...(url.searchParams.get("projectName") ? providerChannels.filter((item) => item.projectName === url.searchParams.get("projectName")) : providerChannels), ...(data.modeltop ? [{ id: "channel-modeltop", projectName: "customer_a", name: "客户A ModelTop", provider: "modeltop", status: "active" }] : [])] });
     if (/\/api\/internal\/provider\/channels\/[^/]+\/test$/.test(url.pathname)) return jsonResponse({ test: { status: "success", latencyMs: 77 } });
     if (/\/api\/internal\/provider\/channels\/[^/]+\/name$/.test(url.pathname) && init?.method === "PUT") {
       const channelId = url.pathname.split("/").at(-2);
@@ -147,7 +147,7 @@ function installFetch(data: MockData = {}) {
       const enabled = body?.bindings?.some((item: { model: string }) => item.model === "glm-5.2") ?? true;
       return jsonResponse({ projectName: "customer_a", models: [
         { model: "glm-5.2", displayName: "GLM 5.2", provider: "volcengine_ark", manufacturer: "zhipu", providers: ["volcengine_ark"], modality: "text", channelId: "channel-ark", channelName: "客户A方舟", version: 1, channels: [{channelId:"channel-ark",name:"客户A方舟",provider:"volcengine_ark",status:"active",weight:1,primary:true}], upstreamModel: "glm-5-2-260617", enabled },
-        { model: "gpt-image-2", displayName: "GPT Image 2", provider: "maxmodel", manufacturer: "openai", channels: [], version: 0, providers: data.modeltop ? ["maxmodel", "modeltop"] : ["maxmodel"], upstreamModels: { maxmodel: "gpt-image-2", modeltop: "gpt-image-2" }, modality: "image", channelId: null, upstreamModel: "gpt-image-2", enabled: false },
+        { model: "gpt-image-2", displayName: "GPT Image 2", provider: "modeltop", manufacturer: "openai", channels: [], version: 0, providers: ["modeltop"], upstreamModels: { modeltop: "gpt-image-2" }, modality: "image", channelId: null, upstreamModel: "gpt-image-2", enabled: false },
       ] });
     }
     if (url.pathname === "/api/internal/inference/usage") return jsonResponse({ usage: [{ id: "usage-1", projectName: "customer_a", apiKeyId: "key-a", model: "glm-5.2", provider: "volcengine_ark", status: "succeeded", inputTokens: 10, outputTokens: 20, generatedImages: null, videoSeconds: null, createdAt: "2026-09-02 08:00:00" }] });
@@ -309,7 +309,7 @@ describe("内部控制台", () => {
     expect(screen.getByText("累计请求")).toBeInTheDocument();
     expect(screen.getByText("模型调用次数")).toBeInTheDocument();
     expect(screen.getByText("Token 消耗")).toBeInTheDocument();
-    expect(screen.getByText((content) => content.replace(/\D/g, "") === "982144")).toBeInTheDocument();
+    expect(await screen.findByText((content) => content.replace(/\D/g, "") === "982144")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "调用日志" }));
     expect(await screen.findByRole("heading", { name: "业务调用日志" })).toBeInTheDocument();
@@ -840,7 +840,7 @@ describe("内部控制台", () => {
     await waitFor(() => expect(calls.some((call) => call.path === "/api/internal/project/customer_a/models/glm-5.2/channels" && call.init?.method === "PUT")).toBe(true));
     const modelCall = calls.find((call) => call.path === "/api/internal/project/customer_a/models/glm-5.2/channels" && call.init?.method === "PUT");
     expect(new Headers(modelCall?.init?.headers).get("x-csrf-token")).toBe("csrf-test");
-    expect(JSON.parse(String(modelCall?.init?.body))).toEqual({version:1,enabled:false,channels:[{channelId:"channel-ark",weight:1,primary:true}]});
+    expect(JSON.parse(String(modelCall?.init?.body))).toEqual({version:1,enabled:false,channels:[{channelId:"channel-ark",weight:1}]});
   });
 
   it("普通管理员通过独立只读页面查看完整模型价格", async () => {
@@ -862,7 +862,7 @@ describe("内部控制台", () => {
     expect(within(page!).queryByLabelText("超级管理员密码")).not.toBeInTheDocument();
   });
 
-  it("同名GPT模型只展示一行并允许选择MaxModel或ModelTop渠道", async () => {
+  it("GPT模型只展示一行并允许选择ModelTop渠道", async () => {
     installFetch({ modeltop: true });
     const user = await login();
     await user.click(screen.getByRole("button", { name: "项目模型" }));
@@ -870,7 +870,7 @@ describe("内部控制台", () => {
     await user.click(screen.getByRole("button", { name: "配置GPT Image 2渠道" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByLabelText("添加客户A ModelTop")).toBeInTheDocument();
-    expect(within(dialog).getByLabelText("添加客户A MaxModel")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("添加客户A MaxModel")).not.toBeInTheDocument();
     expect(document.querySelectorAll('[data-model="gpt-image-2"]')).toHaveLength(1);
   });
 
@@ -957,9 +957,8 @@ describe("内部控制台", () => {
     await user.click(screen.getByRole("button", { name: "创建渠道" }));
     const dialog = screen.getByRole("dialog", { name: "创建供应商渠道" });
     expect(within(dialog).queryByLabelText(/火山 ProjectName/)).not.toBeInTheDocument();
-    await user.selectOptions(within(dialog).getByLabelText("供应商"), "maxmodel");
-    expect(within(dialog).getByText(/固定请求 https:\/\/aiapi\.maxmaas\.com/)).toBeInTheDocument();
-    await user.type(within(dialog).getByLabelText("渠道名称"), "MaxModel 图片渠道");
+    await user.selectOptions(within(dialog).getByLabelText("供应商"), "modeltop");
+    await user.type(within(dialog).getByLabelText("渠道名称"), "ModelTop 图片渠道");
     await user.type(within(dialog).getByLabelText(/^供应商 API Key/), "provider-secret-value");
     await user.type(within(dialog).getByLabelText("超级管理员当前密码"), "correct-password");
     await user.type(within(dialog).getByLabelText("TOTP 动态验证码"), "123456");
@@ -967,7 +966,7 @@ describe("内部控制台", () => {
     await waitFor(() => expect(calls.some((call) => call.path === "/api/internal/provider/channels" && call.init?.method === "POST")).toBe(true));
     const createCall = calls.find((call) => call.path === "/api/internal/provider/channels" && call.init?.method === "POST");
     expect(new Headers(createCall?.init?.headers).get("x-csrf-token")).toBe("csrf-test");
-    expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({ provider: "maxmodel", config: {}, secret: "provider-secret-value", currentPassword: "correct-password", totpCode: "123456" });
+    expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({ provider: "modeltop", config: {}, secret: "provider-secret-value", currentPassword: "correct-password", totpCode: "123456" });
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
   });

@@ -1,5 +1,8 @@
 # Design
 
+
+> 历史变更记录：涉及固定主渠道及权重不分流的描述已由 `model-weighted-load-balancing` 取代；同步或归档须先使用本变更更新后的规范。
+
 ## Context
 
 `provider_relay.py` 以目录默认供应商与 `_model_providers`、`_channel_model` 选择渠道模型，`provider_channels` 存在 SQLite 枚举约束。`billing.py` 的 `get_rate` 对 ModelTop 按维度前缀选择价格，`_relay_measurements` 也按渠道生成计量，`public_rates` 根据当前渠道取价。已有渠道组变更的价格要求与本方案冲突，须按本方案更新同步后的规范。

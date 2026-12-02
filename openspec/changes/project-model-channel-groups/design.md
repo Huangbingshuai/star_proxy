@@ -1,5 +1,8 @@
 # Design
 
+
+> 历史变更记录：涉及固定主渠道及权重不分流的描述已由 `model-weighted-load-balancing` 取代；同步或归档须先使用本变更更新后的规范。
+
 ## Context
 
 `model_catalog.provider` 同时用于模型归属及渠道适配，`project_model_bindings` 以项目和模型为主键，只存一个渠道；ModelTop 对部分别名有独立上游映射。`resolve()` 依项目绑定选择渠道，任务记录已经固定渠道及凭证。客户文档生成器目前按接入类型分组。详见 proposal.md。

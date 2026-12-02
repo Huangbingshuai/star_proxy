@@ -1,7 +1,10 @@
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Body, Query, Request, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 
 from ..admin_auth import AdminPrincipal
 from ..billing import current_month
+from ..errors import ApiError
 from ..schemas import (
     AdminProviderChannelCreate,
     AdminProviderChannelRename,
@@ -283,9 +286,22 @@ def update_project_models(
 
 @router.put("/project/{project_name}/models/{model_alias}/channels")
 def update_model_channels(
-    project_name: str, model_alias: str, payload: ProjectModelChannelsUpdate,
-    request: Request, principal: BusinessAdminDependency,
+    project_name: str, model_alias: str, request: Request, principal: BusinessAdminDependency,
+    raw: dict = Body(...),
 ) -> dict:
+    legacy_primary_fields = {"primary", "isPrimary", "is_primary", "primaryChannel", "primary_channel"}
+    channel_items = raw.get("channels") if isinstance(raw, dict) else None
+    if (
+        isinstance(raw, dict) and legacy_primary_fields.intersection(raw)
+    ) or (
+        isinstance(channel_items, list)
+        and any(isinstance(item, dict) and legacy_primary_fields.intersection(item) for item in channel_items)
+    ):
+        raise ApiError("固定主渠道已移除，请升级客户端后仅提交渠道及权重", 409, "channel_group_update_required")
+    try:
+        payload = ProjectModelChannelsUpdate.model_validate(raw)
+    except ValidationError as error:
+        raise RequestValidationError(error.errors()) from error
     model = request.app.state.provider_relay.set_model_channel_group(
         project_name, model_alias, [item.model_dump(by_alias=True) for item in payload.channels],
         payload.enabled, payload.version, principal.id,

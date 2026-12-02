@@ -23,7 +23,6 @@ def setup_image(client):
     ("modeltop", "gpt-image-2", "1024x1024"),
     ("volcengine_ark", "doubao-seedream-5.0-pro", "1K"),
     ("byteplus_modelark", "dola-seedream-5.0-pro", "1K"),
-    ("maxmodel", "gpt-image-2", "1024x1024"),
 ])
 def test_slow_generation_ignores_legacy_30_seconds_and_caches(tmp_path, provider, alias, size):
     calls = []
@@ -39,8 +38,7 @@ def test_slow_generation_ignores_legacy_30_seconds_and_caches(tmp_path, provider
             # Simulate a provider that cannot finish inside the old 30s window.
             if timeout["read"] <= 30:
                 raise httpx.ReadTimeout("slow generation", request=request)
-            envelope = {"code":200, "data":OUTPUT} if provider=="maxmodel" else OUTPUT
-            return httpx.Response(200, json=envelope)
+            return httpx.Response(200, json=OUTPUT)
         client.app.state.provider_relay.transport = httpx.MockTransport(handler)
         first = client.post("/v1/images/generations", json=payload, headers=headers)
         second = client.post("/v1/images/generations", json=payload, headers=headers)

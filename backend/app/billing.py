@@ -472,7 +472,10 @@ class BillingManager:
             ("image", "modeltop"): {"image", "input_tokens", "cached_input_tokens", "output_tokens"},
             ("image", "volcengine_ark"): {"image"},
             ("image", "byteplus_modelark"): {"image"},
-            ("video", "vega"): {"video_second", "image"},
+            # TokenHub's documented video status response does not expose
+            # billable output seconds; only image generation count is known.
+            ("video", "vega"): {"image"},
+            ("image", "vega"): {"image"},
             ("video", "volcengine_ark"): {"output_tokens"},
             ("video", "byteplus_modelark"): {"output_tokens"},
             ("video", "modeltop"): {"output_tokens"},
