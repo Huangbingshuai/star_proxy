@@ -17,6 +17,7 @@ from app.vega import (VEGA_FX, VEGA_MODEL_CATALOG, VEGA_RATES, VERSIONS, channel
                       credentials, measurements, signed_request, submit_payload, video_result)
 from conftest import create_key, create_project
 from test_provider_relay import relay_client
+from test_billing import SUPER_ACTOR
 
 TASKS = "/api/v3/contents/generations/tasks"
 SECRET = json.dumps({"secretId": "example-id-12345678", "secretKey": "example-key-12345678"})
@@ -229,8 +230,10 @@ def test_public_pricing_only_current_site_and_no_automatic_probe(tmp_path):
         result = asyncio.run(client.app.state.provider_relay.test_channel(channel["id"]))
         assert result["status"] == "manual"
         data = client.get("/v1/pricing?model=vega-1.0-pro", headers={"Authorization": "Bearer " + key}).json()
-        assert data["data"][0]["configured"]
-        assert all(p["dimension"].startswith("international:") for p in data["data"][0]["prices"])
+        assert not data["data"][0]["configured"]
+        assert data["data"][0]["prices"] == []
+        rate = client.app.state.billing.get_rate("vega-1.0-pro", current_month())
+        assert {c["source"] for c in rate["migrationConflict"]["candidates"]} == {"domestic", "international"}
 
 
 @pytest.mark.parametrize("reply,code", [({"Response": {"Error": {"Code": "AuthFailure", "Message": "denied"}}}, 502),
@@ -308,7 +311,7 @@ def test_failed_and_incomplete_results_not_success():
 
 @pytest.mark.parametrize("version,usage,list_yuan,net_yuan", [
     ("1.0-lite", {"OutputSeconds": 4, "InputSeconds": 2, "InputImageCount": 7}, "2.550000", "2.040000"),
-    ("1.0-pro", {"OutputSeconds": 6, "InputSeconds": 2}, "5.000000", "4.000000"),
+    ("1.0-pro", {"OutputSeconds": 6, "InputSeconds": 2}, "4.000000", "3.200000"),
 ])
 def test_actual_monthly_bill_decimal_discount_replay_and_unknown(tmp_path, version, usage, list_yuan, net_yuan):
     def handler(request):
@@ -327,6 +330,9 @@ def test_actual_monthly_bill_decimal_discount_replay_and_unknown(tmp_path, versi
         task = client.post(TASKS, json=body, headers=headers).json()["id"]
         assert client.get(TASKS + "/" + task, headers=headers).json()["status"] == "succeeded"
         billing = client.app.state.billing
+        conflict = billing.get_rate("vega-" + version, current_month())["migrationConflict"]
+        domestic = next(candidate for candidate in conflict["candidates"] if candidate["source"] == "domestic")
+        billing.set_rate("vega-" + version, current_month(), {"rules": domestic["rules"]}, SUPER_ACTOR)
         for _ in range(2):
             statement = asyncio.run(billing.preview("vega_project", current_month()))["statement"]
             assert statement["subtotalYuan"] == list_yuan and statement["totalYuan"] == net_yuan

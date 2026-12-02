@@ -4,6 +4,10 @@
 
 `GET /api/internal/project/{projectName}/models` 返回每个模型的 `manufacturer`（模型厂商）、`provider`（当前接入类型）、`channels`（渠道成员）和 `version`。未配置模型的版本为 0。成员包括 `channelId`、名称、接入类型、状态、`weight` 和 `primary`。
 
+每个模型的 `channelMetering` 按接入类型返回 `status`（`compatible`、`unknown` 或 `incompatible`）、`message` 和 `missingMetrics`，仅表示配置时的保守判断；实际请求缺少真实用量时仍会待核算。销售价格按模型统一设置，渠道官方价格只供参考。
+
+普通管理员可在草稿账单详情查看 `pendingItems` 中的来源、原因和 `requiredRules`。对可补录的真实用量，`POST /api/internal/billing/statements/{statementId}/pending/{itemId}/resolve` 接受 `currentPassword`、非空 `evidence` 和 `measurements` 数组（每项为 `metric`、`dimension`、十进制字符串 `quantity`）。指标和维度必须属于用量发生账期的销售规则，且每类指标至少填写一项；结果未知的上游操作和价格冲突不能通过补录绕过。操作需要管理员会话、CSRF 和当前密码，原子保存依据及审计；账单随后重新核算，已确认账单不允许修改。
+
 `PUT /api/internal/project/{projectName}/models/{model}/channels` 使用读取到的版本更新单个模型：
 
 ```json

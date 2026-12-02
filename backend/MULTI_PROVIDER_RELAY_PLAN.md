@@ -6,7 +6,7 @@
 
 第一批内置对外模型别名：
 
-- `deepseek-v4-flash`：火山方舟文本模型。
+- `deepseek-v4.1-flash`：火山方舟与 DeepSeek 官方渠道共享的文本模型（2026-12 起目录别名）。
 - `glm-5.2`：火山方舟文本模型。
 - `doubao-seedream-5.0-pro`、`doubao-seedream-5.0-lite`、`doubao-seedream-4.5`、`doubao-seedream-4.0`：火山方舟生图、参考图改图和受能力约束的组图模型。
 - `doubao-seed-2.1-pro`、`doubao-seed-2.0-pro`、`doubao-seed-2.0-lite`、`doubao-seed-2.0-mini`：火山方舟图文理解模型。

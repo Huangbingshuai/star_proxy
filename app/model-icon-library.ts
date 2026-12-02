@@ -58,6 +58,7 @@ const MODEL_ICON_OVERRIDES: Record<string, ModelIconKey> = {
   "doubao-seedream-5-0-260128": "doubao",
   "doubao-seed-audio-1.0": "doubao",
   "deepseek-v4-flash": "deepseek",
+  "deepseek-v4.1-flash": "deepseek",
   "deepseek-v4-pro": "deepseek",
   "glm-5.2": "chatglm",
   "minimax-h3": "minimax",

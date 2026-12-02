@@ -29,6 +29,7 @@ from . import seedance_draft
 
 PROVIDERS = {
     "openai",
+    "deepseek",
     "maxmodel",
     "modeltop",
     "volcengine_ark",
@@ -39,6 +40,7 @@ PROVIDERS = {
     "vega",
 }
 ARK_PROVIDERS = frozenset({"volcengine_ark", "byteplus_modelark", "modeltop"})
+DEEPSEEK_MODELS = {"deepseek-v4.1-flash": "deepseek-flash", "deepseek-v4-pro": "deepseek-v4-pro"}
 TERMINAL_TASK_STATUSES = {"succeeded", "failed", "canceled"}
 ACTIVE_TASK_STATUSES = {"queued", "running"}
 ALIYUN_REGIONS = {
@@ -74,6 +76,9 @@ def _json(value: Any) -> str:
 
 
 def _channel_model(alias: str, provider: str, upstream: str, capabilities: str) -> tuple[str, dict[str, Any]]:
+    if provider == "deepseek" and alias in DEEPSEEK_MODELS:
+        return DEEPSEEK_MODELS[alias], {"chat": True, "responses": True, "stream": True,
+                                      "imageInput": alias == "deepseek-v4.1-flash"}
     if provider == "modeltop" and alias in MODELTOP_MODELS:
         model = MODELTOP_MODELS[alias]
         return model[5], dict(model[6])
@@ -81,7 +86,7 @@ def _channel_model(alias: str, provider: str, upstream: str, capabilities: str) 
 
 
 def _model_providers(alias: str, default: str) -> list[str]:
-    return list(dict.fromkeys([default] + (["modeltop"] if alias in MODELTOP_MODELS else [])))
+    return list(dict.fromkeys([default] + (["modeltop"] if alias in MODELTOP_MODELS else []) + (["deepseek"] if alias in DEEPSEEK_MODELS else [])))
 
 
 def _model_manufacturer(alias: str) -> str | None:
@@ -289,6 +294,14 @@ class ModelRoute:
 
 
 class ProviderRelay:
+    @staticmethod
+    def validate_deepseek_text_payload(route: ModelRoute, operation: str, payload: dict[str, Any]) -> None:
+        if route.provider != "deepseek" or operation != "responses":
+            return
+        unsupported = sorted(set(payload) & {"background", "conversation", "include", "metadata", "parallel_tool_calls", "previous_response_id", "prompt", "safety_identifier", "service_tier", "store", "stream_options", "truncation"})
+        if unsupported:
+            raise ApiError("DeepSeek 官方渠道不支持这些 Responses 参数", 422, "text_parameter_unsupported", details={"fields": unsupported})
+
     def __init__(self, settings: Settings, database: Database) -> None:
         self.settings = settings
         self.database = database
@@ -379,6 +392,7 @@ class ProviderRelay:
             return vega.channel_config(config)
         allowed: dict[str, set[str]] = {
             "openai": {"organization", "project"},
+            "deepseek": set(),
             "maxmodel": set(),
             "modeltop": set(),
             "volcengine_ark": {"projectName"},
@@ -889,6 +903,8 @@ class ProviderRelay:
             return "https://modeltop.ai/api/v3" if route.modality == "video" else "https://modeltop.ai/v1"
         if route.provider == "openai":
             return "https://api.openai.com/v1"
+        if route.provider == "deepseek":
+            return "https://api.deepseek.com"
         if route.provider == "maxmodel":
             return "https://aiapi.maxmaas.com/v1"
         if route.provider == "volcengine_ark":
@@ -1091,7 +1107,7 @@ class ProviderRelay:
             token_details = usage.get("input_tokens_details")
         token_details = token_details if isinstance(token_details, dict) else {}
         cached_input_tokens = token_count(token_details.get(
-            "cached_tokens", usage.get("cached_input_tokens")
+            "cached_tokens", usage.get("cached_input_tokens", usage.get("prompt_cache_hit_tokens"))
         ))
         with self.database.connect() as connection:
             connection.execute(
@@ -1524,6 +1540,7 @@ class ProviderRelay:
         *, user_session_id: str | None = None,
     ) -> tuple[dict[str, Any], str | None]:
         route = self.validate_text_operation(principal, alias, operation, stream=False)
+        self.validate_deepseek_text_payload(route, operation, payload)
         if route.provider == "vega":
             payload = vega_vl.validate_payload(payload, pro=not route.capabilities.get("textOnly", True))
         elif {"thinking_enabled", "reasoning_split"} & set(payload):
@@ -1554,6 +1571,7 @@ class ProviderRelay:
         *, user_session_id: str | None = None,
     ) -> AsyncIterator[bytes]:
         route = self.validate_text_operation(principal, alias, operation, stream=True)
+        self.validate_deepseek_text_payload(route, operation, payload)
         if route.provider == "vega":
             payload = vega_vl.validate_payload(payload, pro=not route.capabilities.get("textOnly", True))
         elif {"thinking_enabled", "reasoning_split"} & set(payload):
@@ -1629,6 +1647,12 @@ class ProviderRelay:
                             if isinstance(event.get("usage"), dict):
                                 usage = event["usage"]
                             nested = event.get("response")
+                            if route.provider == "deepseek" and operation == "responses" and isinstance(nested, dict):
+                                if "model" in nested:
+                                    nested["model"] = route.alias
+                                if event.get("type") == "response.completed" and isinstance(nested.get("usage"), dict):
+                                    usage = nested["usage"]
+                                    stream_completed = True
                             request_id = str(event.get("id") or (nested.get("id") if isinstance(nested, dict) else None) or request_id)
                         yield f"data: {_json(event)}\n".encode("utf-8")
                     else:
@@ -2038,7 +2062,7 @@ class ProviderRelay:
             status="succeeded",
             provider_request_id=provider_id,
             usage=usage,
-            generated_images=len(images),
+            generated_images=(sum(1 for item in images if isinstance(item, dict) and (item.get("url") or item.get("b64_json")) and not item.get("error")) or None),
         )
         return data
 

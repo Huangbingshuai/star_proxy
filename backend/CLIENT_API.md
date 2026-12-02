@@ -63,12 +63,12 @@ curl "$BASE_URL/v1/chat/completions" \
 
 ## 按模型查阅
 
-左侧按模型厂商展示模型；同一模型的不同接入渠道分别标注，参数、能力和价格可能不同。实际接入类型以 `/v1/models` 和 `/v1/pricing` 的 `provider` 为准，`/v1/models` 的 `manufacturer` 表示模型厂商。管理员可为项目模型配置多个渠道和权重；当前仅主渠道处理新请求，权重不参与分配，主渠道不可用时不会自动切换。所有模型仍通过星辰平台业务 Key 调用。
+左侧按模型厂商展示模型；同一模型不同渠道的参数和能力可能不同。实际接入类型以 `/v1/models` 和 `/v1/pricing` 的 `provider` 为准，`/v1/models` 的 `manufacturer` 表示模型厂商。销售价按模型和账期统一配置，切换渠道不改变单价；项目折扣另行应用。管理员可为项目模型配置多个渠道和权重；当前仅主渠道处理新请求，权重不参与分配，主渠道不可用时不会自动切换。所有模型仍通过星辰平台业务 Key 调用。
 
 | 模型系列 | 接口文档 |
 |---|---|
 | GPT Image | [gpt-image-2](docs/client-api/model-reference.md#gpt-image-2) · [2.5 Flare](docs/client-api/model-reference.md#gpt-image-25-flare) · [2.5 Sunburst](docs/client-api/model-reference.md#gpt-image-25-sunburst) |
-| DeepSeek | [V4 Flash](docs/client-api/model-reference.md#deepseek-v4-flash) · [V4 Pro](docs/client-api/model-reference.md#deepseek-v4-pro) |
+| DeepSeek | [V4.1 Flash](docs/client-api/model-reference.md#deepseek-v41-flash) · [V4 Pro](docs/client-api/model-reference.md#deepseek-v4-pro) |
 | GLM | [GLM 5.2](docs/client-api/model-reference.md#glm-52) |
 | Doubao Seed | [2.1 Pro](docs/client-api/model-reference.md#doubao-seed-21-pro) · [2.1 Turbo](docs/client-api/model-reference.md#doubao-seed-21-turbo) · [完整模型目录](docs/client-api/models.md#模型与接口对照表) |
 | Seedream 图片 | [5.0 Pro](docs/client-api/model-reference.md#doubao-seedream-50-pro) · [5.0 Lite](docs/client-api/model-reference.md#doubao-seedream-50-lite) · [Dola 5.0 Flash](docs/client-api/model-reference.md#dola-seedream-50-flash) |
@@ -144,7 +144,7 @@ curl "$BASE_URL/v1/chat/completions" \
 ## 调用前必须知道
 
 - 模型授权按项目管理，但图片幂等、视频和录音识别任务访问按业务 Key 隔离。同项目另一枚 Key 也不能查询原 Key 的任务。
-- 同名模型可绑定不同渠道，实际能力与价目由项目配置决定。请求不能指定供应商、渠道、Base URL、项目或真实上游模型 ID。
+- 同名模型可绑定不同渠道，实际能力由主渠道决定；平台销售价按模型统一配置。请求不能指定供应商、渠道、Base URL、项目或真实上游模型 ID。缺失真实用量或销售价时该用量待核算，不代表免费。
 - 文本支持流式；图片支持同步 JSON，Vega另提供异步创建/查询。异步图片及视频创建成功只返回任务 ID，必须轮询至 `succeeded`。
 - 图片、视频创建应提前保存 `Idempotency-Key` 和原始请求。超时或断线不代表没有生成、没有扣费；不要换键或开启 SDK 自动重试。
 - 长耗时生成不能套用 30 秒总超时，见[等待时间与断线恢复](docs/client-api/errors.md#等待时间)。媒体 URL 可能过期，成功后及时保存。

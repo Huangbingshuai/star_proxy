@@ -44,7 +44,7 @@ class AdminSensitiveAction(ApiModel):
 class AdminProviderChannelCreate(ApiModel):
     project_name: str = Field(min_length=1, max_length=64, pattern=PROJECT_NAME_PATTERN)
     name: str = Field(min_length=1, max_length=100)
-    provider: str = Field(pattern=r"^(openai|maxmodel|modeltop|volcengine_ark|byteplus_modelark|volcengine_speech|aliyun_bailian|minimax|vega)$")
+    provider: str = Field(pattern=r"^(openai|deepseek|maxmodel|modeltop|volcengine_ark|byteplus_modelark|volcengine_speech|aliyun_bailian|minimax|vega)$")
     config: dict[str, Any] = Field(default_factory=dict)
     secret: str = Field(min_length=8, max_length=4096)
     current_password: str = Field(min_length=1, max_length=128)
@@ -176,6 +176,11 @@ class BillingSensitiveAction(ApiModel):
 class BillingAdjustmentCreate(BillingSensitiveAction):
     amount_yuan: str = Field(min_length=1, max_length=40)
     reason: str = Field(min_length=1, max_length=500)
+
+
+class BillingUsageResolution(BillingSensitiveAction):
+    evidence: str = Field(min_length=1, max_length=500)
+    measurements: list[dict[str, Any]] = Field(min_length=1, max_length=20)
 
 
 class BillingPaymentCreate(BillingSensitiveAction):

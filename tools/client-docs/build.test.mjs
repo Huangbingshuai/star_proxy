@@ -87,7 +87,7 @@ test('brand uses the original embedded Ruichi logo without external image reques
 test('supplier then model navigation includes duplicate aliases without a channel isolation layer', t => {
   const window = reader(t);
   const { document } = window;
-  assert.equal(supplierCatalog.length, 59);
+  assert.equal(supplierCatalog.length, 61);
   for (const variant of supplierCatalog) {
       const id = supplierPageId(variant);
       window.location.hash = '#' + id;
@@ -332,7 +332,8 @@ test('模型目录按模型厂商分组并区分相同模型的渠道版本', t 
   const { document } = reader(t);
   const folder = id => document.querySelector('.supplier-folder[data-supplier="' + id + '"]');
   assert.ok(folder('zhipu').querySelector('[data-page="model-glm-5.2"]'));
-  assert.ok(folder('deepseek').querySelector('[data-page="model-deepseek-v4-flash"]'));
+  assert.ok(folder('deepseek').querySelector('[data-page="model-deepseek-v4.1-flash"]'));
+  assert.ok(folder('deepseek').querySelector('[data-page="model-deepseek-v4-pro-deepseek"]'));
   assert.ok(folder('bytedance').querySelector('[data-page="model-dreamina-seedance-2.5"]'));
   assert.ok(folder('bytedance').querySelector('[data-page="model-dreamina-seedance-2.5-modeltop"]'));
   assert.ok(folder('openai').querySelector('[data-page="model-gpt-image-2"]'));

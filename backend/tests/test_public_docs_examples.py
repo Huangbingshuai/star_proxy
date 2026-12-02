@@ -12,6 +12,7 @@ import pytest
 
 from app.database import BUILTIN_DISABLED_MODEL_ALIASES, BUILTIN_MODEL_CATALOG
 from app.modeltop import MODELTOP_MODELS
+from app.provider_relay import _channel_model, _model_providers
 from conftest import HEIF
 from test_provider_relay import provision, relay_client
 from test_storage_deep import SuccessfulTosClient, media_samples  # noqa: F401
@@ -39,7 +40,7 @@ def requests(article):
 
 
 CASES = [(row[0], provider) for row in BUILTIN_MODEL_CATALOG if row[0] not in BUILTIN_DISABLED_MODEL_ALIASES
-         for provider in dict.fromkeys([row[2]] + (["modeltop"] if row[0] in MODELTOP_MODELS else []))]
+         for provider in _model_providers(row[0], row[2])]
 
 
 def mock_provider(provider, calls):
@@ -251,9 +252,10 @@ def test_generated_python_examples_execute_offline(monkeypatch):
 def test_supplier_documentation_capabilities_match_effective_backend_catalogue():
     source = "import {supplierCatalog} from './tools/client-docs/build.mjs'; console.log(JSON.stringify(supplierCatalog));"
     variants = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", source], cwd=DOCUMENT.parents[1]))
-    assert len(variants) == 59
+    assert len(variants) == 61
     catalog = {row[0]: row for row in BUILTIN_MODEL_CATALOG}
     for variant in variants:
-        assert variant["provider"] == (catalog[variant["id"]][2] if variant["primary"] else "modeltop")
-        expected = MODELTOP_MODELS[variant["id"]][6] if variant["provider"] == "modeltop" else catalog[variant["id"]][6]
+        assert variant["provider"] in _model_providers(variant["id"], catalog[variant["id"]][2])
+        base = catalog[variant["id"]]
+        expected = _channel_model(variant["id"], variant["provider"], base[5], json.dumps(base[6]))[1]
         assert variant["capabilities"] == expected, (variant["id"], variant["provider"])

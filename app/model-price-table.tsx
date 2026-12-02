@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AdminApi } from "./admin-api";
 import ModelCatalogFilters from "./model-catalog-filters";
 import { getModelIconPath } from "./model-icon-library";
+import { manufacturerIndex, manufacturerLabels, type CatalogManufacturer } from "./model-manufacturer";
 
 type PriceRule = {
   metric: string;
@@ -127,6 +128,7 @@ function ModelIcon({ rate }: { rate: ModelRate }) {
 
 export default function ModelPriceTable({ adminApi }: { adminApi: AdminApi }) {
   const [month, setMonth] = useState(currentMonth());
+  const [manufacturers, setManufacturers] = useState<Record<string, string>>({});
   const [rates, setRates] = useState<ModelRate[]>([]);
   const [provider, setProvider] = useState("");
   const [modality, setModality] = useState("");
@@ -139,8 +141,9 @@ export default function ModelPriceTable({ adminApi }: { adminApi: AdminApi }) {
     setLoading(true);
     setError("");
     try {
-      const data = await adminApi(`/api/internal/billing/rates?month=${month}`);
+      const [data, catalog] = await Promise.all([adminApi(`/api/internal/billing/rates?month=${month}`), adminApi("/api/internal/model/catalog")]);
       setRates((data.rates ?? []) as ModelRate[]);
+      setManufacturers(manufacturerIndex((catalog.models ?? []) as CatalogManufacturer[]));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "模型价格加载失败");
     } finally {
@@ -158,13 +161,13 @@ export default function ModelPriceTable({ adminApi }: { adminApi: AdminApi }) {
   const filteredRates = useMemo(() => {
     const needle = search.trim().toLocaleLowerCase("zh-CN");
     return rates.filter((rate) => {
-      if (provider && rate.provider !== provider && !(provider === "modeltop" && rate.rules.some((rule) => rule.dimension.startsWith("modeltop:")))) return false;
+      if (provider && (manufacturers[rate.model] || "unknown") !== provider) return false;
       if (modality && rate.modality !== modality) return false;
       if (status === "configured" && !rate.configured) return false;
       if (status === "pending" && rate.configured) return false;
       return !needle || rate.model.toLocaleLowerCase("zh-CN").includes(needle) || rate.displayName.toLocaleLowerCase("zh-CN").includes(needle);
     });
-  }, [modality, provider, rates, search, status]);
+  }, [manufacturers, modality, provider, rates, search, status]);
 
   return (
     <div className="modelPricePage">
@@ -188,14 +191,14 @@ export default function ModelPriceTable({ adminApi }: { adminApi: AdminApi }) {
       <section className="panel modelPriceCatalog">
         <div className="panelHead"><div><h3>全部模型价格</h3><p>每条价格均按计价指标、输入类型、上下文档位或分辨率独立展示。</p></div><span className="readOnlyBadge">只读</span></div>
         <ModelCatalogFilters
-          items={rates}
+          items={rates.map((rate) => ({ ...rate, provider: manufacturers[rate.model] || "unknown" }))}
           provider={provider}
           modality={modality}
           search={search}
           onProviderChange={setProvider}
           onModalityChange={setModality}
           onSearchChange={setSearch}
-          providerLabels={providerLabels}
+          providerLabels={manufacturerLabels}
           modalityLabels={modalityLabels}
           resultCount={filteredRates.length}
           searchLabel="搜索模型价格"
@@ -215,7 +218,7 @@ export default function ModelPriceTable({ adminApi }: { adminApi: AdminApi }) {
             <article className={`modelPriceRow ${rate.configured ? "configured" : "pending"}`} key={rate.model}>
               <div className="modelPriceIdentity">
                 <span className="modelPriceIcon"><ModelIcon rate={rate} /></span>
-                <div><b>{rate.model}</b><small>{providerLabels[rate.provider] ?? rate.provider} · {modalityLabels[rate.modality] ?? rate.modality}</small><em>{rate.sourceMonths.length ? `价格版本 ${rate.sourceMonths.join("、")}` : "等待超级管理员配置"}</em></div>
+                <div><b>{rate.model}</b><small>{manufacturerLabels[manufacturers[rate.model] || "unknown"]} · {providerLabels[rate.provider] ?? rate.provider} · {modalityLabels[rate.modality] ?? rate.modality}</small><em>{rate.sourceMonths.length ? `价格版本 ${rate.sourceMonths.join("、")}` : "等待超级管理员配置"}</em></div>
               </div>
               {rate.rules.length ? (
                 <div className="modelPriceRules">

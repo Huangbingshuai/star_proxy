@@ -57,7 +57,7 @@ def test_images_protocol_real_usage_billing_idempotency_logs(tmp_path, model):
         rate = client.get("/v1/pricing",params={"model":alias},headers=headers).json()["data"][0]
         assert rate["currency"] == "CNY" and rate["prices"]
         internal = client.app.state.billing.get_rate(alias,current_month(),"modeltop")
-        assert internal["officialSource"]["fxRateToCny"] == str(MODELTOP_FX)
+        assert any(rate["source"].startswith("system:modeltop:") for rate in internal["referenceRates"])
         assert {r["dimension"] for r in internal["rules"]} >= {"text", "image"}
     assert len(calls) == 1
 
@@ -181,8 +181,7 @@ def test_same_model_switches_channel_price_and_capabilities_without_duplicate_al
         relay=client.app.state.provider_relay
         billing=client.app.state.billing
         month=current_month()
-        rules=billing.get_rate("gpt-image-2",month)["rules"]
-        billing.set_rate("gpt-image-2",month,{"rules":rules+[{"metric":"image","dimension":"","unitSize":1,"unitPriceYuan":"0.300000"}]},SUPER_ACTOR)
+        billing.set_rate("gpt-image-2",month,{"rules":[{"metric":"image","dimension":"","unitSize":1,"unitPriceYuan":"0.300000"}]},SUPER_ACTOR)
         billing.set_project_terms("relay_project",month,True,10000,SUPER_ACTOR)
         listed=relay.project_models("relay_project")
         model=next(m for m in listed if m["model"]=="gpt-image-2")
@@ -200,7 +199,7 @@ def test_same_model_switches_channel_price_and_capabilities_without_duplicate_al
         relay.transport=httpx.MockTransport(handler)
         headers={"Authorization":"Bearer "+key}
         prices=client.get("/v1/pricing?model=gpt-image-2",headers=headers).json()["data"][0]
-        assert prices["provider"]=="modeltop" and all(p["metric"]!="image" for p in prices["prices"])
+        assert prices["provider"]=="modeltop" and len(prices["prices"])==1 and prices["prices"][0]["metric"]=="image"
         assert all(not str(p["dimension"]).startswith("modeltop:") for p in prices["prices"])
         assert client.post("/v1/images/generations",json={"model":"gpt-image-2","prompt":"cup"},headers={**headers,"Idempotency-Key":"on-modeltop"}).status_code==200
         maxmodel=relay.create_channel(project_name="relay_project",name="other",provider="maxmodel",config={},secret="maxmodel-test-key",actor_id="owner")
@@ -213,7 +212,7 @@ def test_same_model_switches_channel_price_and_capabilities_without_duplicate_al
         with client.app.state.database.connect() as c:
             components=c.execute("SELECT metric,resolution,net_amount_micros FROM billing_usage_components ORDER BY resolution").fetchall()
             assert ("image","",300000) in [tuple(x) for x in components]
-            assert ("output_tokens","modeltop:image",20119) in [tuple(x) for x in components]
+            assert [tuple(x) for x in components].count(("image","",300000)) == 2
             assert c.execute("SELECT COUNT(*) FROM billing_usage_items WHERE status='rated'").fetchone()[0]==2
         assert len(calls)==2
 

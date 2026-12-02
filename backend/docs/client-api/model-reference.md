@@ -4311,9 +4311,9 @@ curl "$BASE_URL/v1/pricing?model=dreamina-seedance-2.0-mini-filter-off" \
 
 ## DeepSeek
 
-### `deepseek-v4-flash`
+### `deepseek-v4.1-flash`
 
-文本对话
+文本对话、图片理解
 
 [鉴权](basics.md) · [错误与安全重试](errors.md)
 
@@ -4328,7 +4328,7 @@ curl "$BASE_URL/v1/pricing?model=dreamina-seedance-2.0-mini-filter-off" \
 
 | 参数 | 必填 | 类型与说明 |
 |---|---|---|
-| `model` | 是 | 固定填写 `deepseek-v4-flash`，最长 128 个字符 |
+| `model` | 是 | 固定填写 `deepseek-v4.1-flash`，最长 128 个字符 |
 | `messages` | Chat 必填 | 消息数组，包含 role 和 content |
 | `input` | Responses 必填 | 文本或结构化输入；不要同时套用 Chat 消息体 |
 | `stream` | 否 | 布尔值；true 为 SSE，false 为同步 JSON |
@@ -4346,7 +4346,7 @@ curl "$BASE_URL/v1/chat/completions" \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-  "model": "deepseek-v4-flash",
+  "model": "deepseek-v4.1-flash",
   "messages": [
     {
       "role": "user",
@@ -4364,7 +4364,7 @@ curl -N "$BASE_URL/v1/chat/completions" \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-  "model": "deepseek-v4-flash",
+  "model": "deepseek-v4.1-flash",
   "messages": [
     {
       "role": "user",
@@ -4387,15 +4387,40 @@ curl "$BASE_URL/v1/responses" \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-  "model": "deepseek-v4-flash",
+  "model": "deepseek-v4.1-flash",
   "input": "列出三条产品发布检查项",
   "stream": false
 }'
 ```
 
-#### 输入限制
+#### 图片理解
 
-该模型当前不接受图片输入；需要识图时选择 /v1/models 中 imageInput=true 的模型。
+```bash
+curl "$BASE_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "model": "deepseek-v4.1-flash",
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "描述图片中的商品"
+        },
+        {
+          "type": "image_url",
+          "image_url": {
+            "url": "https://customer.example.com/product.jpg"
+          }
+        }
+      ]
+    }
+  ],
+  "stream": false
+}'
+```
 
 #### 返回结果
 
@@ -4403,7 +4428,7 @@ curl "$BASE_URL/v1/responses" \
 {
   "id": "chatcmpl_example",
   "object": "chat.completion",
-  "model": "deepseek-v4-flash",
+  "model": "deepseek-v4.1-flash",
   "choices": [
     {
       "index": 0,
@@ -4427,15 +4452,288 @@ curl "$BASE_URL/v1/responses" \
 #### 查询模型价格
 
 ```bash
-curl "$BASE_URL/v1/pricing?model=deepseek-v4-flash" \
+curl "$BASE_URL/v1/pricing?model=deepseek-v4.1-flash" \
   -H "Authorization: Bearer $API_KEY"
 ```
 
-价格查询按名称包含匹配，请从 data 中选择 id 完全等于 `deepseek-v4-flash` 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。
+价格查询按名称包含匹配，请从 data 中选择 id 完全等于 `deepseek-v4.1-flash` 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。
+
+### `deepseek-v4.1-flash`
+
+文本对话、图片理解
+
+[鉴权](basics.md) · [错误与安全重试](errors.md)
+
+需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按[示例约定](basics.md#地址与示例约定)设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。
+
+#### 接口
+
+`POST /v1/chat/completions` · `POST /v1/responses`
+
+
+#### 请求参数
+
+| 参数 | 必填 | 类型与说明 |
+|---|---|---|
+| `model` | 是 | 固定填写 `deepseek-v4.1-flash`，最长 128 个字符 |
+| `messages` | Chat 必填 | 消息数组，包含 role 和 content |
+| `input` | Responses 必填 | 文本或结构化输入；不要同时套用 Chat 消息体 |
+| `stream` | 否 | 布尔值；true 为 SSE，false 为同步 JSON |
+| `stream_options` | 否 | Chat 流式用量可使用 `{"include_usage":true}` |
+| `max_completion_tokens` / `max_tokens` | 否 | Chat 输出上限，具体支持情况由模型决定 |
+| `max_output_tokens` | 否 | Responses 输出上限，具体支持情况由模型决定 |
+| `temperature` / `top_p` | 否 | 采样参数，模型支持范围以实际能力为准 |
+
+顶层可接收字段完整列表见[文本通用参数](text.md#chat-completions)。未列入白名单的字段返回 422。
+
+#### 请求示例
+
+```bash
+curl "$BASE_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "model": "deepseek-v4.1-flash",
+  "messages": [
+    {
+      "role": "user",
+      "content": "用一句话介绍你自己"
+    }
+  ],
+  "stream": false
+}'
+```
+
+#### 流式调用
+
+```bash
+curl -N "$BASE_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "model": "deepseek-v4.1-flash",
+  "messages": [
+    {
+      "role": "user",
+      "content": "用一句话描述春天"
+    }
+  ],
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  }
+}'
+```
+
+逐段消费 `choices[].delta`。不能等待整个响应完成后才解析，也不能将中断当作完整成功。
+
+#### Responses 调用
+
+```bash
+curl "$BASE_URL/v1/responses" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "model": "deepseek-v4.1-flash",
+  "input": "列出三条产品发布检查项",
+  "stream": false
+}'
+```
+
+#### 图片理解
+
+```bash
+curl "$BASE_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "model": "deepseek-v4.1-flash",
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "描述图片中的商品"
+        },
+        {
+          "type": "image_url",
+          "image_url": {
+            "url": "https://customer.example.com/product.jpg"
+          }
+        }
+      ]
+    }
+  ],
+  "stream": false
+}'
+```
+
+#### 返回结果
+
+```json
+{
+  "id": "chatcmpl_example",
+  "object": "chat.completion",
+  "model": "deepseek-v4.1-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "你好。"
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 8,
+    "completion_tokens": 3,
+    "total_tokens": 11
+  }
+}
+```
+
+以上内容与用量为结构示例，不是价格或实际计费承诺。Responses 从 output 中读取文本；字段区别见[读取结果](text.md#读取结果)。
+
+#### 查询模型价格
+
+```bash
+curl "$BASE_URL/v1/pricing?model=deepseek-v4.1-flash" \
+  -H "Authorization: Bearer $API_KEY"
+```
+
+价格查询按名称包含匹配，请从 data 中选择 id 完全等于 `deepseek-v4.1-flash` 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。
 
 ### `deepseek-v4-pro`
 
 文本对话
+
+支持配置火山引擎或 DeepSeek 官方接入类型；具体操作和流式能力以项目主渠道的 /v1/models 返回为准。模型销售单价由平台统一设置，不随渠道变化。DeepSeek 官方 Responses 为无状态接口，不支持 previous_response_id、conversation、store 等参数；提交不支持的参数返回 422。
+
+[鉴权](basics.md) · [错误与安全重试](errors.md)
+
+需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按[示例约定](basics.md#地址与示例约定)设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。
+
+#### 接口
+
+`POST /v1/chat/completions` · `POST /v1/responses`
+
+
+#### 请求参数
+
+| 参数 | 必填 | 类型与说明 |
+|---|---|---|
+| `model` | 是 | 固定填写 `deepseek-v4-pro`，最长 128 个字符 |
+| `messages` | Chat 必填 | 消息数组，包含 role 和 content |
+| `input` | Responses 必填 | 文本或结构化输入；不要同时套用 Chat 消息体 |
+| `stream` | 否 | 布尔值；true 为 SSE，false 为同步 JSON |
+| `stream_options` | 否 | Chat 流式用量可使用 `{"include_usage":true}` |
+| `max_completion_tokens` / `max_tokens` | 否 | Chat 输出上限，具体支持情况由模型决定 |
+| `max_output_tokens` | 否 | Responses 输出上限，具体支持情况由模型决定 |
+| `temperature` / `top_p` | 否 | 采样参数，模型支持范围以实际能力为准 |
+
+顶层可接收字段完整列表见[文本通用参数](text.md#chat-completions)。未列入白名单的字段返回 422。
+
+#### 请求示例
+
+```bash
+curl "$BASE_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "model": "deepseek-v4-pro",
+  "messages": [
+    {
+      "role": "user",
+      "content": "用一句话介绍你自己"
+    }
+  ],
+  "stream": false
+}'
+```
+
+#### 流式调用
+
+```bash
+curl -N "$BASE_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "model": "deepseek-v4-pro",
+  "messages": [
+    {
+      "role": "user",
+      "content": "用一句话描述春天"
+    }
+  ],
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  }
+}'
+```
+
+逐段消费 `choices[].delta`。不能等待整个响应完成后才解析，也不能将中断当作完整成功。
+
+#### Responses 调用
+
+```bash
+curl "$BASE_URL/v1/responses" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "model": "deepseek-v4-pro",
+  "input": "列出三条产品发布检查项",
+  "stream": false
+}'
+```
+
+#### 输入限制
+
+该模型当前不接受图片输入；需要识图时选择 /v1/models 中 imageInput=true 的模型。
+
+#### 返回结果
+
+```json
+{
+  "id": "chatcmpl_example",
+  "object": "chat.completion",
+  "model": "deepseek-v4-pro",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "你好。"
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 8,
+    "completion_tokens": 3,
+    "total_tokens": 11
+  }
+}
+```
+
+以上内容与用量为结构示例，不是价格或实际计费承诺。Responses 从 output 中读取文本；字段区别见[读取结果](text.md#读取结果)。
+
+#### 查询模型价格
+
+```bash
+curl "$BASE_URL/v1/pricing?model=deepseek-v4-pro" \
+  -H "Authorization: Bearer $API_KEY"
+```
+
+价格查询按名称包含匹配，请从 data 中选择 id 完全等于 `deepseek-v4-pro` 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。
+
+### `deepseek-v4-pro`
+
+文本对话
+
+支持配置火山引擎或 DeepSeek 官方接入类型；具体操作和流式能力以项目主渠道的 /v1/models 返回为准。模型销售单价由平台统一设置，不随渠道变化。DeepSeek 官方 Responses 为无状态接口，不支持 previous_response_id、conversation、store 等参数；提交不支持的参数返回 422。
 
 [鉴权](basics.md) · [错误与安全重试](errors.md)
 

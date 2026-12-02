@@ -19,6 +19,7 @@ import { AdminApiError, type AdminApi } from "./admin-api";
 type Provider =
   | "vega"
   | "openai"
+  | "deepseek"
   | "maxmodel"
   | "modeltop"
   | "volcengine_ark"
@@ -45,6 +46,7 @@ type Channel = {
 const providerLabels: Record<Provider, string> = {
   vega: "Vega（腾讯云点播）",
   openai: "OpenAI",
+  deepseek: "DeepSeek 官方",
   maxmodel: "MaxModel",
   modeltop: "ModelTop",
   volcengine_ark: "火山方舟",
@@ -657,6 +659,12 @@ export default function ProviderChannelsPanel({
               {form.provider === "maxmodel" && (
                 <div className="note">
                   固定请求 https://aiapi.maxmaas.com；无需填写 Base URL。渠道测试不会产生图片费用，绑定 gpt-image-2 后请从用户端进行一次真实调用验证。
+                </div>
+              )}
+              {form.provider === "deepseek" && (
+                <div className="note">
+                  使用 DeepSeek 平台创建的 API Key，固定请求 https://api.deepseek.com。
+                  <a href="https://api-docs.deepseek.com/" target="_blank" rel="noreferrer">接口文档</a>。
                 </div>
               )}
               {form.provider === "byteplus_modelark" && (

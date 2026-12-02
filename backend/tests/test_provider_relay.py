@@ -333,8 +333,8 @@ def test_chat_and_responses_rewrite_model_and_record_only_real_usage(tmp_path: P
         _, secret, _ = provision(
             client,
             provider="volcengine_ark",
-            alias="deepseek-v4-flash",
-            upstream_model="ep-deepseek-v4-flash",
+            alias="deepseek-v4.1-flash",
+            upstream_model="ep-deepseek-v4.1-flash",
         )
         client.app.state.provider_relay.transport = httpx.MockTransport(handler)
         headers = {"Authorization": f"Bearer {secret}"}
@@ -342,17 +342,17 @@ def test_chat_and_responses_rewrite_model_and_record_only_real_usage(tmp_path: P
         chat = client.post(
             "/v1/chat/completions",
             headers=headers,
-            json={"model": "deepseek-v4-flash", "messages": [{"role": "user", "content": "hi"}]},
+            json={"model": "deepseek-v4.1-flash", "messages": [{"role": "user", "content": "hi"}]},
         )
         response = client.post(
             "/v1/responses",
             headers=headers,
-            json={"model": "deepseek-v4-flash", "input": "hello"},
+            json={"model": "deepseek-v4.1-flash", "input": "hello"},
         )
 
         assert chat.status_code == response.status_code == 200
-        assert chat.json()["model"] == response.json()["model"] == "deepseek-v4-flash"
-        assert all(json.loads(item.content)["model"] == "deepseek-v4-flash-260425" for item in requests)
+        assert chat.json()["model"] == response.json()["model"] == "deepseek-v4.1-flash"
+        assert all(json.loads(item.content)["model"] == "deepseek-v4-1-flash-261017" for item in requests)
         with client.app.state.database.connect() as connection:
             usage = connection.execute(
                 "SELECT request_id,input_tokens,output_tokens,total_tokens FROM inference_usage ORDER BY created_at"
@@ -879,14 +879,14 @@ def test_non_vision_text_model_rejects_image_input(tmp_path: Path) -> None:
         _, secret, _ = provision(
             client,
             provider="volcengine_ark",
-            alias="deepseek-v4-flash",
+            alias="deepseek-v4-pro",
             upstream_model="ignored-model",
         )
         response = client.post(
             "/v1/chat/completions",
             headers={"Authorization": f"Bearer {secret}"},
             json={
-                "model": "deepseek-v4-flash",
+                "model": "deepseek-v4-pro",
                 "messages": [{
                     "role": "user",
                     "content": [{"type": "image_url", "image_url": {"url": "https://example.com/a.png"}}],
@@ -1620,7 +1620,7 @@ def test_schema_migration_is_idempotent_and_catalog_has_no_default_bindings(tmp_
         permissions = connection.execute("SELECT COUNT(*) FROM api_key_model_permissions").fetchone()[0]
 
     assert aliases == sorted([
-        "deepseek-v4-flash", "deepseek-v4-pro", "glm-5.2",
+        "deepseek-v4.1-flash", "deepseek-v4-pro", "glm-5.2",
         "gpt-image-2", "minimax-h3", "doubao-seedream-5.0-pro",
         "doubao-seedream-5.0-lite", "doubao-seedream-5.0", "doubao-seedream-4.5", "doubao-seedream-4.0",
         "doubao-seed-2.1-pro", "doubao-seed-2.1-turbo", "doubao-seed-2.0-pro", "doubao-seed-2.0-lite",
@@ -1653,7 +1653,7 @@ def test_schema_migration_is_idempotent_and_catalog_has_no_default_bindings(tmp_
             )
         }
     assert upstream_models == {
-        "deepseek-v4-flash": "deepseek-v4-flash-260425",
+        "deepseek-v4.1-flash": "deepseek-v4-1-flash-261017",
         "deepseek-v4-pro": "deepseek-v4-pro-ga-260813",
         "glm-5.2": "glm-5-2-260617",
         "gpt-image-2": "gpt-image-2",
@@ -1852,8 +1852,8 @@ def test_super_admin_channel_creation_requires_reauth_totp_and_audit_redacts_sec
 def test_catalog_separates_model_manufacturer_from_channel_adapter(tmp_path: Path) -> None:
     with relay_client(tmp_path) as client:
         catalog = {model["id"]: model for model in client.app.state.provider_relay.catalog()}
-        assert catalog["deepseek-v4-flash"]["manufacturer"] == "deepseek"
-        assert catalog["deepseek-v4-flash"]["provider"] == "volcengine_ark"
+        assert catalog["deepseek-v4.1-flash"]["manufacturer"] == "deepseek"
+        assert catalog["deepseek-v4.1-flash"]["provider"] == "volcengine_ark"
         assert catalog["glm-5.2"]["manufacturer"] == "zhipu"
         assert catalog["dreamina-seedance-2.5"]["manufacturer"] == "bytedance"
         assert catalog["dreamina-seedance-2.5"]["providers"] == ["byteplus_modelark", "modeltop"]
@@ -1945,6 +1945,28 @@ def test_channel_group_update_is_atomic_project_scoped_and_versioned(tmp_path: P
         current = next(m for m in relay.project_models('group-a') if m['model'] == 'glm-5.2')
         assert current['version'] == 1
         assert len(current['channels']) == 2
+
+
+def test_deepseek_v41_group_accepts_two_official_channel_instances_and_ark(tmp_path: Path) -> None:
+    with relay_client(tmp_path) as client:
+        create_project(client, 'deepseek-group')
+        relay = client.app.state.provider_relay
+        first = relay.create_channel(project_name='deepseek-group', name='DeepSeek official A', provider='deepseek', config={}, secret='deepseek-key-one-abcdefgh', actor_id='owner')
+        second = relay.create_channel(project_name='deepseek-group', name='DeepSeek official B', provider='deepseek', config={}, secret='deepseek-key-two-abcdefgh', actor_id='owner')
+        ark = relay.create_channel(project_name='deepseek-group', name='Volcengine Ark', provider='volcengine_ark', config={}, secret='ark-key-three-abcdefgh', actor_id='owner')
+        members = [
+            {'channelId': first['id'], 'weight': 40, 'primary': True},
+            {'channelId': second['id'], 'weight': 30, 'primary': False},
+            {'channelId': ark['id'], 'weight': 30, 'primary': False},
+        ]
+        result = relay.set_model_channel_group('deepseek-group', 'deepseek-v4.1-flash', members, True, 0, 'admin')
+        assert [(entry['provider'], entry['channelId']) for entry in result['channels']] == [
+            ('deepseek', first['id']), ('deepseek', second['id']), ('volcengine_ark', ark['id']),
+        ]
+        assert result['channelId'] == first['id']
+        with pytest.raises(ApiError) as duplicate:
+            relay.set_model_channel_group('deepseek-group', 'deepseek-v4.1-flash', [members[0], members[0]], True, 1, 'admin')
+        assert duplicate.value.code == 'model_binding_invalid'
 
 
 def test_channel_group_api_rejects_stale_and_invalid_updates(tmp_path: Path) -> None:

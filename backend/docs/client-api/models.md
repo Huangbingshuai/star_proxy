@@ -42,11 +42,11 @@ curl "$BASE_URL/v1/models" \
 
 ## 模型与接口对照表
 
-此表说明已接入范围，不代表项目默认全部开通。同一别名只出现一次，实际能力和价格取决于当前项目渠道。
+此表说明已接入范围，不代表项目默认全部开通。同一别名只出现一次，实际能力取决于当前项目主渠道，销售价格按模型统一配置。
 
 | 对外模型别名 | 能力 | 发起请求接口 | 响应方式或结果接口 | 独立参考 |
 |---|---|---|---|---|
-| `deepseek-v4-flash` | 文本对话 | `POST /v1/chat/completions`<br>`POST /v1/responses` | JSON 或 SSE 流式响应 | [查看接口](model-reference.md#deepseek-v4-flash) |
+| `deepseek-v4.1-flash` | 文本对话 | `POST /v1/chat/completions`<br>`POST /v1/responses` | JSON 或 SSE 流式响应 | [查看接口](model-reference.md#deepseek-v41-flash) |
 | `deepseek-v4-pro` | 文本对话 | `POST /v1/chat/completions`<br>`POST /v1/responses` | JSON 或 SSE 流式响应 | [查看接口](model-reference.md#deepseek-v4-pro) |
 | `glm-5.2` | 文本对话 | `POST /v1/chat/completions`<br>`POST /v1/responses` | JSON 或 SSE 流式响应 | [查看接口](model-reference.md#glm-52) |
 | `doubao-seed-2.1-pro` | 文本、识图 | `POST /v1/chat/completions`<br>`POST /v1/responses` | JSON 或 SSE 流式响应 | [查看接口](model-reference.md#doubao-seed-21-pro) |
@@ -107,7 +107,7 @@ curl "$BASE_URL/v1/models" \
 
 每个“查看接口”包含该模型的请求、参数、示例与结果；无需先猜测应使用哪类接口。
 
-左侧按模型厂商分组，再选择标注接入类型的模型文档。同名模型的渠道版本可能有不同参数、结果格式、取消能力和价格；请按 `/v1/models` 的 `provider` 选择对应版本。项目模型可配置多个渠道和权重，当前仅主渠道处理新请求，权重不参与分流，主渠道不可用不会自动切换。
+左侧按模型厂商分组，再选择标注接入类型的模型文档。同名模型的渠道版本可能有不同参数、结果格式和取消能力；请按 `/v1/models` 的 `provider` 选择对应版本。销售单价按模型统一设置，项目折扣另行应用。项目模型可配置多个渠道和权重，当前仅主渠道处理新请求，权重不参与分流，主渠道不可用不会自动切换。
 
 ## 查询模型价格
 
@@ -212,7 +212,7 @@ curl "$BASE_URL/v1/pricing?model=glm-5.2" \
 
 ## 海外模型计价维度
 
-海外模型的价格直接使用官方公示价折算成人民币，不叠加加价；`list_price_yuan` 就是可核对的原价，`effective_price_yuan` 再按项目价格系数打折。海外价目只影响金额，不改变任何请求字段。
+`list_price_yuan` 是平台为模型设置的人民币销售单价，`effective_price_yuan` 为应用项目折扣后的单价；官方公示价及汇率只供管理员参考。下表列出可能的计价维度，最终以实际销售价目为准。
 
 | 模型 | `metric` | `unit_size` | `dimension` | 含义 |
 |---|---|---|---|---|
@@ -222,7 +222,7 @@ curl "$BASE_URL/v1/pricing?model=glm-5.2" \
 | `dola-seedream-5.0-pro` | `image` | `1` | `input:after_first` | 输入参考图的第一张之后的每张图片 | [查看接口](model-reference.md#dola-seedream-50-pro) |
 | `dola-seedream-5.0-flash`、`dola-seedream-5.0-lite` | `image` | `1` | 空值 | 每张成功输出图片 |
 
-海外视频按上游返回的真实输出 Token 计费，而不是按时长。任务查询响应里的 `usage.completion_tokens` 就是结算依据，可以用它核对预估金额：
+如果销售规则按输出 Token 计价，则使用上游返回的真实输出 Token；任务查询响应里的 `usage.completion_tokens` 可用于核对：
 
 ```json
 {"model": "dreamina-seedance-2.0-mini", "usage": {"completion_tokens": 40594, "total_tokens": 40594}}
@@ -236,6 +236,6 @@ Pro 图片落在哪一档由输出图的实际像素决定，`1K`、`1.5K` 档�
 
 ModelTop 渠道的 GPT 生图按文本输入、图片输入、图片输出及缓存 Token 细分计价；视频按输出 Token、分辨率及是否包含视频参考输入计价。具体人民币单价以 `/v1/pricing` 为准。
 
-GPT Image 2 未单独公示的缓存输入价格、缺失的真实细分用量均进入待计价，不默认免费。所有海外渠道均返回人民币单价，客户无需自行换汇；渠道变更后应重新查询价目。
+缺失销售价格或缺失的真实细分用量进入待核算，不默认免费。客户价格接口返回人民币销售单价；渠道变化不会自动改变模型单价。
 
 `billing_enabled=false` 只表示项目未启用本系统账单归集，不代表供应商调用免费。该公开接口不提供账单、调整项或支付状态。

@@ -89,15 +89,25 @@ type Statement = StatementSummary & {
     pending_reason: string;
     count: number;
   }>;
+  pendingItems?: Array<{ id: string; source_type: string; source_id: string; model_alias: string; occurred_at: string; pending_reason: string; requiredRules: Array<{ metric: string; dimension: string; unitSize: number }> }>;
 };
 
 const metricNames: Record<string, string> = {
   input_tokens: "输入 Token",
+  cached_input_tokens: "缓存输入 Token",
   output_tokens: "输出 Token",
   image: "生成图片",
   video_second: "视频时长",
   characters: "输入字符",
   audio_second: "音频时长",
+};
+const pendingReasons: Record<string, string> = {
+  usage_unknown: "真实用量未返回", cached_usage_unknown: "缓存用量未返回",
+  video_input_unknown: "视频输入类型未知", resolution_unknown: "分辨率未知",
+  image_size_unknown: "图片尺寸未知", embedding_input_unknown: "向量输入类型未知",
+  usage_dimension_unknown: "用量维度未知", usage_invalid: "用量数据不一致",
+  usage_unsupported: "当前计量组合需人工核对", sales_price_conflict: "销售价待确认",
+  provider_outcome_unknown: "上游结果待确认",
 };
 
 function monthNow() {
@@ -166,6 +176,8 @@ export default function BillingPanel({
     currentPassword: "",
   });
   const [statementPassword, setStatementPassword] = useState("");
+  const [pendingEdit, setPendingEdit] = useState<{ itemId: string; quantities: Record<string, string>; evidence: string } | null>(null);
+  const [pendingError, setPendingError] = useState("");
   const [adjustment, setAdjustment] = useState({ amountYuan: "", reason: "" });
   const [payment, setPayment] = useState({ reference: "", note: "" });
 
@@ -281,6 +293,28 @@ export default function BillingPanel({
     } finally {
       setBusy("");
     }
+  }
+
+  async function resolvePending(item: NonNullable<Statement["pendingItems"]>[number]) {
+    if (!detail || !pendingEdit || !statementPassword) { setPendingError("请先输入当前管理员密码"); return; }
+    const measurements = item.requiredRules.flatMap((rule, index) => {
+      const quantity = pendingEdit.quantities[String(index)]?.trim();
+      return quantity ? [{ metric: rule.metric, dimension: rule.dimension, quantity }] : [];
+    });
+    if (!pendingEdit.evidence.trim() || !measurements.length) { setPendingError("请填写真实用量和核算依据"); return; }
+    setBusy(`pending:${item.id}`);
+    setError("");
+    setPendingError("");
+    try {
+      const data = await adminApi(`/api/internal/billing/statements/${encodeURIComponent(detail.id)}/pending/${encodeURIComponent(item.id)}/resolve`, {
+        method: "POST", body: JSON.stringify({ currentPassword: statementPassword, evidence: pendingEdit.evidence, measurements }),
+      });
+      setDetail(data.statement as Statement);
+      setPendingEdit(null);
+      setStatementPassword("");
+      setMessage("真实用量已记录并重新核算");
+    } catch (caught) { setPendingError(caught instanceof Error ? caught.message : "用量补录失败"); }
+    finally { setBusy(""); }
   }
 
   async function statementAction(
@@ -772,6 +806,18 @@ export default function BillingPanel({
                 <span>补齐缺失价目或真实用量后才能确认账单。</span>
               </div>
             )}
+            {(detail.pendingItems ?? []).map((item) => <div className="billingPending" key={item.id}>
+              <div><b>{item.model_alias} · {pendingReasons[item.pending_reason] || (item.pending_reason.startsWith("rate_missing") ? "销售价格未配置" : "用量待核算")}</b><small>来源 {item.source_type} / {item.source_id} · {item.occurred_at}</small></div>
+              {detail.status === "draft" && item.requiredRules.length > 0 && ["usage_unknown", "cached_usage_unknown", "video_input_unknown", "resolution_unknown", "image_size_unknown", "embedding_input_unknown", "usage_dimension_unknown", "usage_invalid", "usage_unsupported"].includes(item.pending_reason) && <button type="button" className="secondary" onClick={() => { setPendingError(""); setPendingEdit({itemId:item.id, quantities:{}, evidence:""}); }}>补录用量</button>}
+              {pendingEdit?.itemId === item.id && <div>
+                <p>按销售价规则填写实际用量；不适用的维度留空，每种指标至少填写一项。</p>
+                {pendingError && <div className="formError" role="alert">{pendingError}</div>}
+                {item.requiredRules.map((rule, index) => <label key={`${rule.metric}:${rule.dimension}`}>{metricNames[rule.metric] || rule.metric} · {rule.dimension || "标准"}<input type="number" min="0" step="any" aria-label={`${item.id} ${rule.metric} ${rule.dimension}`} value={pendingEdit.quantities[String(index)] || ""} onChange={(event) => setPendingEdit({...pendingEdit, quantities:{...pendingEdit.quantities,[String(index)]:event.target.value}})} /></label>)}
+                <label>核算依据<input value={pendingEdit.evidence} onChange={(event) => setPendingEdit({...pendingEdit,evidence:event.target.value})} /></label>
+                <button type="button" className="secondary" onClick={() => setPendingEdit(null)}>取消</button>
+                <button type="button" className="primary" disabled={busy === `pending:${item.id}`} onClick={() => void resolvePending(item)}>保存并核算</button>
+              </div>}
+            </div>)}
             <div className="billingLineTable">
               <div className="billingLineHead">
                 <span>模型</span>

@@ -1,14 +1,16 @@
 [
   {
-    "id": "deepseek-v4-flash",
-    "name": "DeepSeek V4 Flash",
+    "id": "deepseek-v4.1-flash",
+    "name": "DeepSeek V4.1 Flash",
     "modality": "text",
     "capabilities": {
       "chat": true,
       "responses": true,
-      "stream": true
+      "stream": true,
+      "imageInput": true,
+      "vision": true
     },
-    "summary": "文本对话"
+    "summary": "文本对话、图片理解"
   },
   {
     "id": "deepseek-v4-pro",
@@ -243,7 +245,10 @@
       "draftResolution": "480p",
       "draftFinalResolution": "1080p",
       "draftTaskTtlSeconds": 604800,
-      "outputFormats": ["mp4", "mov"]
+      "outputFormats": [
+        "mp4",
+        "mov"
+      ]
     },
     "summary": "异步视频"
   },
@@ -916,7 +921,9 @@
       "returnLastFrame": true,
       "billingMetric": "video_second",
       "billingUnit": 1,
-      "outputFormats": ["mp4"]
+      "outputFormats": [
+        "mp4"
+      ]
     },
     "summary": "多模态异步视频"
   },
@@ -951,7 +958,9 @@
       "returnLastFrame": true,
       "billingMetric": "video_second",
       "billingUnit": 1,
-      "outputFormats": ["mp4"]
+      "outputFormats": [
+        "mp4"
+      ]
     },
     "summary": "多模态异步视频"
   },
@@ -986,7 +995,9 @@
       "returnLastFrame": true,
       "billingMetric": "video_second",
       "billingUnit": 1,
-      "outputFormats": ["mp4"]
+      "outputFormats": [
+        "mp4"
+      ]
     },
     "summary": "多模态异步视频"
   },
@@ -1021,7 +1032,9 @@
       "returnLastFrame": true,
       "billingMetric": "video_second",
       "billingUnit": 1,
-      "outputFormats": ["mp4"]
+      "outputFormats": [
+        "mp4"
+      ]
     },
     "summary": "多模态异步视频"
   },

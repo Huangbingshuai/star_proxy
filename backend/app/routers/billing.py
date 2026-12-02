@@ -10,6 +10,7 @@ from ..schemas import (
     BillingAdjustmentCreate,
     BillingPaymentCreate,
     BillingRateUpdate,
+    BillingUsageResolution,
     BillingSensitiveAction,
     ProjectBillingUpdate,
 )
@@ -172,6 +173,17 @@ async def recalculate_statement(
         after={"totalYuan": statement["totalYuan"], "pendingCount": statement["pendingCount"]},
     )
     return {"statement": statement}
+
+
+@router.post("/statements/{statement_id}/pending/{item_id}/resolve")
+async def resolve_pending_usage(statement_id: str, item_id: str, payload: BillingUsageResolution,
+                                request: Request, principal: BusinessAdminDependency) -> dict:
+    _reauth(request, principal, payload.current_password, "billing.usage.resolve")
+    billing = request.app.state.billing
+    before = billing.statement(statement_id)
+    billing.resolve_usage(statement_id, item_id, payload.measurements, payload.evidence, principal, _ip(request), _ua(request))
+    await billing.reconcile(before["projectName"], before["month"])
+    return {"statement": billing.statement(statement_id)}
 
 
 @router.post("/statements/{statement_id}/adjustments")

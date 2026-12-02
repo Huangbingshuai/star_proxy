@@ -281,6 +281,7 @@ export function modelGuide(model, refs) {
   }
   return [
     '## ' + inline(model.id), model.summary,
+    ...(model.id === 'deepseek-v4-pro' ? ['支持配置火山引擎或 DeepSeek 官方接入类型；具体操作和流式能力以项目主渠道的 /v1/models 返回为准。模型销售单价由平台统一设置，不随渠道变化。DeepSeek 官方 Responses 为无状态接口，不支持 previous_response_id、conversation、store 等参数；提交不支持的参数返回 422。'] : []),
     '[鉴权](basics.md) · [错误与安全重试](errors.md)',
     '需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按[示例约定](basics.md#地址与示例约定)设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。',
     body,

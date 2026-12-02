@@ -104,6 +104,7 @@ async def _text(
         route = request.app.state.provider_relay.validate_text_operation(
             principal, alias, operation, stream=True
         )
+        request.app.state.provider_relay.validate_deepseek_text_payload(route, operation, payload)
         # Reject invalid Vega media/headers before sending a successful SSE status.
         if route.provider == "vega":
             from .. import vega_vl

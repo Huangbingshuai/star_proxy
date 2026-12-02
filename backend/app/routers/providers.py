@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Query, Request, status
 
 from ..admin_auth import AdminPrincipal
+from ..billing import current_month
 from ..schemas import (
     AdminProviderChannelCreate,
     AdminProviderChannelRename,
@@ -14,6 +15,16 @@ from ..security import AdminDependency, BusinessAdminDependency
 
 
 router = APIRouter(prefix="/api/internal", tags=["多供应商模型管理"])
+
+
+def _with_metering(request: Request, models: list[dict]) -> list[dict]:
+    month = current_month()
+    for model in models:
+        model["channelMetering"] = {
+            provider: request.app.state.billing.channel_metering(model["model"], model["modality"], provider, month)
+            for provider in model.get("providers", [])
+        }
+    return models
 
 
 def _ip(request: Request) -> str | None:
@@ -244,7 +255,7 @@ def project_models(
 ) -> dict:
     return {
         "projectName": project_name,
-        "models": request.app.state.provider_relay.project_models(project_name),
+        "models": _with_metering(request, request.app.state.provider_relay.project_models(project_name)),
     }
 
 
@@ -267,7 +278,7 @@ def update_project_models(
         project_name,
         after={"models": [item["model"] for item in models if item["enabled"]]},
     )
-    return {"projectName": project_name, "models": models}
+    return {"projectName": project_name, "models": _with_metering(request, models)}
 
 
 @router.put("/project/{project_name}/models/{model_alias}/channels")
@@ -281,7 +292,7 @@ def update_model_channels(
     )
     _audit(request, principal, "project.model.channels.update", "project", project_name,
            after={"model": model_alias, "enabled": model["enabled"], "channels": model["channels"]})
-    return {"projectName": project_name, "model": model}
+    return {"projectName": project_name, "model": _with_metering(request, [model])[0]}
 
 
 @router.get("/inference/usage")
@@ -291,7 +302,7 @@ def inference_usage(
     project_name: str | None = Query(default=None, alias="projectName"),
     key_id: str | None = Query(default=None, alias="keyId"),
     model: str | None = Query(default=None),
-    provider: str | None = Query(default=None, pattern="^(openai|maxmodel|modeltop|volcengine_ark|byteplus_modelark|volcengine_speech|aliyun_bailian|minimax)$"),
+    provider: str | None = Query(default=None, pattern="^(openai|deepseek|maxmodel|modeltop|volcengine_ark|byteplus_modelark|volcengine_speech|aliyun_bailian|minimax|vega)$"),
     start: str | None = Query(default=None, max_length=40),
     end: str | None = Query(default=None, max_length=40),
     limit: int = Query(default=200, ge=1, le=1000),

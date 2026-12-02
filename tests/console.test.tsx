@@ -61,8 +61,8 @@ function installFetch(data: MockData = {}) {
     lastTestStatus?: string; lastTestLatencyMs?: number;
   }> = [{ id: "channel-ark", projectName: "customer_a", name: "客户A方舟", provider: "volcengine_ark", config: { projectName: "customer_a" }, status: "active", secretHint: "ark****1234", lastTestStatus: "success", lastTestLatencyMs: 88 }];
   const modelCatalog = [
-    { id: "glm-5.2", displayName: "GLM 5.2", provider: "volcengine_ark", modality: "text", upstreamModel: "glm-5-2-260617", enabled: true },
-    { id: "gpt-image-2", displayName: "GPT Image 2", provider: "maxmodel", modality: "image", upstreamModel: "gpt-image-2", enabled: true },
+    { id: "glm-5.2", displayName: "GLM 5.2", manufacturer: "zhipu", provider: "volcengine_ark", modality: "text", upstreamModel: "glm-5-2-260617", enabled: true },
+    { id: "gpt-image-2", displayName: "GPT Image 2", manufacturer: "openai", provider: "maxmodel", modality: "image", upstreamModel: "gpt-image-2", enabled: true },
   ];
   const calls: Array<{ path: string; init?: RequestInit }> = [];
   let authenticated = false;
@@ -506,7 +506,7 @@ describe("内部控制台", () => {
     expect(section).not.toBeNull();
 
     expect(within(section!).getByText("显示 2 / 2 个模型")).toBeInTheDocument();
-    await user.click(within(section!).getByRole("button", { name: "MaxModel" }));
+    await user.click(within(section!).getByRole("button", { name: "OpenAI" }));
     expect(within(section!).getByText("gpt-image-2")).toBeInTheDocument();
     expect(within(section!).queryByText("glm-5.2")).not.toBeInTheDocument();
 

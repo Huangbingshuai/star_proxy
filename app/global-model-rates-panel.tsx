@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AdminApi } from "./admin-api";
 import ModelCatalogFilters from "./model-catalog-filters";
 import { getModelIconPath } from "./model-icon-library";
+import { manufacturerIndex, manufacturerLabels, type CatalogManufacturer } from "./model-manufacturer";
 
 type RateRule = {
   metric: string;
@@ -33,6 +34,8 @@ type GlobalRate = {
   configured: boolean;
   rules: RateRule[];
   editableRules: RateRule[];
+  migrationConflict?: { status: "pending"; candidates: Array<{ source: string; rules: RateRule[] }> } | null;
+  referenceRates?: Array<RateRule & { source: string }>;
   officialSource?: { version: string; url?: string; document?: string; note?: string; currency?: string; fxRateToCny?: string } | null;
   additionalSources?: Array<{ version: string; url: string; fxRateToCny: string }>;
 };
@@ -131,6 +134,7 @@ function RateIcon({ rate }: { rate: GlobalRate }) {
 
 export default function GlobalModelRatesPanel({ adminApi }: { adminApi: AdminApi }) {
   const [month, setMonth] = useState(currentMonth());
+  const [manufacturers, setManufacturers] = useState<Record<string, string>>({});
   const [rates, setRates] = useState<GlobalRate[]>([]);
   const [drafts, setDrafts] = useState<Record<string, RateRule[]>>({});
   const [password, setPassword] = useState("");
@@ -147,7 +151,8 @@ export default function GlobalModelRatesPanel({ adminApi }: { adminApi: AdminApi
     setLoading(true);
     setError("");
     try {
-      const data = await adminApi(`/api/internal/billing/rates?month=${month}`);
+      const [data, catalog] = await Promise.all([adminApi(`/api/internal/billing/rates?month=${month}`), adminApi("/api/internal/model/catalog")]);
+      setManufacturers(manufacturerIndex((catalog.models ?? []) as CatalogManufacturer[]));
       const next = (data.rates ?? []) as GlobalRate[];
       setRates(next);
       setDrafts(Object.fromEntries(next.map((rate) => [rate.model, rate.editableRules.map((rule) => ({ ...rule, unitPriceYuan: rule.unitPriceYuan ?? "" }))])));
@@ -167,13 +172,13 @@ export default function GlobalModelRatesPanel({ adminApi }: { adminApi: AdminApi
   const filteredRates = useMemo(() => {
     const needle = search.trim().toLocaleLowerCase("zh-CN");
     return rates.filter((rate) => {
-      if (providerFilter && rate.provider !== providerFilter && !(providerFilter === "modeltop" && rate.rules.some((rule) => rule.dimension.startsWith("modeltop:")))) return false;
+      if (providerFilter && (manufacturers[rate.model] || "unknown") !== providerFilter) return false;
       if (modalityFilter && rate.modality !== modalityFilter) return false;
       if (statusFilter === "configured" && !rate.configured) return false;
       if (statusFilter === "pending" && rate.configured) return false;
       return !needle || rate.displayName.toLocaleLowerCase("zh-CN").includes(needle) || rate.model.toLocaleLowerCase("zh-CN").includes(needle);
     });
-  }, [modalityFilter, providerFilter, rates, search, statusFilter]);
+  }, [manufacturers, modalityFilter, providerFilter, rates, search, statusFilter]);
 
   function updatePrice(model: string, index: number, value: string) {
     setDrafts((current) => ({
@@ -224,17 +229,17 @@ export default function GlobalModelRatesPanel({ adminApi }: { adminApi: AdminApi
           <button className="secondary" type="button" onClick={() => void load()} disabled={loading}><RefreshCw size={15} className={loading ? "spin" : ""} />刷新</button>
         </div>
       </div>
-      <div className="globalRatesSummary"><b>{configuredCount}/{rates.length}</b><span>个模型已配置全局价格</span><em>空价目表示待计价，不会按 ¥0 结算</em></div>
+      <div className="globalRatesSummary"><b>{configuredCount}/{rates.length}</b><span>个模型已配置平台销售价</span><em>销售价不随渠道变化；参考价仅供查看，空价目不会按 ¥0 结算</em></div>
       <ModelCatalogFilters
         className="globalRateFilters"
-        items={rates}
+        items={rates.map((rate) => ({ ...rate, provider: manufacturers[rate.model] || "unknown" }))}
         provider={providerFilter}
         modality={modalityFilter}
         search={search}
         onProviderChange={setProviderFilter}
         onModalityChange={setModalityFilter}
         onSearchChange={setSearch}
-        providerLabels={providers}
+        providerLabels={manufacturerLabels}
         modalityLabels={modalities}
         resultCount={filteredRates.length}
         searchLabel="搜索价格模型"
@@ -255,9 +260,10 @@ export default function GlobalModelRatesPanel({ adminApi }: { adminApi: AdminApi
           <article className="globalRateRow" key={rate.model}>
             <div className="globalRateIdentity">
               <span><RateIcon rate={rate} /></span>
-              <div><b>{rate.displayName}</b><code>{rate.model}</code><small>{providers[rate.provider] ?? rate.provider}</small></div>
+              <div><b>{rate.displayName}</b><code>{rate.model}</code><small>{manufacturerLabels[manufacturers[rate.model] || "unknown"]} · {providers[rate.provider] ?? rate.provider}</small></div>
             </div>
             <div className="globalRateRules">
+              {rate.migrationConflict && <div className="formError" role="status">旧渠道价格存在冲突，请选择候选价格或填写销售价后保存；确认前用量待核算。{rate.migrationConflict.candidates.map((candidate) => <button key={candidate.source} className="secondary" type="button" onClick={() => setDrafts((current) => ({ ...current, [rate.model]: candidate.rules.map((rule) => ({ ...rule })) }))}>选择{({modeltop:"ModelTop",domestic:"国内站",international:"国际站",original:"原渠道"} as Record<string,string>)[candidate.source] || candidate.source}候选价</button>)}</div>}
               {(drafts[rate.model] ?? []).map((rule, index) => (
                 <label key={`${rule.metric}:${rule.dimension}`}>
                   <span>{metricLabel(rate, rule)}<small>{dimensionLabel(rule.dimension)} {unitLabel(rule)}</small></span>
@@ -267,6 +273,7 @@ export default function GlobalModelRatesPanel({ adminApi }: { adminApi: AdminApi
               {(drafts[rate.model] ?? []).length === 0 && <div className="globalRateEmpty">尚未配置计价规则</div>}
             </div>
             <div className="globalRateAction">
+              {!!rate.referenceRates?.length && <details><summary>查看官方参考价</summary>{rate.referenceRates.map((rule, index) => <div key={`${rule.source}:${rule.metric}:${rule.dimension}:${rule.sourceMonth}:${index}`}><small>{rule.source} · {metricLabel(rate, rule)} · {dimensionLabel(rule.dimension)} · ¥{rule.unitPriceYuan} {unitLabel(rule)} · {rule.sourceMonth}</small></div>)}</details>}
               {rate.officialSource?.url ? <a href={rate.officialSource.url} target="_blank" rel="noreferrer">{rate.provider === "vega" ? `Vega 刊例价（国际站 USD 按 ${rate.officialSource.fxRateToCny} 折算）` : rate.officialSource.currency === "USD" ? `${rate.provider === "modeltop" ? "ModelTop 公示价" : "BytePlus 官方价"}（USD 按 ${rate.officialSource.fxRateToCny} 折算）` : "火山官方价"} · {rate.officialSource.version}</a> : <span title={rate.officialSource?.note}>{rate.officialSource ? `${rate.officialSource.document} · ${rate.officialSource.version}` : "人工定价"}</span>}
               {rate.additionalSources?.map((source) => <a key={source.url} href={source.url} target="_blank" rel="noreferrer">ModelTop 公示价（USD 按 {source.fxRateToCny} 折算） · {source.version}</a>)}
               <button className="primary" type="button" onClick={() => void save(rate)} disabled={busy === rate.model || (drafts[rate.model] ?? []).length === 0}>{busy === rate.model ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}保存</button>

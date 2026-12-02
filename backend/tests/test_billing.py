@@ -155,7 +155,7 @@ def test_missing_rate_is_pending_but_explicit_zero_is_billable(tmp_path: Path) -
         # This scenario needs a genuinely missing price, not an inherited
         # bundled price from an earlier month.
         with app.state.database.connect() as connection:
-            connection.execute("DELETE FROM billing_model_rates WHERE model_alias='glm-5.2'")
+            connection.execute("DELETE FROM billing_sales_rates WHERE model_alias='glm-5.2'")
         _put_text_rate(client, month, "0", None)
         assert _enable_project(client, month).status_code == 200
         _insert_relay_usage(app, key_id, input_tokens=10, output_tokens=0)
@@ -171,6 +171,78 @@ def test_missing_rate_is_pending_but_explicit_zero_is_billable(tmp_path: Path) -
 
     assert second["pendingCount"] == 0
     assert second["totalYuan"] == "0.000000"
+
+
+def test_pending_actual_usage_resolution_is_audited_and_not_repeated(tmp_path: Path) -> None:
+    app = create_app(build_settings(tmp_path / 'resolution.db'))
+    with TestClient(app) as client:
+        create_project(client)
+        key_id, _ = create_key(client)
+        month = current_month()
+        _put_text_rate(client, month, '1', '2')
+        assert _enable_project(client, month).status_code == 200
+        _insert_relay_usage(app, key_id, input_tokens=None, output_tokens=None)
+        statement = client.get(f'/api/internal/billing/preview?projectName=drama_prod&month={month}', headers=ADMIN_HEADERS).json()['statement']
+        detail = client.get(f"/api/internal/billing/statements/{statement['id']}", headers=ADMIN_HEADERS).json()['statement']
+        item = detail['pendingItems'][0]
+        path = f"/api/internal/billing/statements/{statement['id']}/pending/{item['id']}/resolve"
+        body = {'currentPassword': PASSWORD, 'evidence': '供应商用量记录 123', 'measurements': [
+            {'metric': 'input_tokens', 'dimension': '', 'quantity': '1000000'},
+            {'metric': 'output_tokens', 'dimension': '', 'quantity': '500000'},
+        ]}
+        assert client.post(path, headers=ADMIN_HEADERS, json={**body, 'currentPassword': 'wrong'}).status_code in (401, 403)
+        invalid = client.post(path, headers=ADMIN_HEADERS, json={**body, 'measurements': body['measurements'][:1]})
+        assert invalid.status_code == 422
+        with app.state.database.connect() as connection:
+            connection.execute("CREATE TRIGGER fail_resolution_audit BEFORE INSERT ON admin_audit_logs WHEN NEW.action='billing.usage.resolve' BEGIN SELECT RAISE(ABORT, 'audit failed'); END")
+        with pytest.raises(sqlite3.IntegrityError):
+            client.post(path, headers=ADMIN_HEADERS, json=body)
+        with app.state.database.connect() as connection:
+            assert connection.execute('SELECT COUNT(*) FROM billing_usage_resolutions').fetchone()[0] == 0
+            connection.execute('DROP TRIGGER fail_resolution_audit')
+        resolved = client.post(path, headers=ADMIN_HEADERS, json=body)
+        assert resolved.status_code == 200, resolved.text
+        assert resolved.json()['statement']['pendingCount'] == 0
+        assert resolved.json()['statement']['totalYuan'] == '2.000000'
+        assert client.post(path, headers=ADMIN_HEADERS, json=body).status_code == 409
+        asyncio.run(app.state.billing.reconcile())
+        with app.state.database.connect() as connection:
+            assert connection.execute("SELECT COUNT(*) FROM billing_usage_items WHERE source_id='usage-1'").fetchone()[0] == 1
+            assert connection.execute("SELECT COUNT(*) FROM billing_usage_resolutions WHERE item_id=?", (item['id'],)).fetchone()[0] == 1
+            assert connection.execute("SELECT COUNT(*) FROM admin_audit_logs WHERE action='billing.usage.resolve'").fetchone()[0] == 1
+            connection.execute("UPDATE billing_statements SET status='confirmed' WHERE id=?", (statement['id'],))
+        assert client.post(path, headers=ADMIN_HEADERS, json=body).status_code == 409
+        asyncio.run(app.state.billing.reconcile())
+        assert client.get(f"/api/internal/billing/statements/{statement['id']}", headers=ADMIN_HEADERS).json()['statement']['totalYuan'] == '2.000000'
+
+
+def test_late_pending_resolution_creates_one_current_adjustment(tmp_path: Path) -> None:
+    app = create_app(build_settings(tmp_path / 'late-resolution.db'))
+    with TestClient(app) as client:
+        create_project(client)
+        key_id, _ = create_key(client)
+        old_month = previous_month(current_month())
+        with app.state.database.connect() as connection:
+            connection.execute("INSERT INTO project_billing_terms(id,project_name,effective_month,enabled,discount_bps,updated_by) VALUES ('term','drama_prod',?,1,10000,'admin')", (old_month,))
+            connection.execute("DELETE FROM billing_sales_rates WHERE model_alias='glm-5.2'")
+            for metric in ('input_tokens', 'output_tokens'):
+                connection.execute("INSERT INTO billing_sales_rates(id,model_alias,metric,dimension,effective_month,unit_size,unit_price_micros,created_by) VALUES (?, 'glm-5.2',?, '',?,1000000,1000000,'admin')", (f'rate-{metric}', metric, old_month))
+            connection.execute("INSERT INTO billing_statements(id,statement_number,project_name,billing_month,status,total_micros) VALUES ('old-bill','B-OLD','drama_prod',?,'confirmed',123)", (old_month,))
+        _insert_relay_usage(app, key_id, input_tokens=None, output_tokens=None)
+        with app.state.database.connect() as connection:
+            connection.execute("UPDATE inference_usage SET created_at=? WHERE id='usage-1'", (f'{old_month}-15 10:00:00',))
+        current = client.get(f'/api/internal/billing/preview?projectName=drama_prod&month={current_month()}', headers=ADMIN_HEADERS).json()['statement']
+        detail = client.get(f"/api/internal/billing/statements/{current['id']}", headers=ADMIN_HEADERS).json()['statement']
+        item = detail['pendingItems'][0]
+        path = f"/api/internal/billing/statements/{current['id']}/pending/{item['id']}/resolve"
+        body = {'currentPassword': PASSWORD, 'evidence': '供应商用量', 'measurements': [{'metric':'input_tokens','dimension':'','quantity':'1000000'}, {'metric':'output_tokens','dimension':'','quantity':'0'}]}
+        result = client.post(path, headers=ADMIN_HEADERS, json=body)
+        assert result.status_code == 200, result.text
+        assert result.json()['statement']['adjustmentYuan'] == '1.000000'
+        asyncio.run(app.state.billing.reconcile())
+        with app.state.database.connect() as connection:
+            assert connection.execute("SELECT total_micros FROM billing_statements WHERE id='old-bill'").fetchone()[0] == 123
+            assert connection.execute("SELECT COUNT(*) FROM billing_adjustments WHERE source_item_id=?", (item['id'],)).fetchone()[0] == 1
 
 
 def test_unknown_usage_stays_pending_and_current_month_cannot_be_confirmed(tmp_path: Path) -> None:
@@ -297,6 +369,8 @@ def test_image_video_and_legacy_video_usage_are_rated_but_failed_tasks_are_exclu
                 "INSERT INTO provider_channels(id,project_name,name,provider) VALUES (?,?,?,?)",
                 ("media-channel", "drama_prod", "media", "volcengine_ark"),
             )
+            connection.execute("INSERT INTO provider_credentials(id,channel_id,secret_ciphertext,secret_hint) VALUES ('media-credential','media-channel','mock','mock')")
+            connection.execute("INSERT INTO inference_tasks(id,api_key_id,project_name,model_alias,channel_id,credential_id,upstream_model,operation,status,request_hash,billing_metadata_json,created_at) VALUES (?,?,?,?,?,?,?,'video','succeeded','hash',?,?)", ('media-task', key_id, 'drama_prod', 'doubao-seedance-2.5', 'media-channel', 'media-credential', 'mock', json.dumps({'containsVideoInput': False}), now_ms))
             for values in (
                 ("img-use", "img-request", "doubao-seedream-4.5", 2, None, None, None, None),
                 ("vid-use", "vid-request", "doubao-seedance-2.5", None, 4.0, 1280, 720, 4_000_000),
@@ -306,6 +380,7 @@ def test_image_video_and_legacy_video_usage_are_rated_but_failed_tasks_are_exclu
                     "generated_images,video_seconds,video_width,video_height,output_tokens,created_at,settled_at) VALUES (?,?,?,?,?,?,?, ?,?,?,?,?,?,?)",
                     (values[0], values[1], key_id, "drama_prod", values[2], "media-channel", "succeeded", *values[3:], now, now),
                 )
+            connection.execute("UPDATE inference_usage SET task_id='media-task' WHERE id='vid-use'")
             for task_id, status, duration, resolution in (
                 ("legacy-ok", "succeeded", 3, "720p"),
                 ("legacy-failed", "failed", 3, "720p"),
@@ -345,14 +420,14 @@ def test_statement_lifecycle_freezes_history_and_moves_late_usage_forward(tmp_pa
         key_id, _ = create_key(client)
         old_month = previous_month(current_month())
         with app.state.database.connect() as connection:
-            connection.execute("DELETE FROM billing_model_rates WHERE model_alias='glm-5.2'")
+            connection.execute("DELETE FROM billing_sales_rates WHERE model_alias='glm-5.2'")
             connection.execute(
                 "INSERT INTO project_billing_terms(id,project_name,effective_month,enabled,discount_bps,updated_by) VALUES (?,?,?,?,?,?)",
                 ("old-terms", "drama_prod", old_month, 1, 10000, "admin"),
             )
             for metric in ("input_tokens", "output_tokens"):
                 connection.execute(
-                    "INSERT INTO billing_model_rates(id,model_alias,metric,resolution,effective_month,unit_size,unit_price_micros,created_by) "
+                    "INSERT INTO billing_sales_rates(id,model_alias,metric,dimension,effective_month,unit_size,unit_price_micros,created_by) "
                     "VALUES (?,?,?,?,?,?,?,?)",
                     (f"old-{metric}", "glm-5.2", metric, "", old_month, 1_000_000, 1_000_000, "admin"),
                 )
@@ -546,13 +621,13 @@ def test_previous_month_pending_usage_blocks_confirmation(tmp_path: Path) -> Non
         key_id, _ = create_key(client)
         month = previous_month(current_month())
         with app.state.database.connect() as connection:
-            connection.execute("DELETE FROM billing_model_rates WHERE model_alias='glm-5.2'")
+            connection.execute("DELETE FROM billing_sales_rates WHERE model_alias='glm-5.2'")
             connection.execute(
                 "INSERT INTO project_billing_terms(id,project_name,effective_month,enabled,discount_bps,updated_by) VALUES (?,?,?,?,?,?)",
                 ("pending-terms", "drama_prod", month, 1, 10000, "admin"),
             )
             connection.execute(
-                "INSERT INTO billing_model_rates(id,model_alias,metric,resolution,effective_month,unit_size,unit_price_micros,created_by) VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO billing_sales_rates(id,model_alias,metric,dimension,effective_month,unit_size,unit_price_micros,created_by) VALUES (?,?,?,?,?,?,?,?)",
                 ("pending-rate", "glm-5.2", "input_tokens", "", month, 1_000_000, 1_000_000, "admin"),
             )
         _insert_relay_usage(app, key_id, usage_id="pending-use", input_tokens=10, output_tokens=10)
@@ -692,9 +767,12 @@ def test_byteplus_official_usd_list_prices_are_seeded_as_cny_rates(tmp_path: Pat
         }
 
         video = billing.get_rate("dreamina-seedance-2.5", month, "byteplus_modelark")
-        assert video["configured"] and video["officialSource"] == source
+        assert not video["configured"] and video["officialSource"] == source
+        assert video["migrationConflict"]["status"] == "pending"
+        with app.state.database.connect() as connection:
+            reference = connection.execute("SELECT dimension,unit_price_micros FROM billing_reference_rates WHERE model_alias=? AND source LIKE 'system:byteplus:%'", ("dreamina-seedance-2.5",)).fetchall()
         # USD/M tokens * 6.705025, e.g. 10.70 -> 71.743768 CNY/M tokens.
-        assert {(rule["dimension"], rule["unitPriceYuan"]) for rule in video["rules"]} == {
+        assert {(row["dimension"], micros_to_yuan(row["unit_price_micros"])) for row in reference} == {
             ("480p:no_video", "71.743768"),
             ("480p:video", "42.912160"),
             ("720p:no_video", "71.743768"),
@@ -704,7 +782,7 @@ def test_byteplus_official_usd_list_prices_are_seeded_as_cny_rates(tmp_path: Pat
         }
 
         # The video-input variant is always cheaper than the text-only variant.
-        prices = {rule["dimension"]: rule["unitPriceYuan"] for rule in video["rules"]}
+        prices = {row["dimension"]: micros_to_yuan(row["unit_price_micros"]) for row in reference}
         assert prices["720p:video"] < prices["720p:no_video"]
 
         # Image tiers follow the published 2.61 million pixel boundary.
@@ -741,11 +819,16 @@ def test_byteplus_project_discount_uses_the_seeded_official_prices(tmp_path: Pat
         billing = client.app.state.billing
         month = current_month()
         billing.set_project_terms("drama_prod", month, True, 5000, SUPER_ACTOR)
+        billing.set_rate("dreamina-seedance-2.0-mini", month, {"rules": [
+            {"metric": "output_tokens", "dimension": "480p:no_video", "unitSize": 1000000, "unitPriceYuan": "23.467588"}
+        ]}, SUPER_ACTOR)
         with app.state.database.connect() as connection:
             connection.execute(
                 "INSERT OR IGNORE INTO provider_channels(id,project_name,name,provider) VALUES (?,?,?,?)",
                 ("byteplus-channel", "drama_prod", "byteplus", "byteplus_modelark"),
             )
+            connection.execute("INSERT INTO provider_credentials(id,channel_id,secret_ciphertext,secret_hint) VALUES ('byteplus-credential','byteplus-channel','mock','mock')")
+            connection.execute("INSERT INTO inference_tasks(id,api_key_id,project_name,model_alias,channel_id,credential_id,upstream_model,operation,status,request_hash,billing_metadata_json,created_at) VALUES (?,?,?,?,?,?,?,'video','succeeded','hash',?,?)", ('byteplus-task', key_id, 'drama_prod', 'dreamina-seedance-2.0-mini', 'byteplus-channel', 'byteplus-credential', 'mock', json.dumps({'containsVideoInput': False}), 0))
             # 854x480 is the 480p class, which is the cheapest published tier.
             connection.execute(
                 "INSERT INTO inference_usage(id,request_id,api_key_id,project_name,model_alias,channel_id,status,"
@@ -757,6 +840,7 @@ def test_byteplus_project_discount_uses_the_seeded_official_prices(tmp_path: Pat
                     854, 480, f"{month}-01 10:41:05", f"{month}-01 10:41:05",
                 ),
             )
+            connection.execute("UPDATE inference_usage SET task_id='byteplus-task' WHERE id='usage-byteplus-1'")
         asyncio.run(billing.reconcile())
         statement = client.get(
             f"/api/internal/billing/preview?projectName=drama_prod&month={month}", headers=ADMIN_HEADERS

@@ -14,7 +14,7 @@
 
 ## 海外 BytePlus 接入范围
 
-2026-10-15 新增的第三方 ModelTop 渠道保留标准公开模型名，不增加渠道前缀；项目选择渠道决定真实上游、能力和价目。它不能作为国内方舟或BytePlus已验证模型的替代记录；凭证、上游ID、价格与验收状态独立维护，见 [MODELTOP_RELAY.md](MODELTOP_RELAY.md)。已完成用户授权的本地11/11最小参数付费验收；生产发布状态见该文档，不把本地配置或结果视为生产授权。
+第三方 ModelTop 渠道保留标准公开模型名，不增加渠道前缀；项目主渠道决定真实上游和能力，销售价按模型统一设置。它不能作为国内方舟或BytePlus已验证模型的替代记录；凭证、上游ID和验收状态独立维护，见 [MODELTOP_RELAY.md](MODELTOP_RELAY.md)。已完成用户授权的本地11/11最小参数付费验收；生产发布状态见该文档，不把本地配置或结果视为生产授权。
 
 海外渠道使用独立供应商 `byteplus_modelark`、`dreamina-seedance-*` 与 `dola-seedream-*` 别名；本地实现仅加入用户指定的 4 款视频和 3 款图片模型，未扩展海外文本、语音或向量目录。固定映射和测试状态见 [BYTEPLUS_MODELARK.md](BYTEPLUS_MODELARK.md)。它们使用独立 BytePlus 区域 Key，不能与国内方舟渠道交叉绑定。
 
@@ -24,6 +24,7 @@
 
 | 对外别名 | 固定上游模型 ID | 支持接口 | 响应方式 |
 |---|---|---|---|
+| `deepseek-v4.1-flash` | `deepseek-v4-1-flash-261017` | `/v1/chat/completions`、`/v1/responses` | JSON、SSE、图片输入（当前未进行真实供应商验收） |
 | `deepseek-v4-pro` | `deepseek-v4-pro-ga-260813` | `/v1/chat/completions`、`/v1/responses` | JSON、SSE |
 | `doubao-seed-evolving` | `doubao-seed-evolving` | `/v1/chat/completions`、`/v1/responses` | JSON、SSE |
 | `doubao-seed-character` | `doubao-seed-character-260628` | `/v1/chat/completions`、`/v1/responses` | JSON、SSE |
@@ -35,6 +36,8 @@
 | `doubao-seed-audio-1.0` | `seed-audio-1.0` | `/v1/audio/generations` | 同步 JSON |
 
 模型别名与上游 ID 在 `backend/app/database.py` 中一一固定。管理员只为项目选择供应商渠道并启用模型，客户和管理员都不能在请求中改写上游模型 ID。
+
+DeepSeek V4.1 Flash 官方依据：火山引擎文档当前推荐 `deepseek-v4-1-flash-261017`，并注明支持视觉理解；DeepSeek 官方模型价目把 `deepseek-flash` 映射到 V4.1 Flash-1017，支持 Vision 与 Responses API。详见[火山引擎模型说明](https://docs.volcengine.com/docs/ark/deepseek-v4-1-flash?lang=zh)及[DeepSeek 模型与价格](https://api-docs.deepseek.com/quick_start/pricing/)。**以上仅核实官方目录和能力文档；DeepSeek 与火山方舟的真实推理验收仍待完成，模型暂不应部署给客户使用。**
 
 向量模型复用项目的火山方舟渠道。后三个语音模型属于豆包语音产品线，必须创建独立的 `volcengine_speech` 渠道并填写语音技术控制台新建的 API Key；方舟 Key 与语音 Key 不可混用。语音渠道没有免费的鉴权探测接口，控制台“测试”只提示需要真实模型调用，不会为了探测凭证自动产生费用。
 

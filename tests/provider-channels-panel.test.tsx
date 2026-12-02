@@ -25,6 +25,19 @@ async function setup(create: (init?: RequestInit) => Promise<Record<string, unkn
 }
 
 describe("渠道弹窗提交反馈", () => {
+  it("DeepSeek 官方渠道使用固定地址并安全提交凭证", async () => {
+    const create = vi.fn().mockResolvedValue({ channel: {} });
+    const { user, dialog } = await setup(create);
+    await user.selectOptions(within(dialog).getByLabelText("供应商"), "deepseek");
+    expect(within(dialog).getByText(/固定请求 https:\/\/api.deepseek.com/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "加密保存渠道" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    const body = JSON.parse(create.mock.calls[0][0].body);
+    expect(body.provider).toBe("deepseek");
+    expect(body.config).toEqual({});
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("test-provider-secret")).not.toBeInTheDocument();
+  });
   it("Vega凭证成对提交，站点及SubAppId不混入Secret", async () => {
     const create = vi.fn().mockResolvedValue({ channel: {} });
     const { user, dialog } = await setup(create);

@@ -285,7 +285,8 @@ def test_one_channel_does_not_mix_resource_or_credential_types(tmp_path):
                 json={"model": alias, "FileInfo": {"Type": "Image", "Url": "https://example.com/a.jpg"}})
             assert result.status_code == 422 and "vega_resource_unsupported" in result.text
         rates = client.get("/v1/pricing?model=vega-image-1.0-pro", headers=headers).json()["data"]
-        assert len(rates) == 1 and not rates[0]["configured"] and rates[0]["prices"] == []
+        assert len(rates) == 1 and rates[0]["configured"]
+        assert all(not str(price["dimension"]).startswith(("domestic", "international")) for price in rates[0]["prices"])
         with relay.database.connect() as c:
             c.execute("UPDATE provider_credentials SET secret_ciphertext=? WHERE channel_id=? AND status='active'",
                       (relay.vault.encrypt(json.dumps({"apiToken": SECRET["apiToken"]})), channel["id"]))

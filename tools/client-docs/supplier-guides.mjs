@@ -2,7 +2,7 @@
 // these capabilities with the backend's effective per-channel catalogue.
 export const supplierLabels = {
   vega: 'Vega（腾讯云点播）',
-  volcengine_ark: '火山引擎', byteplus_modelark: 'BytePlus', maxmodel: 'MaxModel', modeltop: 'ModelTop',
+  volcengine_ark: '火山引擎', deepseek: 'DeepSeek 官方', byteplus_modelark: 'BytePlus', maxmodel: 'MaxModel', modeltop: 'ModelTop',
   volcengine_speech: '豆包语音', aliyun_bailian: '阿里百炼', minimax: 'MiniMax',
 };
 export const supplierGroups = [
@@ -38,6 +38,14 @@ export function primarySupplier(model) {
 export function supplierModels(model) {
   let variants;
   const withGroup = variants => variants.map(variant => ({ ...variant, manufacturer: modelManufacturer(variant.id) }));
+  if (model.id === 'deepseek-v4.1-flash') return withGroup([
+    { ...model, primary: true, provider: 'volcengine_ark', supplierLabel: '火山引擎' },
+    { ...model, primary: false, provider: 'deepseek', supplierLabel: 'DeepSeek 官方', capabilities: { chat: true, responses: true, stream: true, imageInput: true } },
+  ]);
+  if (model.id === 'deepseek-v4-pro') return withGroup([
+    { ...model, primary: true, provider: 'volcengine_ark', supplierLabel: '火山引擎' },
+    { ...model, primary: false, provider: 'deepseek', supplierLabel: 'DeepSeek 官方', capabilities: { chat: true, responses: true, stream: true, imageInput: false } },
+  ]);
   if (model.id === 'gpt-image-2') return withGroup([
     { ...model, summary: '同步文生图；单次 1 张结果', primary: true, provider: 'maxmodel', supplierLabel: 'MaxModel' },
     { ...model, summary: '同步文生图；最多 10 张，原生返回 Base64', primary: false, provider: 'modeltop', supplierLabel: 'ModelTop', capabilities: {

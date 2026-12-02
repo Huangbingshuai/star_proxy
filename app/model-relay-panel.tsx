@@ -35,6 +35,8 @@ type CatalogModel = {
   id: string;
   displayName: string;
   provider: string;
+  manufacturer?: string | null;
+  providers?: string[];
   modality: string;
   enabled: boolean;
 };
@@ -54,6 +56,7 @@ type ProjectModel = {
   channels?: GroupChannel[];
   providers?: string[];
   upstreamModels?: Record<string, string>;
+  channelMetering?: Record<string, { status: "compatible" | "unknown" | "incompatible"; message: string; missingMetrics: string[] }>;
   modality: string;
   channelId?: string | null;
   channelName?: string | null;
@@ -87,6 +90,7 @@ type Task = {
 
 const providerLabel: Record<string, string> = {
   openai: "OpenAI",
+  deepseek: "DeepSeek 官方",
   maxmodel: "MaxModel",
   modeltop: "ModelTop",
   vega: "Vega（腾讯云点播）",
@@ -186,7 +190,22 @@ export default function ModelRelayPanel({
 
   const loadProject = useCallback(async () => {
     if (!activeProjectName) {
-      setLoading(false);
+      setLoading(true);
+      setError("");
+      try {
+        const data = await adminApi("/api/internal/model/catalog");
+        const items = (data.models ?? []) as CatalogModel[];
+        setCatalog(items);
+        setModels(items.map((item) => ({ model: item.id, displayName: item.displayName, provider: item.provider,
+          manufacturer: item.manufacturer, providers: item.providers, modality: item.modality, enabled: false })));
+        setChannels([]);
+        setUsage([]);
+        setTasks([]);
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "模型目录加载失败");
+      } finally {
+        setLoading(false);
+      }
       return;
     }
     setLoading(true);
@@ -294,6 +313,7 @@ export default function ModelRelayPanel({
             value={activeProjectName}
             onChange={(event) => setProjectName(event.target.value)}
           >
+            {!projects.length && <option value="">暂无客户项目</option>}
             {projects.map((project) => (
               <option key={project.name} value={project.name}>
                 {project.displayName} · {project.name}
@@ -302,6 +322,7 @@ export default function ModelRelayPanel({
           </select>
         </label>
       </section>
+      {!activeProjectName && <div className="note" role="status">尚无客户项目。下方展示只读模型目录，请先在“项目”中创建项目后配置渠道。</div>}
       {editingModel && <div className="modalBackdrop"><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-group-title">
         <header><h2 id="channel-group-title">配置模型渠道 · {editingModel.displayName}</h2><button type="button" aria-label="关闭" onClick={() => setEditingModel(null)}>×</button></header>
         <div className="channelGroupBody">
@@ -310,7 +331,7 @@ export default function ModelRelayPanel({
           {channels.filter((channel) => (editingModel.providers ?? [editingModel.provider]).includes(channel.provider)).map((channel) => {
             const member = draftChannels.find((item) => item.channelId === channel.id);
             return <div className="channelGroupRow" key={channel.id}>
-              <label><input type="checkbox" aria-label={`添加${channel.name}`} checked={!!member} disabled={channel.status !== "active" && !member} onChange={(event) => setDraftChannels((current) => event.target.checked ? [...current, {channelId:channel.id,name:channel.name,provider:channel.provider,status:channel.status,weight:1,primary:current.length === 0}] : current.filter((item) => item.channelId !== channel.id))} /> <b>{channel.name}</b><small>{providerLabel[channel.provider] || channel.provider} · {channel.status === "active" ? "可用" : "不可用"}</small></label>
+              <label><input type="checkbox" aria-label={`添加${channel.name}`} checked={!!member} disabled={channel.status !== "active" && !member} onChange={(event) => setDraftChannels((current) => event.target.checked ? [...current, {channelId:channel.id,name:channel.name,provider:channel.provider,status:channel.status,weight:1,primary:current.length === 0}] : current.filter((item) => item.channelId !== channel.id))} /> <b>{channel.name}</b><small>{providerLabel[channel.provider] || channel.provider} · {channel.status === "active" ? "可用" : "不可用"}</small><small>{editingModel.channelMetering?.[channel.provider]?.message || "计量兼容性未知，缺失时待核算"}{editingModel.channelMetering?.[channel.provider]?.missingMetrics.length ? `（${editingModel.channelMetering[channel.provider].missingMetrics.join("、")}）` : ""}</small></label>
               {member && <><label>权重<input aria-label={`${channel.name}权重`} type="number" min="1" max="10000" value={member.weight || ""} onChange={(event) => setDraftChannels((current) => current.map((item) => item.channelId === channel.id ? {...item, weight:Number(event.target.value)} : item))} /></label>
               <label><input type="radio" aria-label={`${channel.name}设为主渠道`} name="primary-channel" checked={member.primary} onChange={() => setDraftChannels((current) => current.map((item) => ({...item, primary:item.channelId === channel.id})))} /> 主渠道</label></>}
             </div>;
@@ -386,7 +407,7 @@ export default function ModelRelayPanel({
             </div>
             <h3>项目模型绑定</h3>
             <p>
-              选择渠道后直接启用，开关状态会立即保存；只有多个可用渠道时才需要手动选择。
+              按项目为模型配置渠道组并指定主渠道；权重暂不参与请求分配。
             </p>
           </div>
         </div>
@@ -445,7 +466,7 @@ export default function ModelRelayPanel({
                   {modalityLabel[model.modality] || model.modality}
                 </span>
                 <div className="relayInlineControl">
-                  <button type="button" className="secondary" aria-label={`配置${model.displayName}渠道`} onClick={() => openChannelEditor(model)} disabled={busy === `project-model:${model.model}`}>
+                  <button type="button" className="secondary" aria-label={`配置${model.displayName}渠道`} onClick={() => openChannelEditor(model)} disabled={!activeProjectName || busy === `project-model:${model.model}`}>
                     {(model.channels?.length ?? 0) ? `${model.channels?.length} 个渠道 · 配置` : "配置渠道"}
                   </button>
                   {!candidates.length && <small>暂无可用渠道</small>}
@@ -459,7 +480,7 @@ export default function ModelRelayPanel({
                     aria-label={`启用${model.displayName}`}
                     type="checkbox"
                     checked={model.enabled}
-                    disabled={busy === `project-model:${model.model}`}
+                    disabled={!activeProjectName || busy === `project-model:${model.model}`}
                     onChange={(event) =>
                       changeModelEnabled(model, event.target.checked)
                     }

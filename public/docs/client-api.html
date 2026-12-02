@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="description" content="星辰平台 API：模型目录、价格、文本、图片、视频、向量、音频与素材接口参考">
-<meta name="source-hash" content="330c08da5be5f53bc2736568119c3dc5e9a464489f230b53f0f27696c391f680"><title>星辰平台 · API 接口文档</title><style>:root{color-scheme:light;--ink:#233a34;--muted:#64746e;--line:#ece5dd;--coral:#d94d3e;--warm:#fff8f3;--green:#174f40}
+<meta name="source-hash" content="0487cec00f540d3f51602b43bb6986dcf7b2b2408ea18afb69459b16de7e26d5"><title>星辰平台 · API 接口文档</title><style>:root{color-scheme:light;--ink:#233a34;--muted:#64746e;--line:#ece5dd;--coral:#d94d3e;--warm:#fff8f3;--green:#174f40}
 /* Keep the supplied portrait logo intact, including its wordmark. */
 .topbar .brand-mark{width:32px;height:48px;flex:0 0 32px;border-radius:0;background:transparent}.brand-mark img{display:block;width:100%;height:100%;object-fit:contain}
 *{box-sizing:border-box}html{scroll-padding-top:94px}body{margin:0;background:#fff;color:var(--ink);font:15px/1.8 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}a{color:var(--green);text-decoration:none}a:hover{text-decoration:underline}button,input{font:inherit}button{cursor:pointer}button:focus-visible,a:focus-visible,input:focus-visible,pre:focus-visible,.table-wrap:focus-visible{outline:3px solid #f4a48c;outline-offset:3px}button{border:1px solid var(--line);border-radius:12px;background:white;padding:7px 13px;color:var(--ink);font-size:12px;font-weight:650}button:hover{background:var(--warm)}
@@ -76,8 +76,10 @@ body{font-size:14px;color:#283044}.topbar{height:66px;padding:0 24px;backdrop-fi
 <a class="page-link" href="#asset-get" data-page="asset-get" title="查询素材状态 · 火山引擎"><span>查询素材状态</span><small class="method method-get">GET</small></a>
 <a class="page-link" href="#asset-update" data-page="asset-update" title="修改素材名称 · 火山引擎"><span>修改素材名称</span><small class="method method-put">PUT</small></a>
 <a class="page-link" href="#asset-delete" data-page="asset-delete" title="删除素材 · 火山引擎"><span>删除素材</span><small class="method method-delete">DELETE</small></a></div></details></div></details>
-<details class="nav-folder supplier-folder" data-supplier="deepseek"><summary>DeepSeek<span>2 模型</span></summary><div><a class="page-link" href="#model-deepseek-v4-flash" data-page="model-deepseek-v4-flash" title="deepseek-v4-flash"><span>deepseek-v4-flash · 火山引擎</span><small class="method method-post">POST</small></a>
-<a class="page-link" href="#model-deepseek-v4-pro" data-page="model-deepseek-v4-pro" title="deepseek-v4-pro"><span>deepseek-v4-pro · 火山引擎</span><small class="method method-post">POST</small></a></div></details>
+<details class="nav-folder supplier-folder" data-supplier="deepseek"><summary>DeepSeek<span>4 模型</span></summary><div><a class="page-link" href="#model-deepseek-v4.1-flash" data-page="model-deepseek-v4.1-flash" title="deepseek-v4.1-flash"><span>deepseek-v4.1-flash · 火山引擎</span><small class="method method-post">POST</small></a>
+<a class="page-link" href="#model-deepseek-v4.1-flash-deepseek" data-page="model-deepseek-v4.1-flash-deepseek" title="deepseek-v4.1-flash"><span>deepseek-v4.1-flash · DeepSeek 官方</span><small class="method method-post">POST</small></a>
+<a class="page-link" href="#model-deepseek-v4-pro" data-page="model-deepseek-v4-pro" title="deepseek-v4-pro"><span>deepseek-v4-pro · 火山引擎</span><small class="method method-post">POST</small></a>
+<a class="page-link" href="#model-deepseek-v4-pro-deepseek" data-page="model-deepseek-v4-pro-deepseek" title="deepseek-v4-pro"><span>deepseek-v4-pro · DeepSeek 官方</span><small class="method method-post">POST</small></a></div></details>
 <details class="nav-folder supplier-folder" data-supplier="zhipu"><summary>智谱<span>1 模型</span></summary><div><a class="page-link" href="#model-glm-5.2" data-page="model-glm-5.2" title="glm-5.2"><span>glm-5.2 · 火山引擎</span><small class="method method-post">POST</small></a></div></details>
 <details class="nav-folder supplier-folder" data-supplier="openai"><summary>OpenAI<span>4 模型</span></summary><div><a class="page-link" href="#model-gpt-image-2" data-page="model-gpt-image-2" title="gpt-image-2"><span>gpt-image-2 · MaxModel</span><small class="method method-post">POST</small></a>
 <a class="page-link" href="#model-gpt-image-2-modeltop" data-page="model-gpt-image-2-modeltop" title="gpt-image-2"><span>gpt-image-2 · ModelTop</span><small class="method method-post">POST</small></a>
@@ -181,7 +183,7 @@ with urllib.request.urlopen(request, timeout=1900) as response:
     print(json.loads(response.read()))</code></pre></div>
 <p>从 <code>choices[0].message.content</code> 读取回答。需要流式输出时设置 <code>stream=true</code>，逐段读取 SSE，见<a href="#text--chat-completions">文本流式示例</a>。</p>
 <h2 id="start--按模型查阅">按模型查阅</h2>
-<p>左侧按模型厂商展示模型；同一模型的不同接入渠道分别标注，参数、能力和价格可能不同。实际接入类型以 <code>/v1/models</code> 和 <code>/v1/pricing</code> 的 <code>provider</code> 为准，<code>/v1/models</code> 的 <code>manufacturer</code> 表示模型厂商。管理员可为项目模型配置多个渠道和权重；当前仅主渠道处理新请求，权重不参与分配，主渠道不可用时不会自动切换。所有模型仍通过星辰平台业务 Key 调用。</p>
+<p>左侧按模型厂商展示模型；同一模型不同渠道的参数和能力可能不同。实际接入类型以 <code>/v1/models</code> 和 <code>/v1/pricing</code> 的 <code>provider</code> 为准，<code>/v1/models</code> 的 <code>manufacturer</code> 表示模型厂商。销售价按模型和账期统一配置，切换渠道不改变单价；项目折扣另行应用。管理员可为项目模型配置多个渠道和权重；当前仅主渠道处理新请求，权重不参与分配，主渠道不可用时不会自动切换。所有模型仍通过星辰平台业务 Key 调用。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -195,7 +197,7 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 </tr>
 <tr>
 <td>DeepSeek</td>
-<td><a href="#model-deepseek-v4-flash--deepseek-v4-flash">V4 Flash</a> · <a href="#model-deepseek-v4-pro--deepseek-v4-pro">V4 Pro</a></td>
+<td><a href="#model-deepseek-v4.1-flash-deepseek--deepseek-v41-flash">V4.1 Flash</a> · <a href="#model-deepseek-v4-pro-deepseek--deepseek-v4-pro">V4 Pro</a></td>
 </tr>
 <tr>
 <td>GLM</td>
@@ -230,7 +232,7 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 <td><a href="#vega-image-vl">Vega-Image / Vega-VL 参数和限制</a> · <a href="#vega">Vega 视频</a></td>
 </tr>
 </tbody></table></div>
-<p><a href="#model-deepseek-v4-flash">查看全部模型的独立接口参考</a> · <a href="#models">查询可用模型与价格</a></p>
+<p><a href="#model-deepseek-v4.1-flash">查看全部模型的独立接口参考</a> · <a href="#models">查询可用模型与价格</a></p>
 <h2 id="start--素材接口">素材接口</h2>
 <p>素材按供应商分别查阅，均使用星辰平台业务 Key，不能跨供应商混用资源ID：</p>
 <ul>
@@ -474,7 +476,7 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 <h2 id="start--调用前必须知道">调用前必须知道</h2>
 <ul>
 <li>模型授权按项目管理，但图片幂等、视频和录音识别任务访问按业务 Key 隔离。同项目另一枚 Key 也不能查询原 Key 的任务。</li>
-<li>同名模型可绑定不同渠道，实际能力与价目由项目配置决定。请求不能指定供应商、渠道、Base URL、项目或真实上游模型 ID。</li>
+<li>同名模型可绑定不同渠道，实际能力由主渠道决定；平台销售价按模型统一配置。请求不能指定供应商、渠道、Base URL、项目或真实上游模型 ID。缺失真实用量或销售价时该用量待核算，不代表免费。</li>
 <li>文本支持流式；图片支持同步 JSON，Vega另提供异步创建/查询。异步图片及视频创建成功只返回任务 ID，必须轮询至 <code>succeeded</code>。</li>
 <li>图片、视频创建应提前保存 <code>Idempotency-Key</code> 和原始请求。超时或断线不代表没有生成、没有扣费；不要换键或开启 SDK 自动重试。</li>
 <li>长耗时生成不能套用 30 秒总超时，见<a href="#errors--等待时间">等待时间与断线恢复</a>。媒体 URL 可能过期，成功后及时保存。</li>
@@ -550,7 +552,7 @@ curl &quot;$BASE_URL/api/auth/me&quot; \
 <div class="code-block"><div class="code-head"><span>bash</span><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0"><code>export BASE_URL=&quot;https://api.richbest.cn&quot;
 export API_KEY=&quot;替换为管理员签发的业务Key&quot;</code></pre></div>
 <p>API 路径已经包含 <code>/v1</code> 或 <code>/api</code>，拼接完整请求 URL 时不要重复添加前缀。配置兼容 OpenAI 的客户端时，模型接口 Base URL 通常填写 <code>https://api.richbest.cn/v1</code>；视频和素材接口使用完整的 <code>/api/...</code> 路径。SDK 自动重试应关闭，是否重试按<a href="#errors--幂等与断线恢复">安全重试规则</a>判断。</p>
-<p>所有模型名称均使用 <a href="#models--查询可用模型"><code>GET /v1/models</code></a> 返回的 <code>id</code>。同名模型的能力、价格由项目当前绑定渠道决定，不能由调用方在请求中切换。</p>
+<p>所有模型名称均使用 <a href="#models--查询可用模型"><code>GET /v1/models</code></a> 返回的 <code>id</code>。模型能力由项目主渠道决定，销售价格按模型统一配置；调用方不能在请求中切换渠道。</p>
 <p>目录按“供应商 → 模型”组织；同名模型可以出现在多个供应商下。先从 <code>/v1/pricing?model=模型名</code> 的同名项目读取 <code>provider</code>，再阅读对应供应商下的参数和示例，<code>/v1/models</code> 的能力用于进一步核对。公开契约一致的内容共用同一套生成规则，存在差异的参数按供应商说明。阅读页面不会切换项目渠道，请勿在请求体中添加 <code>provider</code> 或 <code>channel</code>。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
@@ -650,7 +652,7 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 }</code></pre></div>
 <p><code>data</code> 为空不代表业务 Key 无效，而是该 Key 所属项目尚未开通可用模型。客户端应使用返回的 <code>id</code> 作为后续请求的 <code>model</code>，不要缓存或猜测未返回的模型。如需使用其他模型，请联系管理员为当前项目开通；开通后项目下现有业务 Key 可直接使用，无需重新签发。</p>
 <h2 id="models--模型与接口对照表">模型与接口对照表</h2>
-<p>此表说明已接入范围，不代表项目默认全部开通。同一别名只出现一次，实际能力和价格取决于当前项目渠道。</p>
+<p>此表说明已接入范围，不代表项目默认全部开通。同一别名只出现一次，实际能力取决于当前项目主渠道，销售价格按模型统一配置。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -662,18 +664,18 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 </tr>
 </thead>
 <tbody><tr>
-<td><code>deepseek-v4-flash</code></td>
+<td><code>deepseek-v4.1-flash</code></td>
 <td>文本对话</td>
 <td><code>POST /v1/chat/completions</code><br><code>POST /v1/responses</code></td>
 <td>JSON 或 SSE 流式响应</td>
-<td><a href="#model-deepseek-v4-flash--deepseek-v4-flash">查看接口</a></td>
+<td><a href="#model-deepseek-v4.1-flash-deepseek--deepseek-v41-flash">查看接口</a></td>
 </tr>
 <tr>
 <td><code>deepseek-v4-pro</code></td>
 <td>文本对话</td>
 <td><code>POST /v1/chat/completions</code><br><code>POST /v1/responses</code></td>
 <td>JSON 或 SSE 流式响应</td>
-<td><a href="#model-deepseek-v4-pro--deepseek-v4-pro">查看接口</a></td>
+<td><a href="#model-deepseek-v4-pro-deepseek--deepseek-v4-pro">查看接口</a></td>
 </tr>
 <tr>
 <td><code>glm-5.2</code></td>
@@ -983,7 +985,7 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 | <code>wand-vega-vl-1.0-flash</code> | 纯文本及图片、视频、音频、文件理解 | <code>POST /v1/chat/completions</code> | JSON / SSE，不支持Responses | <a href="#model-wand-vega-vl-1.0-flash--wand-vega-vl-10-flash">查看接口</a> |
 | <code>wand-vega-vl-1.0-pro</code> | 图片、视频、音频、文件理解；不支持纯文本 | <code>POST /v1/chat/completions</code> | JSON / SSE，不支持Responses | <a href="#model-wand-vega-vl-1.0-pro--wand-vega-vl-10-pro">查看接口</a> |</p>
 <p>每个“查看接口”包含该模型的请求、参数、示例与结果；无需先猜测应使用哪类接口。</p>
-<p>左侧按模型厂商分组，再选择标注接入类型的模型文档。同名模型的渠道版本可能有不同参数、结果格式、取消能力和价格；请按 <code>/v1/models</code> 的 <code>provider</code> 选择对应版本。项目模型可配置多个渠道和权重，当前仅主渠道处理新请求，权重不参与分流，主渠道不可用不会自动切换。</p>
+<p>左侧按模型厂商分组，再选择标注接入类型的模型文档。同名模型的渠道版本可能有不同参数、结果格式和取消能力；请按 <code>/v1/models</code> 的 <code>provider</code> 选择对应版本。销售单价按模型统一设置，项目折扣另行应用。项目模型可配置多个渠道和权重，当前仅主渠道处理新请求，权重不参与分流，主渠道不可用不会自动切换。</p>
 <h2 id="models--查询模型价格">查询模型价格</h2>
 <div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/pricing&quot; \
   -H &quot;Authorization: Bearer $API_KEY&quot;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
@@ -1204,7 +1206,7 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 </tr>
 </tbody></table></div>
 <h2 id="models--海外模型计价维度">海外模型计价维度</h2>
-<p>海外模型的价格直接使用官方公示价折算成人民币，不叠加加价；<code>list_price_yuan</code> 就是可核对的原价，<code>effective_price_yuan</code> 再按项目价格系数打折。海外价目只影响金额，不改变任何请求字段。</p>
+<p><code>list_price_yuan</code> 是平台为模型设置的人民币销售单价，<code>effective_price_yuan</code> 为应用项目折扣后的单价；官方公示价及汇率只供管理员参考。下表列出可能的计价维度，最终以实际销售价目为准。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -1251,13 +1253,13 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 <td>每张成功输出图片</td>
 </tr>
 </tbody></table></div>
-<p>海外视频按上游返回的真实输出 Token 计费，而不是按时长。任务查询响应里的 <code>usage.completion_tokens</code> 就是结算依据，可以用它核对预估金额：</p>
+<p>如果销售规则按输出 Token 计价，则使用上游返回的真实输出 Token；任务查询响应里的 <code>usage.completion_tokens</code> 可用于核对：</p>
 <div class="code-block"><div class="code-head"><span>json</span><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0"><code>{&quot;model&quot;: &quot;dreamina-seedance-2.0-mini&quot;, &quot;usage&quot;: {&quot;completion_tokens&quot;: 40594, &quot;total_tokens&quot;: 40594}}</code></pre></div>
 <p>上例为 4 秒 480p 文生视频。若 <code>/v1/pricing</code> 返回该分辨率维度的 <code>list_price_yuan</code> 为 <code>23.467588</code>，则原价金额约 <code>40594 × 23.467588 ÷ 1000000 = 0.952643</code> 元。同一段视频换成 720p、1080p 或加入视频参考输入时，上游 Token 数和适用维度都会变化，请以实际返回的 <code>usage</code> 和对应维度单价为准，不要用时长做最终金额。</p>
 <p>Pro 图片落在哪一档由输出图的实际像素决定，<code>1K</code>、<code>1.5K</code> 档通常不超过 261 万像素，<code>2K</code> 及以上可能超过；两条价位都会出现在 <code>/v1/pricing</code> 中，最终以实际结算金额为准。平台不对海外模型单独提供优惠券或包月口径，项目价格系数（<code>discount_bps</code>）对全部模型统一生效，<code>/v1/pricing</code> 与月度账单使用同一份价目。</p>
 <h2 id="models--modeltop-计价维度">ModelTop 计价维度</h2>
 <p>ModelTop 渠道的 GPT 生图按文本输入、图片输入、图片输出及缓存 Token 细分计价；视频按输出 Token、分辨率及是否包含视频参考输入计价。具体人民币单价以 <code>/v1/pricing</code> 为准。</p>
-<p>GPT Image 2 未单独公示的缓存输入价格、缺失的真实细分用量均进入待计价，不默认免费。所有海外渠道均返回人民币单价，客户无需自行换汇；渠道变更后应重新查询价目。</p>
+<p>缺失销售价格或缺失的真实细分用量进入待核算，不默认免费。客户价格接口返回人民币销售单价；渠道变化不会自动改变模型单价。</p>
 <p><code>billing_enabled=false</code> 只表示项目未启用本系统账单归集，不代表供应商调用免费。该公开接口不提供账单、调整项或支付状态。</p>
 </article>
 <article class="docs-page" id="text" data-kind="reference" data-label="文本与视觉"><h1 id="text--文本对话视觉理解与翻译">文本对话、视觉理解与翻译</h1>
@@ -1318,7 +1320,7 @@ with urllib.request.urlopen(request, timeout=1900) as response:
   -H &quot;Authorization: Bearer $API_KEY&quot; \
   -H &quot;Content-Type: application/json&quot; \
   -d &#39;{
-    &quot;model&quot;: &quot;deepseek-v4-flash&quot;,
+    &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
     &quot;messages&quot;: [{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;用一句话介绍杭州&quot;}],
     &quot;stream&quot;: true,
     &quot;stream_options&quot;: {&quot;include_usage&quot;: true}
@@ -1330,7 +1332,7 @@ const headers = {
 };
 headers.Authorization = &quot;Bearer &quot; + apiKey;
 const body = {
-  &quot;model&quot;: &quot;deepseek-v4-flash&quot;,
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
   &quot;messages&quot;: [
     {
       &quot;role&quot;: &quot;user&quot;,
@@ -1354,7 +1356,7 @@ import urllib.request
 endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
 headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;,\&quot;Content-Type\&quot;:\&quot;application/json\&quot;}&quot;)
 headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
-payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4-flash\&quot;,\&quot;messages\&quot;:[{\&quot;role\&quot;:\&quot;user\&quot;,\&quot;content\&quot;:\&quot;用一句话介绍杭州\&quot;}],\&quot;stream\&quot;:true,\&quot;stream_options\&quot;:{\&quot;include_usage\&quot;:true}}&quot;)
+payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4.1-flash\&quot;,\&quot;messages\&quot;:[{\&quot;role\&quot;:\&quot;user\&quot;,\&quot;content\&quot;:\&quot;用一句话介绍杭州\&quot;}],\&quot;stream\&quot;:true,\&quot;stream_options\&quot;:{\&quot;include_usage\&quot;:true}}&quot;)
 data = json.dumps(payload, ensure_ascii=False).encode(&quot;utf-8&quot;)
 request = urllib.request.Request(
     &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;POST&quot;
@@ -2798,7 +2800,7 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 <td>duration=-1</td>
 </tr>
 </tbody></table></div>
-<p>使用 <code>POST /api/v3/contents/generations/tasks</code> 创建，<code>GET /api/v3/contents/generations/tasks/{taskId}</code> 查询。请求结构与本站其他视频一致，但能力与附加字段不同。每个模型的完整示例见<a href="#model-deepseek-v4-flash">独立模型参考</a>。Vega不支持取消任务、回调、任意上游Action透传或永久存储；任务固定使用提交时的渠道与密钥版本。</p>
+<p>使用 <code>POST /api/v3/contents/generations/tasks</code> 创建，<code>GET /api/v3/contents/generations/tasks/{taskId}</code> 查询。请求结构与本站其他视频一致，但能力与附加字段不同。每个模型的完整示例见<a href="#model-deepseek-v4.1-flash">独立模型参考</a>。Vega不支持取消任务、回调、任意上游Action透传或永久存储；任务固定使用提交时的渠道与密钥版本。</p>
 <p>创建成功只表示供应商已受理。4K、长时长及多素材参考可能需要数十分钟；每10～30秒查询原任务即可，不能因为等待较久就换幂等键重新提交。<code>queued / running</code> 时返回的零值不是最终成功用量，以终态 <code>succeeded</code> 中的供应商计量为准。</p>
 <h2 id="vega--vega专用参数">Vega专用参数</h2>
 <p>以下选项放在顶层 <code>vega</code> 对象中，服务端负责生成供应商要求的双层JSON字符串，调用方不要手写ExtInfo。</p>
@@ -3046,12 +3048,12 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 <p><code>Response.CreateAigcMaterialTask.Status=FINISH</code> 且 <code>ErrCode=0</code> 时，从 <code>Output.AssetId</code> 取素材ID。以 <code>asset://</code> 加该ID作为视频content中相应媒体URL，例如 <code>asset://asset-xxx</code>；不是火山的素材ID。创建/活体返回值包含敏感令牌和认证链接，不要公开分享；日志会脱敏这两项。</p>
 <p>素材或活体创建被明确拒绝时，错误中保留供应商错误码和请求ID，<code>error.details.taskId</code>为本站记录。超时、响应不完整或服务重启造成结果无法确认时，<code>outcomeUnknown=true</code>，不表示供应商一定未创建；请联系管理员核对，勿换幂等键重复提交。同键重放不会再次调用创建接口。素材任务未取得上游ID时，查询可返回顶层<code>id/status/error/outcomeUnknown/automaticRetry</code>，不再一直显示排队中；活体创建不通过素材任务接口查询。</p>
 <h2 id="vega--计费用量与价格">计费用量与价格</h2>
-<p><code>GET /v1/pricing?model=vega-1.0-pro</code> 查询当前项目所绑定站点的人民币价格。全局价目包含domestic（国内人民币）与international（国际美元按固定汇率折算）两类维度。2026-10-22国际站折算汇率为1 USD=6.689327 CNY，后续可由超级管理员统一更新价格；不会在每次请求时联网换价。</p>
+<p><code>GET /v1/pricing?model=vega-1.0-pro</code> 查询模型统一人民币销售价及项目折扣。渠道站点不自动改变销售价；历史国内站和国际站刊例价由管理员参考并选择。缺价或旧价冲突时返回未配置，相关用量待核算。</p>
 <p>Token字段仅在上游真实返回时提供，可能只返回输入或输出分项而没有<code>total_tokens</code>。字段缺失不表示消耗为零，不按视频秒数推算Token；视频收费仍使用下述真实秒数规则。</p>
 <ul>
 <li>Lite：真实输出秒数＋真实输入视频秒数，按输出分辨率对应单价；真实输入图片超过5张的部分另收费。</li>
 <li>Pro系列无参考视频：真实输出秒数×无视频输入单价。</li>
-<li>Pro系列有参考视频：（真实输出秒数＋max(真实输入视频秒数，真实输出秒数×2/3)）×有视频输入单价。输入、输出同一分辨率档位。</li>
+<li>Pro系列有参考视频：真实输出秒数加真实输入视频秒数，按销售规则的对应分辨率和视频输入维度计价；不估算缺失秒数。</li>
 <li>仅成功视频计入模型账单；缺失真实InputSeconds、OutputSeconds或Lite图片数时进入待计价，绝不按请求时长补零估算。</li>
 <li>素材注册、活体认证与腾讯云存储等不是上述视频模型价格的一部分；相关供应商收费不承诺免费，第一阶段不纳入本站视频自动计费。</li>
 </ul>
@@ -3920,7 +3922,7 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 <p>上方为响应结构示例；Response中的业务字段由供应商实际返回，示例ID、URL与令牌必须替换。失败使用本站统一错误结构，非2xx时不要将响应当作成功结果。</p>
 </article>
 <article class="docs-page" id="vega-image-vl" data-kind="reference" data-label="Vega 生图与理解"><h1 id="vega-image-vl--vega-图片与多模态理解">Vega 图片与多模态理解</h1>
-<p><a href="#start">文档首页</a> · <a href="#models">模型目录</a> · <a href="#model-deepseek-v4-flash">逐模型示例</a> · <a href="#vega">Vega 视频与素材</a></p>
+<p><a href="#start">文档首页</a> · <a href="#models">模型目录</a> · <a href="#model-deepseek-v4.1-flash">逐模型示例</a> · <a href="#vega">Vega 视频与素材</a></p>
 <h2 id="vega-image-vl--先开通再调用">先开通，再调用</h2>
 <p>Vega 视频、图片和多模态理解共用本站的 <strong>Vega 渠道</strong>，不是三个供应商。管理员为项目绑定渠道、启用模型后，客户只传本站业务 API Key 和模型别名；不要传腾讯云 SecretId、SecretKey、API Token、SubAppId、站点或上游地址。</p>
 <p>本文使用以下环境变量；请将业务 Key 换成管理员发放的值：</p>
@@ -4164,7 +4166,7 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 </ul>
 <h2 id="vega-image-vl--价格与用量">价格与用量</h2>
 <p>最终以项目的 <code>GET /v1/pricing?model=模型别名</code> 和账单为准，下面仅说明初始参考价格，不代表项目已启用计费。</p>
-<p>Vega-Image 国内站输出：Lite ¥0.162/张、Flash ¥0.45/张、Pro ¥0.95/张。Lite、Flash 输入不收费；Pro 前3张输入免费，超过部分 ¥0.10/张。按上游实际成功输出张数计量；Pro 超额输入须有供应商确认数量。所给文档没有国际站图片价格，系统不擅自换算，需管理员补齐；缺价或缺用量进入待计价，不按零元结算。</p>
+<p>Vega-Image 国内站参考价：Lite ¥0.162/张、Flash ¥0.45/张、Pro ¥0.95/张，Pro 前3张输入之外的参考价为 ¥0.10/张。实际销售价由平台统一设置；按成功输出张数计量，Pro 超额输入须有可靠数量。缺价或缺用量进入待核算，不按零元结算。</p>
 <p>Vega-VL 刊例价（每百万 Token；缓存输入单独计价，不再重复计算普通输入）：</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
@@ -5312,13 +5314,13 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 </tbody></table></div>
 <p>联系管理员时提供时间、模型别名、HTTP 状态、错误码和请求 ID。不要发送完整业务 Key、供应商凭证、私有媒体 URL 或 Data URL。</p>
 </article>
-<article class="docs-page" id="model-deepseek-v4-flash" data-kind="model" data-label="deepseek-v4-flash" data-provider="volcengine_ark"><h1 id="model-deepseek-v4-flash--deepseek-v4-flash"><code>deepseek-v4-flash</code></h1><div class="endpoint-bar"><span class="method method-post">POST</span><code>/v1/chat/completions</code><button type="button" class="copy-path" data-path="/v1/chat/completions">复制路径</button></div><div class="api-note">生产环境 <code>https://api.richbest.cn</code> · Bearer API Key</div><section class="request-headers"><h2 id="model-deepseek-v4-flash--请求头">请求头</h2><div class="field-row"><div><code>Authorization</code><span class="field-type">string</span><b>必需</b></div><p>Bearer YOUR_API_KEY · 使用管理员签发的星辰平台业务 Key</p></div><div class="field-row"><div><code>Content-Type</code><span class="field-type">string</span><b>必需</b></div><p>application/json</p></div></section>
-<p>文本对话</p>
+<article class="docs-page" id="model-deepseek-v4.1-flash" data-kind="model" data-label="deepseek-v4.1-flash" data-provider="volcengine_ark"><h1 id="model-deepseek-v4.1-flash--deepseek-v41-flash"><code>deepseek-v4.1-flash</code></h1><div class="endpoint-bar"><span class="method method-post">POST</span><code>/v1/chat/completions</code><button type="button" class="copy-path" data-path="/v1/chat/completions">复制路径</button></div><div class="api-note">生产环境 <code>https://api.richbest.cn</code> · Bearer API Key</div><section class="request-headers"><h2 id="model-deepseek-v4.1-flash--请求头">请求头</h2><div class="field-row"><div><code>Authorization</code><span class="field-type">string</span><b>必需</b></div><p>Bearer YOUR_API_KEY · 使用管理员签发的星辰平台业务 Key</p></div><div class="field-row"><div><code>Content-Type</code><span class="field-type">string</span><b>必需</b></div><p>application/json</p></div></section>
+<p>文本对话、图片理解</p>
 <p><a href="#basics">鉴权</a> · <a href="#errors">错误与安全重试</a></p>
 <p>需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按<a href="#basics--地址与示例约定">示例约定</a>设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。</p>
-<h2 id="model-deepseek-v4-flash--接口">接口</h2>
+<h2 id="model-deepseek-v4.1-flash--接口">接口</h2>
 <p><code>POST /v1/chat/completions</code> · <code>POST /v1/responses</code></p>
-<h2 id="model-deepseek-v4-flash--请求参数">请求参数</h2>
+<h2 id="model-deepseek-v4.1-flash--请求参数">请求参数</h2>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -5330,7 +5332,7 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 <tbody><tr>
 <td><code>model</code></td>
 <td>是</td>
-<td>固定填写 <code>deepseek-v4-flash</code>，最长 128 个字符</td>
+<td>固定填写 <code>deepseek-v4.1-flash</code>，最长 128 个字符</td>
 </tr>
 <tr>
 <td><code>messages</code></td>
@@ -5369,12 +5371,12 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 </tr>
 </tbody></table></div>
 <p>顶层可接收字段完整列表见<a href="#text--chat-completions">文本通用参数</a>。未列入白名单的字段返回 422。</p>
-<h2 id="model-deepseek-v4-flash--请求示例">请求示例</h2>
+<h2 id="model-deepseek-v4.1-flash--请求示例">请求示例</h2>
 <div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/chat/completions&quot; \
   -H &quot;Authorization: Bearer $API_KEY&quot; \
   -H &quot;Content-Type: application/json&quot; \
   -d &#39;{
-  &quot;model&quot;: &quot;deepseek-v4-flash&quot;,
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
   &quot;messages&quot;: [
     {
       &quot;role&quot;: &quot;user&quot;,
@@ -5390,7 +5392,7 @@ const headers = {
 };
 headers.Authorization = &quot;Bearer &quot; + apiKey;
 const body = {
-  &quot;model&quot;: &quot;deepseek-v4-flash&quot;,
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
   &quot;messages&quot;: [
     {
       &quot;role&quot;: &quot;user&quot;,
@@ -5410,19 +5412,19 @@ import urllib.request
 endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
 headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;,\&quot;Content-Type\&quot;:\&quot;application/json\&quot;}&quot;)
 headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
-payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4-flash\&quot;,\&quot;messages\&quot;:[{\&quot;role\&quot;:\&quot;user\&quot;,\&quot;content\&quot;:\&quot;用一句话介绍你自己\&quot;}],\&quot;stream\&quot;:false}&quot;)
+payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4.1-flash\&quot;,\&quot;messages\&quot;:[{\&quot;role\&quot;:\&quot;user\&quot;,\&quot;content\&quot;:\&quot;用一句话介绍你自己\&quot;}],\&quot;stream\&quot;:false}&quot;)
 data = json.dumps(payload, ensure_ascii=False).encode(&quot;utf-8&quot;)
 request = urllib.request.Request(
     &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;POST&quot;
 )
 with urllib.request.urlopen(request, timeout=1900) as response:
     print(json.loads(response.read()))</code></pre></div>
-<h2 id="model-deepseek-v4-flash--流式调用">流式调用</h2>
+<h2 id="model-deepseek-v4.1-flash--流式调用">流式调用</h2>
 <div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl -N &quot;$BASE_URL/v1/chat/completions&quot; \
   -H &quot;Authorization: Bearer $API_KEY&quot; \
   -H &quot;Content-Type: application/json&quot; \
   -d &#39;{
-  &quot;model&quot;: &quot;deepseek-v4-flash&quot;,
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
   &quot;messages&quot;: [
     {
       &quot;role&quot;: &quot;user&quot;,
@@ -5441,7 +5443,7 @@ const headers = {
 };
 headers.Authorization = &quot;Bearer &quot; + apiKey;
 const body = {
-  &quot;model&quot;: &quot;deepseek-v4-flash&quot;,
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
   &quot;messages&quot;: [
     {
       &quot;role&quot;: &quot;user&quot;,
@@ -5465,7 +5467,7 @@ import urllib.request
 endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
 headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;,\&quot;Content-Type\&quot;:\&quot;application/json\&quot;}&quot;)
 headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
-payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4-flash\&quot;,\&quot;messages\&quot;:[{\&quot;role\&quot;:\&quot;user\&quot;,\&quot;content\&quot;:\&quot;用一句话描述春天\&quot;}],\&quot;stream\&quot;:true,\&quot;stream_options\&quot;:{\&quot;include_usage\&quot;:true}}&quot;)
+payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4.1-flash\&quot;,\&quot;messages\&quot;:[{\&quot;role\&quot;:\&quot;user\&quot;,\&quot;content\&quot;:\&quot;用一句话描述春天\&quot;}],\&quot;stream\&quot;:true,\&quot;stream_options\&quot;:{\&quot;include_usage\&quot;:true}}&quot;)
 data = json.dumps(payload, ensure_ascii=False).encode(&quot;utf-8&quot;)
 request = urllib.request.Request(
     &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;POST&quot;
@@ -5475,12 +5477,12 @@ with urllib.request.urlopen(request, timeout=1900) as response:
     for line in response:
         print(line.decode(&quot;utf-8&quot;), end=&quot;&quot;, flush=True)</code></pre></div>
 <p>逐段消费 <code>choices[].delta</code>。不能等待整个响应完成后才解析，也不能将中断当作完整成功。</p>
-<h2 id="model-deepseek-v4-flash--responses-调用">Responses 调用</h2>
+<h2 id="model-deepseek-v4.1-flash--responses-调用">Responses 调用</h2>
 <div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/responses&quot; \
   -H &quot;Authorization: Bearer $API_KEY&quot; \
   -H &quot;Content-Type: application/json&quot; \
   -d &#39;{
-  &quot;model&quot;: &quot;deepseek-v4-flash&quot;,
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
   &quot;input&quot;: &quot;列出三条产品发布检查项&quot;,
   &quot;stream&quot;: false
 }&#39;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
@@ -5491,7 +5493,7 @@ const headers = {
 };
 headers.Authorization = &quot;Bearer &quot; + apiKey;
 const body = {
-  &quot;model&quot;: &quot;deepseek-v4-flash&quot;,
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
   &quot;input&quot;: &quot;列出三条产品发布检查项&quot;,
   &quot;stream&quot;: false
 };
@@ -5506,20 +5508,88 @@ import urllib.request
 endpoint = &quot;/v1/responses&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
 headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;,\&quot;Content-Type\&quot;:\&quot;application/json\&quot;}&quot;)
 headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
-payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4-flash\&quot;,\&quot;input\&quot;:\&quot;列出三条产品发布检查项\&quot;,\&quot;stream\&quot;:false}&quot;)
+payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4.1-flash\&quot;,\&quot;input\&quot;:\&quot;列出三条产品发布检查项\&quot;,\&quot;stream\&quot;:false}&quot;)
 data = json.dumps(payload, ensure_ascii=False).encode(&quot;utf-8&quot;)
 request = urllib.request.Request(
     &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;POST&quot;
 )
 with urllib.request.urlopen(request, timeout=1900) as response:
     print(json.loads(response.read()))</code></pre></div>
-<h2 id="model-deepseek-v4-flash--输入限制">输入限制</h2>
-<p>该模型当前不接受图片输入；需要识图时选择 /v1/models 中 imageInput=true 的模型。</p>
-<h2 id="model-deepseek-v4-flash--返回结果">返回结果</h2>
+<h2 id="model-deepseek-v4.1-flash--图片理解">图片理解</h2>
+<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/chat/completions&quot; \
+  -H &quot;Authorization: Bearer $API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: [
+        {
+          &quot;type&quot;: &quot;text&quot;,
+          &quot;text&quot;: &quot;描述图片中的商品&quot;
+        },
+        {
+          &quot;type&quot;: &quot;image_url&quot;,
+          &quot;image_url&quot;: {
+            &quot;url&quot;: &quot;https://customer.example.com/product.jpg&quot;
+          }
+        }
+      ]
+    }
+  ],
+  &quot;stream&quot;: false
+}&#39;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
+const endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
+const headers = {
+  &quot;Authorization&quot;: &quot;Bearer REPLACE_API_KEY&quot;,
+  &quot;Content-Type&quot;: &quot;application/json&quot;
+};
+headers.Authorization = &quot;Bearer &quot; + apiKey;
+const body = {
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: [
+        {
+          &quot;type&quot;: &quot;text&quot;,
+          &quot;text&quot;: &quot;描述图片中的商品&quot;
+        },
+        {
+          &quot;type&quot;: &quot;image_url&quot;,
+          &quot;image_url&quot;: {
+            &quot;url&quot;: &quot;https://customer.example.com/product.jpg&quot;
+          }
+        }
+      ]
+    }
+  ],
+  &quot;stream&quot;: false
+};
+const response = await fetch(&quot;https://api.richbest.cn&quot; + endpoint, {
+  method: &quot;POST&quot;, headers,
+  body: JSON.stringify(body),
+});
+if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+console.log(await response.json());</code></pre><pre tabindex="0" data-language="python" hidden><code>import json
+import os
+import urllib.request
+endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
+headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;,\&quot;Content-Type\&quot;:\&quot;application/json\&quot;}&quot;)
+headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
+payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4.1-flash\&quot;,\&quot;messages\&quot;:[{\&quot;role\&quot;:\&quot;user\&quot;,\&quot;content\&quot;:[{\&quot;type\&quot;:\&quot;text\&quot;,\&quot;text\&quot;:\&quot;描述图片中的商品\&quot;},{\&quot;type\&quot;:\&quot;image_url\&quot;,\&quot;image_url\&quot;:{\&quot;url\&quot;:\&quot;https://customer.example.com/product.jpg\&quot;}}]}],\&quot;stream\&quot;:false}&quot;)
+data = json.dumps(payload, ensure_ascii=False).encode(&quot;utf-8&quot;)
+request = urllib.request.Request(
+    &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;POST&quot;
+)
+with urllib.request.urlopen(request, timeout=1900) as response:
+    print(json.loads(response.read()))</code></pre></div>
+<h2 id="model-deepseek-v4.1-flash--返回结果">返回结果</h2>
 <div class="code-block"><div class="code-head"><span>json</span><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0"><code>{
   &quot;id&quot;: &quot;chatcmpl_example&quot;,
   &quot;object&quot;: &quot;chat.completion&quot;,
-  &quot;model&quot;: &quot;deepseek-v4-flash&quot;,
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
   &quot;choices&quot;: [
     {
       &quot;index&quot;: 0,
@@ -5537,10 +5607,10 @@ with urllib.request.urlopen(request, timeout=1900) as response:
   }
 }</code></pre></div>
 <p>以上内容与用量为结构示例，不是价格或实际计费承诺。Responses 从 output 中读取文本；字段区别见<a href="#text--读取结果">读取结果</a>。</p>
-<h2 id="model-deepseek-v4-flash--查询模型价格">查询模型价格</h2>
-<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/pricing?model=deepseek-v4-flash&quot; \
+<h2 id="model-deepseek-v4.1-flash--查询模型价格">查询模型价格</h2>
+<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/pricing?model=deepseek-v4.1-flash&quot; \
   -H &quot;Authorization: Bearer $API_KEY&quot;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
-const endpoint = &quot;/v1/pricing?model=deepseek-v4-flash&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
+const endpoint = &quot;/v1/pricing?model=deepseek-v4.1-flash&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
 const headers = {
   &quot;Authorization&quot;: &quot;Bearer REPLACE_API_KEY&quot;
 };
@@ -5552,7 +5622,7 @@ if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`
 console.log(await response.json());</code></pre><pre tabindex="0" data-language="python" hidden><code>import json
 import os
 import urllib.request
-endpoint = &quot;/v1/pricing?model=deepseek-v4-flash&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
+endpoint = &quot;/v1/pricing?model=deepseek-v4.1-flash&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
 headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;}&quot;)
 headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
 data = None
@@ -5561,10 +5631,330 @@ request = urllib.request.Request(
 )
 with urllib.request.urlopen(request, timeout=1900) as response:
     print(json.loads(response.read()))</code></pre></div>
-<p>价格查询按名称包含匹配，请从 data 中选择 id 完全等于 <code>deepseek-v4-flash</code> 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。</p>
+<p>价格查询按名称包含匹配，请从 data 中选择 id 完全等于 <code>deepseek-v4.1-flash</code> 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。</p>
+</article>
+<article class="docs-page" id="model-deepseek-v4.1-flash-deepseek" data-kind="model" data-label="deepseek-v4.1-flash" data-provider="deepseek"><h1 id="model-deepseek-v4.1-flash-deepseek--deepseek-v41-flash"><code>deepseek-v4.1-flash</code></h1><div class="endpoint-bar"><span class="method method-post">POST</span><code>/v1/chat/completions</code><button type="button" class="copy-path" data-path="/v1/chat/completions">复制路径</button></div><div class="api-note">生产环境 <code>https://api.richbest.cn</code> · Bearer API Key</div><section class="request-headers"><h2 id="model-deepseek-v4.1-flash-deepseek--请求头">请求头</h2><div class="field-row"><div><code>Authorization</code><span class="field-type">string</span><b>必需</b></div><p>Bearer YOUR_API_KEY · 使用管理员签发的星辰平台业务 Key</p></div><div class="field-row"><div><code>Content-Type</code><span class="field-type">string</span><b>必需</b></div><p>application/json</p></div></section>
+<p>文本对话、图片理解</p>
+<p><a href="#basics">鉴权</a> · <a href="#errors">错误与安全重试</a></p>
+<p>需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按<a href="#basics--地址与示例约定">示例约定</a>设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。</p>
+<h2 id="model-deepseek-v4.1-flash-deepseek--接口">接口</h2>
+<p><code>POST /v1/chat/completions</code> · <code>POST /v1/responses</code></p>
+<h2 id="model-deepseek-v4.1-flash-deepseek--请求参数">请求参数</h2>
+<div class="table-wrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>必填</th>
+<th>类型与说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>model</code></td>
+<td>是</td>
+<td>固定填写 <code>deepseek-v4.1-flash</code>，最长 128 个字符</td>
+</tr>
+<tr>
+<td><code>messages</code></td>
+<td>Chat 必填</td>
+<td>消息数组，包含 role 和 content</td>
+</tr>
+<tr>
+<td><code>input</code></td>
+<td>Responses 必填</td>
+<td>文本或结构化输入；不要同时套用 Chat 消息体</td>
+</tr>
+<tr>
+<td><code>stream</code></td>
+<td>否</td>
+<td>布尔值；true 为 SSE，false 为同步 JSON</td>
+</tr>
+<tr>
+<td><code>stream_options</code></td>
+<td>否</td>
+<td>Chat 流式用量可使用 <code>{&quot;include_usage&quot;:true}</code></td>
+</tr>
+<tr>
+<td><code>max_completion_tokens</code> / <code>max_tokens</code></td>
+<td>否</td>
+<td>Chat 输出上限，具体支持情况由模型决定</td>
+</tr>
+<tr>
+<td><code>max_output_tokens</code></td>
+<td>否</td>
+<td>Responses 输出上限，具体支持情况由模型决定</td>
+</tr>
+<tr>
+<td><code>temperature</code> / <code>top_p</code></td>
+<td>否</td>
+<td>采样参数，模型支持范围以实际能力为准</td>
+</tr>
+</tbody></table></div>
+<p>顶层可接收字段完整列表见<a href="#text--chat-completions">文本通用参数</a>。未列入白名单的字段返回 422。</p>
+<h2 id="model-deepseek-v4.1-flash-deepseek--请求示例">请求示例</h2>
+<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/chat/completions&quot; \
+  -H &quot;Authorization: Bearer $API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;用一句话介绍你自己&quot;
+    }
+  ],
+  &quot;stream&quot;: false
+}&#39;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
+const endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
+const headers = {
+  &quot;Authorization&quot;: &quot;Bearer REPLACE_API_KEY&quot;,
+  &quot;Content-Type&quot;: &quot;application/json&quot;
+};
+headers.Authorization = &quot;Bearer &quot; + apiKey;
+const body = {
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;用一句话介绍你自己&quot;
+    }
+  ],
+  &quot;stream&quot;: false
+};
+const response = await fetch(&quot;https://api.richbest.cn&quot; + endpoint, {
+  method: &quot;POST&quot;, headers,
+  body: JSON.stringify(body),
+});
+if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+console.log(await response.json());</code></pre><pre tabindex="0" data-language="python" hidden><code>import json
+import os
+import urllib.request
+endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
+headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;,\&quot;Content-Type\&quot;:\&quot;application/json\&quot;}&quot;)
+headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
+payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4.1-flash\&quot;,\&quot;messages\&quot;:[{\&quot;role\&quot;:\&quot;user\&quot;,\&quot;content\&quot;:\&quot;用一句话介绍你自己\&quot;}],\&quot;stream\&quot;:false}&quot;)
+data = json.dumps(payload, ensure_ascii=False).encode(&quot;utf-8&quot;)
+request = urllib.request.Request(
+    &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;POST&quot;
+)
+with urllib.request.urlopen(request, timeout=1900) as response:
+    print(json.loads(response.read()))</code></pre></div>
+<h2 id="model-deepseek-v4.1-flash-deepseek--流式调用">流式调用</h2>
+<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl -N &quot;$BASE_URL/v1/chat/completions&quot; \
+  -H &quot;Authorization: Bearer $API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;用一句话描述春天&quot;
+    }
+  ],
+  &quot;stream&quot;: true,
+  &quot;stream_options&quot;: {
+    &quot;include_usage&quot;: true
+  }
+}&#39;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
+const endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
+const headers = {
+  &quot;Authorization&quot;: &quot;Bearer REPLACE_API_KEY&quot;,
+  &quot;Content-Type&quot;: &quot;application/json&quot;
+};
+headers.Authorization = &quot;Bearer &quot; + apiKey;
+const body = {
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;用一句话描述春天&quot;
+    }
+  ],
+  &quot;stream&quot;: true,
+  &quot;stream_options&quot;: {
+    &quot;include_usage&quot;: true
+  }
+};
+const response = await fetch(&quot;https://api.richbest.cn&quot; + endpoint, {
+  method: &quot;POST&quot;, headers,
+  body: JSON.stringify(body),
+});
+if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+// 原始 SSE 数据；生产代码须解析事件并处理正常结束/错误。
+for await (const chunk of response.body) process.stdout.write(chunk);</code></pre><pre tabindex="0" data-language="python" hidden><code>import json
+import os
+import urllib.request
+endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
+headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;,\&quot;Content-Type\&quot;:\&quot;application/json\&quot;}&quot;)
+headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
+payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4.1-flash\&quot;,\&quot;messages\&quot;:[{\&quot;role\&quot;:\&quot;user\&quot;,\&quot;content\&quot;:\&quot;用一句话描述春天\&quot;}],\&quot;stream\&quot;:true,\&quot;stream_options\&quot;:{\&quot;include_usage\&quot;:true}}&quot;)
+data = json.dumps(payload, ensure_ascii=False).encode(&quot;utf-8&quot;)
+request = urllib.request.Request(
+    &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;POST&quot;
+)
+with urllib.request.urlopen(request, timeout=1900) as response:
+    # 原始 SSE；生产代码须处理事件与终态，不自动重发。
+    for line in response:
+        print(line.decode(&quot;utf-8&quot;), end=&quot;&quot;, flush=True)</code></pre></div>
+<p>逐段消费 <code>choices[].delta</code>。不能等待整个响应完成后才解析，也不能将中断当作完整成功。</p>
+<h2 id="model-deepseek-v4.1-flash-deepseek--responses-调用">Responses 调用</h2>
+<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/responses&quot; \
+  -H &quot;Authorization: Bearer $API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
+  &quot;input&quot;: &quot;列出三条产品发布检查项&quot;,
+  &quot;stream&quot;: false
+}&#39;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
+const endpoint = &quot;/v1/responses&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
+const headers = {
+  &quot;Authorization&quot;: &quot;Bearer REPLACE_API_KEY&quot;,
+  &quot;Content-Type&quot;: &quot;application/json&quot;
+};
+headers.Authorization = &quot;Bearer &quot; + apiKey;
+const body = {
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
+  &quot;input&quot;: &quot;列出三条产品发布检查项&quot;,
+  &quot;stream&quot;: false
+};
+const response = await fetch(&quot;https://api.richbest.cn&quot; + endpoint, {
+  method: &quot;POST&quot;, headers,
+  body: JSON.stringify(body),
+});
+if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+console.log(await response.json());</code></pre><pre tabindex="0" data-language="python" hidden><code>import json
+import os
+import urllib.request
+endpoint = &quot;/v1/responses&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
+headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;,\&quot;Content-Type\&quot;:\&quot;application/json\&quot;}&quot;)
+headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
+payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4.1-flash\&quot;,\&quot;input\&quot;:\&quot;列出三条产品发布检查项\&quot;,\&quot;stream\&quot;:false}&quot;)
+data = json.dumps(payload, ensure_ascii=False).encode(&quot;utf-8&quot;)
+request = urllib.request.Request(
+    &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;POST&quot;
+)
+with urllib.request.urlopen(request, timeout=1900) as response:
+    print(json.loads(response.read()))</code></pre></div>
+<h2 id="model-deepseek-v4.1-flash-deepseek--图片理解">图片理解</h2>
+<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/chat/completions&quot; \
+  -H &quot;Authorization: Bearer $API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: [
+        {
+          &quot;type&quot;: &quot;text&quot;,
+          &quot;text&quot;: &quot;描述图片中的商品&quot;
+        },
+        {
+          &quot;type&quot;: &quot;image_url&quot;,
+          &quot;image_url&quot;: {
+            &quot;url&quot;: &quot;https://customer.example.com/product.jpg&quot;
+          }
+        }
+      ]
+    }
+  ],
+  &quot;stream&quot;: false
+}&#39;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
+const endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
+const headers = {
+  &quot;Authorization&quot;: &quot;Bearer REPLACE_API_KEY&quot;,
+  &quot;Content-Type&quot;: &quot;application/json&quot;
+};
+headers.Authorization = &quot;Bearer &quot; + apiKey;
+const body = {
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: [
+        {
+          &quot;type&quot;: &quot;text&quot;,
+          &quot;text&quot;: &quot;描述图片中的商品&quot;
+        },
+        {
+          &quot;type&quot;: &quot;image_url&quot;,
+          &quot;image_url&quot;: {
+            &quot;url&quot;: &quot;https://customer.example.com/product.jpg&quot;
+          }
+        }
+      ]
+    }
+  ],
+  &quot;stream&quot;: false
+};
+const response = await fetch(&quot;https://api.richbest.cn&quot; + endpoint, {
+  method: &quot;POST&quot;, headers,
+  body: JSON.stringify(body),
+});
+if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+console.log(await response.json());</code></pre><pre tabindex="0" data-language="python" hidden><code>import json
+import os
+import urllib.request
+endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
+headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;,\&quot;Content-Type\&quot;:\&quot;application/json\&quot;}&quot;)
+headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
+payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4.1-flash\&quot;,\&quot;messages\&quot;:[{\&quot;role\&quot;:\&quot;user\&quot;,\&quot;content\&quot;:[{\&quot;type\&quot;:\&quot;text\&quot;,\&quot;text\&quot;:\&quot;描述图片中的商品\&quot;},{\&quot;type\&quot;:\&quot;image_url\&quot;,\&quot;image_url\&quot;:{\&quot;url\&quot;:\&quot;https://customer.example.com/product.jpg\&quot;}}]}],\&quot;stream\&quot;:false}&quot;)
+data = json.dumps(payload, ensure_ascii=False).encode(&quot;utf-8&quot;)
+request = urllib.request.Request(
+    &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;POST&quot;
+)
+with urllib.request.urlopen(request, timeout=1900) as response:
+    print(json.loads(response.read()))</code></pre></div>
+<h2 id="model-deepseek-v4.1-flash-deepseek--返回结果">返回结果</h2>
+<div class="code-block"><div class="code-head"><span>json</span><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0"><code>{
+  &quot;id&quot;: &quot;chatcmpl_example&quot;,
+  &quot;object&quot;: &quot;chat.completion&quot;,
+  &quot;model&quot;: &quot;deepseek-v4.1-flash&quot;,
+  &quot;choices&quot;: [
+    {
+      &quot;index&quot;: 0,
+      &quot;message&quot;: {
+        &quot;role&quot;: &quot;assistant&quot;,
+        &quot;content&quot;: &quot;你好。&quot;
+      },
+      &quot;finish_reason&quot;: &quot;stop&quot;
+    }
+  ],
+  &quot;usage&quot;: {
+    &quot;prompt_tokens&quot;: 8,
+    &quot;completion_tokens&quot;: 3,
+    &quot;total_tokens&quot;: 11
+  }
+}</code></pre></div>
+<p>以上内容与用量为结构示例，不是价格或实际计费承诺。Responses 从 output 中读取文本；字段区别见<a href="#text--读取结果">读取结果</a>。</p>
+<h2 id="model-deepseek-v4.1-flash-deepseek--查询模型价格">查询模型价格</h2>
+<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/pricing?model=deepseek-v4.1-flash&quot; \
+  -H &quot;Authorization: Bearer $API_KEY&quot;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
+const endpoint = &quot;/v1/pricing?model=deepseek-v4.1-flash&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
+const headers = {
+  &quot;Authorization&quot;: &quot;Bearer REPLACE_API_KEY&quot;
+};
+headers.Authorization = &quot;Bearer &quot; + apiKey;
+const response = await fetch(&quot;https://api.richbest.cn&quot; + endpoint, {
+  method: &quot;GET&quot;, headers,
+});
+if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+console.log(await response.json());</code></pre><pre tabindex="0" data-language="python" hidden><code>import json
+import os
+import urllib.request
+endpoint = &quot;/v1/pricing?model=deepseek-v4.1-flash&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
+headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;}&quot;)
+headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
+data = None
+request = urllib.request.Request(
+    &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;GET&quot;
+)
+with urllib.request.urlopen(request, timeout=1900) as response:
+    print(json.loads(response.read()))</code></pre></div>
+<p>价格查询按名称包含匹配，请从 data 中选择 id 完全等于 <code>deepseek-v4.1-flash</code> 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。</p>
 </article>
 <article class="docs-page" id="model-deepseek-v4-pro" data-kind="model" data-label="deepseek-v4-pro" data-provider="volcengine_ark"><h1 id="model-deepseek-v4-pro--deepseek-v4-pro"><code>deepseek-v4-pro</code></h1><div class="endpoint-bar"><span class="method method-post">POST</span><code>/v1/chat/completions</code><button type="button" class="copy-path" data-path="/v1/chat/completions">复制路径</button></div><div class="api-note">生产环境 <code>https://api.richbest.cn</code> · Bearer API Key</div><section class="request-headers"><h2 id="model-deepseek-v4-pro--请求头">请求头</h2><div class="field-row"><div><code>Authorization</code><span class="field-type">string</span><b>必需</b></div><p>Bearer YOUR_API_KEY · 使用管理员签发的星辰平台业务 Key</p></div><div class="field-row"><div><code>Content-Type</code><span class="field-type">string</span><b>必需</b></div><p>application/json</p></div></section>
 <p>文本对话</p>
+<p>支持配置火山引擎或 DeepSeek 官方接入类型；具体操作和流式能力以项目主渠道的 /v1/models 返回为准。模型销售单价由平台统一设置，不随渠道变化。DeepSeek 官方 Responses 为无状态接口，不支持 previous_response_id、conversation、store 等参数；提交不支持的参数返回 422。</p>
 <p><a href="#basics">鉴权</a> · <a href="#errors">错误与安全重试</a></p>
 <p>需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按<a href="#basics--地址与示例约定">示例约定</a>设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。</p>
 <h2 id="model-deepseek-v4-pro--接口">接口</h2>
@@ -5789,6 +6179,258 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 }</code></pre></div>
 <p>以上内容与用量为结构示例，不是价格或实际计费承诺。Responses 从 output 中读取文本；字段区别见<a href="#text--读取结果">读取结果</a>。</p>
 <h2 id="model-deepseek-v4-pro--查询模型价格">查询模型价格</h2>
+<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/pricing?model=deepseek-v4-pro&quot; \
+  -H &quot;Authorization: Bearer $API_KEY&quot;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
+const endpoint = &quot;/v1/pricing?model=deepseek-v4-pro&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
+const headers = {
+  &quot;Authorization&quot;: &quot;Bearer REPLACE_API_KEY&quot;
+};
+headers.Authorization = &quot;Bearer &quot; + apiKey;
+const response = await fetch(&quot;https://api.richbest.cn&quot; + endpoint, {
+  method: &quot;GET&quot;, headers,
+});
+if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+console.log(await response.json());</code></pre><pre tabindex="0" data-language="python" hidden><code>import json
+import os
+import urllib.request
+endpoint = &quot;/v1/pricing?model=deepseek-v4-pro&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
+headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;}&quot;)
+headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
+data = None
+request = urllib.request.Request(
+    &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;GET&quot;
+)
+with urllib.request.urlopen(request, timeout=1900) as response:
+    print(json.loads(response.read()))</code></pre></div>
+<p>价格查询按名称包含匹配，请从 data 中选择 id 完全等于 <code>deepseek-v4-pro</code> 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。</p>
+</article>
+<article class="docs-page" id="model-deepseek-v4-pro-deepseek" data-kind="model" data-label="deepseek-v4-pro" data-provider="deepseek"><h1 id="model-deepseek-v4-pro-deepseek--deepseek-v4-pro"><code>deepseek-v4-pro</code></h1><div class="endpoint-bar"><span class="method method-post">POST</span><code>/v1/chat/completions</code><button type="button" class="copy-path" data-path="/v1/chat/completions">复制路径</button></div><div class="api-note">生产环境 <code>https://api.richbest.cn</code> · Bearer API Key</div><section class="request-headers"><h2 id="model-deepseek-v4-pro-deepseek--请求头">请求头</h2><div class="field-row"><div><code>Authorization</code><span class="field-type">string</span><b>必需</b></div><p>Bearer YOUR_API_KEY · 使用管理员签发的星辰平台业务 Key</p></div><div class="field-row"><div><code>Content-Type</code><span class="field-type">string</span><b>必需</b></div><p>application/json</p></div></section>
+<p>文本对话</p>
+<p>支持配置火山引擎或 DeepSeek 官方接入类型；具体操作和流式能力以项目主渠道的 /v1/models 返回为准。模型销售单价由平台统一设置，不随渠道变化。DeepSeek 官方 Responses 为无状态接口，不支持 previous_response_id、conversation、store 等参数；提交不支持的参数返回 422。</p>
+<p><a href="#basics">鉴权</a> · <a href="#errors">错误与安全重试</a></p>
+<p>需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按<a href="#basics--地址与示例约定">示例约定</a>设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。</p>
+<h2 id="model-deepseek-v4-pro-deepseek--接口">接口</h2>
+<p><code>POST /v1/chat/completions</code> · <code>POST /v1/responses</code></p>
+<h2 id="model-deepseek-v4-pro-deepseek--请求参数">请求参数</h2>
+<div class="table-wrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>必填</th>
+<th>类型与说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>model</code></td>
+<td>是</td>
+<td>固定填写 <code>deepseek-v4-pro</code>，最长 128 个字符</td>
+</tr>
+<tr>
+<td><code>messages</code></td>
+<td>Chat 必填</td>
+<td>消息数组，包含 role 和 content</td>
+</tr>
+<tr>
+<td><code>input</code></td>
+<td>Responses 必填</td>
+<td>文本或结构化输入；不要同时套用 Chat 消息体</td>
+</tr>
+<tr>
+<td><code>stream</code></td>
+<td>否</td>
+<td>布尔值；true 为 SSE，false 为同步 JSON</td>
+</tr>
+<tr>
+<td><code>stream_options</code></td>
+<td>否</td>
+<td>Chat 流式用量可使用 <code>{&quot;include_usage&quot;:true}</code></td>
+</tr>
+<tr>
+<td><code>max_completion_tokens</code> / <code>max_tokens</code></td>
+<td>否</td>
+<td>Chat 输出上限，具体支持情况由模型决定</td>
+</tr>
+<tr>
+<td><code>max_output_tokens</code></td>
+<td>否</td>
+<td>Responses 输出上限，具体支持情况由模型决定</td>
+</tr>
+<tr>
+<td><code>temperature</code> / <code>top_p</code></td>
+<td>否</td>
+<td>采样参数，模型支持范围以实际能力为准</td>
+</tr>
+</tbody></table></div>
+<p>顶层可接收字段完整列表见<a href="#text--chat-completions">文本通用参数</a>。未列入白名单的字段返回 422。</p>
+<h2 id="model-deepseek-v4-pro-deepseek--请求示例">请求示例</h2>
+<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/chat/completions&quot; \
+  -H &quot;Authorization: Bearer $API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{
+  &quot;model&quot;: &quot;deepseek-v4-pro&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;用一句话介绍你自己&quot;
+    }
+  ],
+  &quot;stream&quot;: false
+}&#39;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
+const endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
+const headers = {
+  &quot;Authorization&quot;: &quot;Bearer REPLACE_API_KEY&quot;,
+  &quot;Content-Type&quot;: &quot;application/json&quot;
+};
+headers.Authorization = &quot;Bearer &quot; + apiKey;
+const body = {
+  &quot;model&quot;: &quot;deepseek-v4-pro&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;用一句话介绍你自己&quot;
+    }
+  ],
+  &quot;stream&quot;: false
+};
+const response = await fetch(&quot;https://api.richbest.cn&quot; + endpoint, {
+  method: &quot;POST&quot;, headers,
+  body: JSON.stringify(body),
+});
+if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+console.log(await response.json());</code></pre><pre tabindex="0" data-language="python" hidden><code>import json
+import os
+import urllib.request
+endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
+headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;,\&quot;Content-Type\&quot;:\&quot;application/json\&quot;}&quot;)
+headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
+payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4-pro\&quot;,\&quot;messages\&quot;:[{\&quot;role\&quot;:\&quot;user\&quot;,\&quot;content\&quot;:\&quot;用一句话介绍你自己\&quot;}],\&quot;stream\&quot;:false}&quot;)
+data = json.dumps(payload, ensure_ascii=False).encode(&quot;utf-8&quot;)
+request = urllib.request.Request(
+    &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;POST&quot;
+)
+with urllib.request.urlopen(request, timeout=1900) as response:
+    print(json.loads(response.read()))</code></pre></div>
+<h2 id="model-deepseek-v4-pro-deepseek--流式调用">流式调用</h2>
+<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl -N &quot;$BASE_URL/v1/chat/completions&quot; \
+  -H &quot;Authorization: Bearer $API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{
+  &quot;model&quot;: &quot;deepseek-v4-pro&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;用一句话描述春天&quot;
+    }
+  ],
+  &quot;stream&quot;: true,
+  &quot;stream_options&quot;: {
+    &quot;include_usage&quot;: true
+  }
+}&#39;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
+const endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
+const headers = {
+  &quot;Authorization&quot;: &quot;Bearer REPLACE_API_KEY&quot;,
+  &quot;Content-Type&quot;: &quot;application/json&quot;
+};
+headers.Authorization = &quot;Bearer &quot; + apiKey;
+const body = {
+  &quot;model&quot;: &quot;deepseek-v4-pro&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;用一句话描述春天&quot;
+    }
+  ],
+  &quot;stream&quot;: true,
+  &quot;stream_options&quot;: {
+    &quot;include_usage&quot;: true
+  }
+};
+const response = await fetch(&quot;https://api.richbest.cn&quot; + endpoint, {
+  method: &quot;POST&quot;, headers,
+  body: JSON.stringify(body),
+});
+if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+// 原始 SSE 数据；生产代码须解析事件并处理正常结束/错误。
+for await (const chunk of response.body) process.stdout.write(chunk);</code></pre><pre tabindex="0" data-language="python" hidden><code>import json
+import os
+import urllib.request
+endpoint = &quot;/v1/chat/completions&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
+headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;,\&quot;Content-Type\&quot;:\&quot;application/json\&quot;}&quot;)
+headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
+payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4-pro\&quot;,\&quot;messages\&quot;:[{\&quot;role\&quot;:\&quot;user\&quot;,\&quot;content\&quot;:\&quot;用一句话描述春天\&quot;}],\&quot;stream\&quot;:true,\&quot;stream_options\&quot;:{\&quot;include_usage\&quot;:true}}&quot;)
+data = json.dumps(payload, ensure_ascii=False).encode(&quot;utf-8&quot;)
+request = urllib.request.Request(
+    &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;POST&quot;
+)
+with urllib.request.urlopen(request, timeout=1900) as response:
+    # 原始 SSE；生产代码须处理事件与终态，不自动重发。
+    for line in response:
+        print(line.decode(&quot;utf-8&quot;), end=&quot;&quot;, flush=True)</code></pre></div>
+<p>逐段消费 <code>choices[].delta</code>。不能等待整个响应完成后才解析，也不能将中断当作完整成功。</p>
+<h2 id="model-deepseek-v4-pro-deepseek--responses-调用">Responses 调用</h2>
+<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/responses&quot; \
+  -H &quot;Authorization: Bearer $API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{
+  &quot;model&quot;: &quot;deepseek-v4-pro&quot;,
+  &quot;input&quot;: &quot;列出三条产品发布检查项&quot;,
+  &quot;stream&quot;: false
+}&#39;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
+const endpoint = &quot;/v1/responses&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
+const headers = {
+  &quot;Authorization&quot;: &quot;Bearer REPLACE_API_KEY&quot;,
+  &quot;Content-Type&quot;: &quot;application/json&quot;
+};
+headers.Authorization = &quot;Bearer &quot; + apiKey;
+const body = {
+  &quot;model&quot;: &quot;deepseek-v4-pro&quot;,
+  &quot;input&quot;: &quot;列出三条产品发布检查项&quot;,
+  &quot;stream&quot;: false
+};
+const response = await fetch(&quot;https://api.richbest.cn&quot; + endpoint, {
+  method: &quot;POST&quot;, headers,
+  body: JSON.stringify(body),
+});
+if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+console.log(await response.json());</code></pre><pre tabindex="0" data-language="python" hidden><code>import json
+import os
+import urllib.request
+endpoint = &quot;/v1/responses&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
+headers = json.loads(&quot;{\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;,\&quot;Content-Type\&quot;:\&quot;application/json\&quot;}&quot;)
+headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
+payload = json.loads(&quot;{\&quot;model\&quot;:\&quot;deepseek-v4-pro\&quot;,\&quot;input\&quot;:\&quot;列出三条产品发布检查项\&quot;,\&quot;stream\&quot;:false}&quot;)
+data = json.dumps(payload, ensure_ascii=False).encode(&quot;utf-8&quot;)
+request = urllib.request.Request(
+    &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;POST&quot;
+)
+with urllib.request.urlopen(request, timeout=1900) as response:
+    print(json.loads(response.read()))</code></pre></div>
+<h2 id="model-deepseek-v4-pro-deepseek--输入限制">输入限制</h2>
+<p>该模型当前不接受图片输入；需要识图时选择 /v1/models 中 imageInput=true 的模型。</p>
+<h2 id="model-deepseek-v4-pro-deepseek--返回结果">返回结果</h2>
+<div class="code-block"><div class="code-head"><span>json</span><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0"><code>{
+  &quot;id&quot;: &quot;chatcmpl_example&quot;,
+  &quot;object&quot;: &quot;chat.completion&quot;,
+  &quot;model&quot;: &quot;deepseek-v4-pro&quot;,
+  &quot;choices&quot;: [
+    {
+      &quot;index&quot;: 0,
+      &quot;message&quot;: {
+        &quot;role&quot;: &quot;assistant&quot;,
+        &quot;content&quot;: &quot;你好。&quot;
+      },
+      &quot;finish_reason&quot;: &quot;stop&quot;
+    }
+  ],
+  &quot;usage&quot;: {
+    &quot;prompt_tokens&quot;: 8,
+    &quot;completion_tokens&quot;: 3,
+    &quot;total_tokens&quot;: 11
+  }
+}</code></pre></div>
+<p>以上内容与用量为结构示例，不是价格或实际计费承诺。Responses 从 output 中读取文本；字段区别见<a href="#text--读取结果">读取结果</a>。</p>
+<h2 id="model-deepseek-v4-pro-deepseek--查询模型价格">查询模型价格</h2>
 <div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/v1/pricing?model=deepseek-v4-pro&quot; \
   -H &quot;Authorization: Bearer $API_KEY&quot;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
 const endpoint = &quot;/v1/pricing?model=deepseek-v4-pro&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
