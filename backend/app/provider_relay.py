@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import time
 import uuid
 from dataclasses import dataclass
@@ -339,6 +340,16 @@ class ProviderRelay:
             message += "；上游可能仍在执行，请勿更换幂等键重新提交，费用需核对"
         return ApiError(message, status, code, details={
             "phase": phase, "outcomeUnknown": uncertain, "automaticRetry": False,
+        })
+
+    @staticmethod
+    def _ssl_error(*, submitted: bool) -> ApiError:
+        message = "供应商 TLS 安全连接失败"
+        if submitted:
+            message += "；上游可能仍在执行，请勿更换幂等键重新提交，费用需核对"
+        return ApiError(message, 502, "provider_tls_error", details={
+            "phase": "unknown" if submitted else "connect",
+            "outcomeUnknown": submitted, "automaticRetry": False,
         })
 
     async def aclose(self) -> None:
@@ -962,6 +973,8 @@ class ProviderRelay:
                 )
         except httpx.RequestError as error:
             raise self._transport_error(error, submitted=method == "POST") from error
+        except ssl.SSLError as error:
+            raise self._ssl_error(submitted=submitted) from error
         try:
             data = response.json()
         except ValueError:
@@ -1582,10 +1595,13 @@ class ProviderRelay:
         upstream_payload = dict(payload)
         upstream_payload["model"] = route.upstream_model
         upstream_payload["stream"] = True
-        client = httpx.AsyncClient(
-            timeout=self._model_timeout(stream=True),
-            transport=self.transport,
-        )
+        try:
+            client = httpx.AsyncClient(
+                timeout=self._model_timeout(stream=True),
+                transport=self.transport,
+            )
+        except ssl.SSLError as error:
+            raise self._ssl_error(submitted=False) from error
         provider_request_id: str | None = None
         usage: dict[str, Any] = {}
         request_id = f"req_{uuid.uuid4().hex}"
@@ -1661,6 +1677,8 @@ class ProviderRelay:
                     raise ApiError("Vega-VL流式响应未完成，请核对结果，勿盲目重试", 502, "provider_stream_incomplete")
         except httpx.RequestError as error:
             raise self._transport_error(error, submitted=True) from error
+        except ssl.SSLError as error:
+            raise self._ssl_error(submitted=True) from error
         finally:
             await client.aclose()
             self._record_usage(

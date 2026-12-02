@@ -207,3 +207,61 @@ def test_all_model_operations_use_execution_or_metadata_policy(tmp_path):
                 relay.transport = httpx.MockTransport(handler)
                 await relay._request(replace(base,modality=modality),method,path,{})
         asyncio.run(exercise())
+
+
+def test_raw_ssl_error_after_submission_is_redacted_and_image_is_not_retried(tmp_path):
+    import ssl
+    calls = []
+    with relay_client(tmp_path) as client:
+        _, headers = setup_image(client)
+        def handler(request):
+            calls.append(request)
+            raise ssl.SSLError('sensitive test detail')
+        client.app.state.provider_relay.transport = httpx.MockTransport(handler)
+        first = client.post('/v1/images/generations', json=IMAGE, headers=headers)
+        assert first.status_code == 502
+        assert first.json()['error']['code'] == 'provider_tls_error'
+        assert first.json()['error']['details'] == {'phase':'unknown','outcomeUnknown':True,'automaticRetry':False}
+        assert 'sensitive test detail' not in first.text
+        second = client.post('/v1/images/generations', json=IMAGE, headers=headers)
+        assert second.status_code == 409 and len(calls) == 1
+        with client.app.state.database.connect() as connection:
+            assert tuple(connection.execute('SELECT status,total_tokens FROM inference_usage').fetchone()) == ('unknown',None)
+
+
+def test_raw_ssl_error_in_text_and_stream_is_structured(tmp_path):
+    import ssl
+    with relay_client(tmp_path) as client:
+        _, key, _ = provision(client, provider='volcengine_ark', alias='glm-5.2', upstream_model='ignored')
+        calls = []
+        def handler(request):
+            calls.append(request)
+            raise ssl.SSLError('sensitive test detail')
+        client.app.state.provider_relay.transport = httpx.MockTransport(handler)
+        headers = {'Authorization':'Bearer '+key}
+        body = {'model':'glm-5.2','messages':[{'role':'user','content':'hi'}]}
+        result = client.post('/v1/chat/completions', json=body, headers=headers)
+        assert result.status_code == 502
+        assert result.json()['error']['code'] == 'provider_tls_error'
+        stream = client.post('/v1/chat/completions', json={**body,'stream':True}, headers=headers)
+        assert stream.status_code == 200 and 'provider_tls_error' in stream.text
+        assert 'sensitive test detail' not in result.text + stream.text
+        assert len(calls) == 2
+
+
+def test_ssl_error_during_client_creation_is_not_submitted(tmp_path, monkeypatch):
+    import ssl
+    with relay_client(tmp_path) as client:
+        _, key, _ = provision(client, provider='volcengine_ark', alias='glm-5.2', upstream_model='ignored')
+        def fail_client(*args, **kwargs):
+            raise ssl.SSLError('private certificate path')
+        monkeypatch.setattr(httpx, 'AsyncClient', fail_client)
+        body = {'model':'glm-5.2','messages':[{'role':'user','content':'hi'}]}
+        headers = {'Authorization':'Bearer '+key}
+        result = client.post('/v1/chat/completions', json=body, headers=headers)
+        assert result.status_code == 502
+        assert result.json()['error']['details'] == {'phase':'connect','outcomeUnknown':False,'automaticRetry':False}
+        assert 'private certificate path' not in result.text
+        stream = client.post('/v1/chat/completions', json={**body,'stream':True}, headers=headers)
+        assert stream.status_code == 200 and 'provider_tls_error' in stream.text
+        assert 'private certificate path' not in stream.text

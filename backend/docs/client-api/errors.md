@@ -149,9 +149,10 @@ curl --connect-timeout 10 --max-time 1900 "$BASE_URL/v1/images/generations" \
 | `504 provider_connect_timeout` | 未能及时连接供应商，不等同于模型权限不足 |
 | `504 provider_response_timeout` | 响应或请求传输等待超时；检查 `error.details.outcomeUnknown`，为 `true` 时上游可能仍在执行 |
 | `502 provider_unreachable` | 连接或响应传输故障；同样检查结果是否未知，不能自动重放 |
+| `502 provider_tls_error` | TLS 安全连接失败；检查 `outcomeUnknown`，为 `true` 时需先核对上游结果，不能自动重放 |
 | `503 model_capacity_exceeded` | 中转站生图并发已满，本次尚未调用供应商，可按 `Retry-After` 使用原幂等键稍后重试 |
 
-`/v1/*` 错误的 `error.details` 可包含 `phase`（connect/read/write/pool）、`outcomeUnknown` 和 `automaticRetry=false`，不会包含供应商 Key。视频兼容接口的同类错误详情直接位于 `error` 内。网关断开时也可能返回非 JSON 的 502/504；此时按结果未知处理，保留原请求信息，不自动重试。
+`/v1/*` 错误的 `error.details` 可包含 `phase`（connect/read/write/pool/unknown）、`outcomeUnknown` 和 `automaticRetry=false`，不会包含供应商 Key。视频兼容接口的同类错误详情直接位于 `error` 内。网关断开时也可能返回非 JSON 的 502/504；此时按结果未知处理，保留原请求信息，不自动重试。
 
 ## 流式错误
 
