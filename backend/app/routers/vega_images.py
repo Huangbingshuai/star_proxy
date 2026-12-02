@@ -5,7 +5,7 @@ from fastapi import APIRouter, Body, Header, Request
 
 from ..security import PrincipalDependency
 from ..vega_image_relay import VegaImages
-from .openai_compat import _payload
+from .openai_compat import _payload, _check_image_rate
 
 router = APIRouter(prefix="/v1/images/tasks", tags=["Vega异步生图"])
 
@@ -15,9 +15,13 @@ async def create_image_task(request: Request, principal: PrincipalDependency,
                             raw: Annotated[dict[str, Any], Body()],
                             idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None):
     payload = _payload(raw)
-    return await VegaImages(request.app.state.provider_relay).create(principal, payload["model"], payload, idempotency_key)
+    alias = _check_image_rate(request, principal, payload["model"], payload, idempotency_key)
+    return await VegaImages(request.app.state.provider_relay).create(principal, alias, payload, idempotency_key)
 
 
 @router.get("/{task_id}")
 async def get_image_task(request: Request, principal: PrincipalDependency, task_id: str):
-    return await VegaImages(request.app.state.provider_relay).refresh(principal, task_id)
+    images = VegaImages(request.app.state.provider_relay)
+    task = images.local(principal, task_id)
+    request.app.state.model_rate.check(principal, task['model_alias'], 'query', existing_task=True)
+    return await images.refresh(principal, task_id)

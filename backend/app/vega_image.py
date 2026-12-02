@@ -1,4 +1,4 @@
-"""Vega image payloads and real-output billing; uses the shared Vega channel."""
+"""TokenHub Vega image payloads plus historical usage measurement."""
 from __future__ import annotations
 
 import base64
@@ -15,10 +15,10 @@ from .errors import ApiError
 
 VERSION = "2026-10-22"
 MODEL_CATALOG = tuple(
-    (f"vega-image-1.0-{tier}", f"Vega-Image 1.0 {tier.title()}", "vega", "image", "async_image", f"1.0-{tier}",
-     {"generations": True, "imageInput": True, "maxInputImages": 3 if tier == "lite" else 6,
-      "maxInputImageBytes": 10 * 1024 * 1024, "maxInlineImageBytes": 7 * 1024 * 1024,
-      "maxN": 1 if tier == "lite" else 4, "maxPromptCharacters": 2000,
+    (f"vega-image-1.0-{tier}", f"Vega-Image 1.0 {tier.title()}", "vega", "image", "async_image", f"wand-vega-image-{tier}",
+     {"generations": True, "imageInput": True, "maxInputImages": 10,
+      "maxInputImageBytes": 20 * 1024 * 1024, "maxInlineImageBytes": 0,
+      "maxN": 1, "maxPromptCharacters": 8192,
       "sizes": ["1K", "2K", "4K"], "asyncTasks": True, "billingMetric": "image", "billingUnit": 1,
       "inputFreeCount": 3 if tier == "pro" else None})
     for tier in ("lite", "flash", "pro")
@@ -96,87 +96,85 @@ def input_file(value: Any) -> tuple[dict[str, str], int]:
     invalid("参考图须为HTTP(S) URL或图片Data URL", "image_input_invalid")
 
 
-def submit_payload(route: Any, payload: dict[str, Any]) -> dict[str, Any]:
-    allowed = {"model", "prompt", "image", "n", "size", "aspect_ratio", "response_format", "watermark", "stream"}
+
+
+def tokenhub_submit_payload(route: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    allowed = {"model", "prompt", "image", "n", "size", "aspect_ratio", "response_format", "stream"}
     if set(payload) - allowed:
-        invalid("Vega-Image请求包含不支持的字段", "image_parameter_unsupported")
+        invalid("TokenHub Vega-Image请求包含未确认的字段", "image_parameter_unsupported")
     if payload.get("stream", False) is not False:
-        invalid("Vega-Image不支持图片流式返回", "image_stream_unsupported")
+        invalid("TokenHub Vega-Image不支持流式输出", "image_stream_unsupported")
     if payload.get("response_format", "url") != "url":
-        invalid("Vega-Image返回临时图片URL，仅支持response_format=url", "image_response_format_invalid")
-    prompt = payload.get("prompt", "")
-    if not isinstance(prompt, str) or len(prompt) > 2000:
-        invalid("Vega-Image提示词最多2000字符", "image_prompt_invalid")
+        invalid("TokenHub Vega-Image仅支持临时URL响应", "image_response_format_invalid")
+    prompt = payload.get("prompt")
+    if not isinstance(prompt, str) or len(prompt) > 8192 or not prompt.strip():
+        invalid("TokenHub Vega-Image要求非空prompt且最多8192字符", "image_prompt_invalid")
+    if "n" in payload and (type(payload["n"]) is not int or payload["n"] != 1):
+        invalid("TokenHub Vega-Image接口未提供批量张数参数", "image_count_unsupported")
     sources = payload.get("image", [])
     if isinstance(sources, str):
         sources = [sources]
-    if not isinstance(sources, list) or len(sources) > route.capabilities["maxInputImages"]:
-        invalid("参考图片数量超过当前模型上限", "image_input_count_invalid")
-    files, inline_bytes = [], 0
+    image_limit = min(10, int(route.capabilities.get("maxInputImages", 10)))
+    if not isinstance(sources, list) or len(sources) > image_limit:
+        invalid(f"TokenHub Vega-Image当前模型最多支持{image_limit}张参考图", "image_input_count_invalid")
+    image_parts = []
     for source in sources:
-        item, count = input_file(source)
-        files.append(item)
-        inline_bytes += count
-    if inline_bytes > 7 * 1024 * 1024:
-        invalid("所有内联参考图总大小不能超过7 MiB", "image_input_too_large")
-    if not prompt.strip() and not files:
-        invalid("至少提供提示词或参考图片", "image_prompt_invalid")
-    count = payload.get("n", 1)
-    if type(count) is not int or not 1 <= count <= route.capabilities["maxN"]:
-        invalid("生成张数超过当前模型或系统上限", "image_count_unsupported")
-    resolution, ratio = output_size(payload.get("size", "1K"), payload.get("aspect_ratio"))
-    output = {"StorageMode": "Temporary", "Resolution": resolution, "AspectRatio": ratio}
-    if route.upstream_model != "1.0-lite":
-        output["OutputImageCount"] = count
-    if "watermark" in payload:
-        if type(payload["watermark"]) is not bool:
-            invalid("watermark须为布尔值")
-        output["LogoAdd"] = "Enabled" if payload["watermark"] else "Disabled"
-    return {"ModelName": "wand-vega-image", "ModelVersion": route.upstream_model, "Prompt": prompt,
-            "FileInfos": files, "OutputConfig": output,
-            "InputRegion": "Mainland" if route.channel_config["site"] == "domestic" else "Oversea"}
+        item, _ = input_file(source)
+        if item["Type"] != "Url":
+            invalid("TokenHub参考图只接受HTTP(S) URL，不支持Data URL", "image_input_invalid")
+        image_parts.append({"type": "input_image", "image_url": item["Url"]})
+    size = payload.get("size", "1K")
+    ratio = payload.get("aspect_ratio")
+    resolution, ratio = output_size(size, ratio)
+    all_presets = {value for tiers in PRESETS.values() for group in tiers for value in group}
+    # 1080P is a legacy size alias; TokenHub accepts the matching 1K preset.
+    tier = "1K" if resolution == "1080P" else resolution
+    pixel_size = size if size in all_presets else PRESETS[ratio][{"1K": 0, "2K": 1, "4K": 2}[tier]][0]
+    body: dict[str, Any] = {"model": route.upstream_model, "prompt": prompt, "size": pixel_size}
+    if image_parts:
+        body["input"] = [{"content": image_parts}]
+    return body
 
 
-def task_result(data: dict[str, Any]) -> dict[str, Any]:
-    task = data.get("AigcImageTask")
-    if not isinstance(task, dict):
-        raise ApiError("Vega未返回生图任务详情", 502, "provider_response_invalid")
-    if task.get("Status", data.get("Status")) != "FINISH":
-        return {"status": "running", "data": [], "progress": task.get("Progress", 0)}
-    if type(task.get("ErrCode")) is not int or task["ErrCode"] != 0 or task.get("ErrCodeExt"):
-        return {"status": "failed", "data": [], "error_code": str(task.get("ErrCodeExt") or "provider_task_failed"),
-                "error": str(task.get("Message") or "Vega生图任务失败")[:500]}
-    output = task.get("Output")
-    files = output.get("FileInfos") if isinstance(output, dict) else None
-    if not isinstance(files, list) or not files:
-        raise ApiError("Vega生图任务完成但缺少输出图片", 502, "provider_response_invalid")
+
+
+def tokenhub_task_result(data: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise ApiError("TokenHub未返回生图任务详情", 502, "provider_response_invalid")
+    status_map = {"queued": "queued", "in_progress": "running", "completed": "succeeded",
+                  "failed": "failed", "cancelled": "canceled", "incomplete": "failed"}
+    upstream_status = str(data.get("status") or "").lower()
+    if upstream_status not in status_map:
+        raise ApiError("TokenHub返回未知生图任务状态", 502, "provider_response_invalid")
+    status = status_map[upstream_status]
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    if status != "succeeded":
+        error = data.get("error") if isinstance(data.get("error"), dict) else {}
+        return {"status": status, "data": [], "progress": 100 if status in {"failed", "canceled"} else 0,
+                "usage": usage, "error_code": str(error.get("code") or "provider_task_failed") if status in {"failed", "canceled"} else None,
+                "error": str(error.get("message") or "TokenHub生图任务失败")[:500] if status == "failed" else None}
+    rows = data.get("data")
+    if not isinstance(rows, list) or not rows:
+        raise ApiError("TokenHub生图任务成功但没有图片结果", 502, "provider_response_invalid")
     images = []
-    for item in files:
-        if not isinstance(item, dict) or not isinstance(item.get("FileUrl"), str):
-            raise ApiError("Vega返回了无效图片结果", 502, "provider_response_invalid")
+    for row in rows:
+        url = row.get("url") if isinstance(row, dict) else None
         try:
-            url = urlsplit(item["FileUrl"])
-            if url.scheme not in ("https", "http") or not url.hostname or url.username or url.password:
-                raise ValueError()
+            parsed = urlsplit(url) if isinstance(url, str) else None
+            if parsed is None or parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+                raise ValueError
         except ValueError as error:
-            raise ApiError("Vega返回了无效图片地址", 502, "provider_response_invalid") from error
-        image = {"url": item["FileUrl"]}
-        if isinstance(item.get("ExpireTime"), str):
-            image["expires_at"] = item["ExpireTime"]
-        meta = item.get("MetaData")
-        if isinstance(meta, dict) and all(type(meta.get(k)) is int and meta[k] > 0 for k in ("Width", "Height")):
-            image["size"] = f"{meta['Width']}x{meta['Height']}"
-        images.append(image)
-    confirmed = task.get("Input")
-    inputs = confirmed.get("FileInfos") if isinstance(confirmed, dict) else None
-    return {"status": "succeeded", "data": images, "progress": 100,
-            "input_count": len(inputs) if isinstance(inputs, list) else None}
+            raise ApiError("TokenHub返回无效图片URL", 502, "provider_response_invalid") from error
+        images.append({"url": url})
+    return {"status": "succeeded", "data": images, "input_count": None, "progress": 100, "usage": usage}
 
 
 def measurements(row: dict[str, Any]):
     billing = json.loads(row.get("billing_metadata_json") or "{}")
     metadata = json.loads(row.get("metadata_json") or "{}")
     site = billing.get("vegaSite")
+    if billing.get("providerTransport") == "tokenhub":
+        site = "domestic"
     if site not in ("domestic", "international"):
         return None, "usage_dimension_unknown"
     count = row.get("generated_images")

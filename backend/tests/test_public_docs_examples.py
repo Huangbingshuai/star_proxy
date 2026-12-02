@@ -49,6 +49,12 @@ def mock_provider(provider, calls):
         calls.append(request)
         path = request.url.path
         body = json.loads(request.content) if request.content else {}
+        if provider == "vega" and path.startswith("/v1/wand/vega-"):
+            if request.method == "POST":
+                return httpx.Response(200, json={"id": "mock-tokenhub-task", "task_id": "mock-tokenhub-task"})
+            if "/vega-images/" in path:
+                return httpx.Response(200, json={"status": "completed", "data": [{"url": "https://example.com/image.png"}], "usage": {"total_tokens": 10}})
+            return httpx.Response(200, json={"status": "succeeded", "content": {"video_url": "https://example.com/video.mp4"}})
         if provider == "vega" and request.headers.get("X-TC-Action"):
             if request.headers["X-TC-Action"] == "CreateAigcImageTask":
                 return httpx.Response(200, json={"Response": {"TaskId": "mock-image", "RequestId": "mock-request"}})
@@ -252,7 +258,8 @@ def test_generated_python_examples_execute_offline(monkeypatch):
 def test_supplier_documentation_capabilities_match_effective_backend_catalogue():
     source = "import {supplierCatalog} from './tools/client-docs/build.mjs'; console.log(JSON.stringify(supplierCatalog));"
     variants = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", source], cwd=DOCUMENT.parents[1]))
-    assert len(variants) == 61
+    assert {(variant["id"], variant["provider"]) for variant in variants} == set(CASES)
+    assert all(variant["provider"] != "maxmodel" for variant in variants)
     catalog = {row[0]: row for row in BUILTIN_MODEL_CATALOG}
     for variant in variants:
         assert variant["provider"] in _model_providers(variant["id"], catalog[variant["id"]][2])
