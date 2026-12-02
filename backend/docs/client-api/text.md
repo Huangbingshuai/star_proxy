@@ -13,7 +13,7 @@ POST /v1/responses
 
 ## Chat Completions
 
-Vega-VL仅支持Chat Completions，`thinking_enabled / reasoning_split` 仅适用于Vega-VL。其Pro型号必须输入媒体，字段白名单和媒体格式以 [Vega图片与多模态理解](vega-image-vl.md) 为准，不支持下述通用字段的全部选项。
+Vega-VL模型已停止新请求；历史调用记录保留。当前腾讯视觉/生图仅开放TokenHub Vega-Image，参数见 [TokenHub Vega图片](vega-image-vl.md)。
 
 `POST /v1/chat/completions`
 

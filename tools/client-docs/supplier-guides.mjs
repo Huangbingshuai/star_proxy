@@ -1,8 +1,8 @@
 // Public, request-relevant channel differences only. Contract tests compare
 // these capabilities with the backend's effective per-channel catalogue.
 export const supplierLabels = {
-  vega: 'Vega（腾讯云点播）',
-  volcengine_ark: '火山引擎', deepseek: 'DeepSeek 官方', byteplus_modelark: 'BytePlus', maxmodel: 'MaxModel', modeltop: 'ModelTop',
+  vega: 'Vega（腾讯云 TokenHub）',
+  volcengine_ark: '火山引擎', deepseek: 'DeepSeek 官方', byteplus_modelark: 'BytePlus', modeltop: 'ModelTop',
   volcengine_speech: '豆包语音', aliyun_bailian: '阿里百炼', minimax: 'MiniMax',
 };
 export const supplierGroups = [
@@ -28,7 +28,7 @@ export const supplierPageId = model => 'model-' + model.id + (model.primary ? ''
 export function primarySupplier(model) {
   if (model.id.startsWith('vega-') || model.id.startsWith('wand-vega-vl-')) return 'vega';
   if (model.id.startsWith('gpt-image-2.5') || model.id.endsWith('-filter-off')) return 'modeltop';
-  if (model.id === 'gpt-image-2') return 'maxmodel';
+  if (model.id === 'gpt-image-2') return 'modeltop';
   if (model.id.startsWith('dreamina-') || model.id.startsWith('dola-')) return 'byteplus_modelark';
   if (model.id.startsWith('wan')) return 'aliyun_bailian';
   if (model.id.startsWith('minimax')) return 'minimax';
@@ -53,8 +53,7 @@ export function supplierModels(model) {
     { ...model, primary: false, provider: 'deepseek', supplierLabel: 'DeepSeek 官方', capabilities: { chat: true, responses: true, stream: true, imageInput: false } },
   ]);
   if (model.id === 'gpt-image-2') return withGroup([
-    { ...model, summary: '同步文生图；单次 1 张结果', primary: true, provider: 'maxmodel', supplierLabel: 'MaxModel' },
-    { ...model, summary: '同步文生图；最多 10 张，原生返回 Base64', primary: false, provider: 'modeltop', supplierLabel: 'ModelTop', capabilities: {
+    { ...model, summary: '同步文生图；最多 10 张，原生返回 Base64', primary: true, provider: 'modeltop', supplierLabel: 'ModelTop', capabilities: {
       generations: true, maxN: 10, billingMetric: 'image_tokens', billingUnit: 1000000,
       imageTokenBilling: true, qualityLevels: ['auto', 'low', 'medium', 'high'],
       customSizes: false, outputFormat: false,
@@ -64,7 +63,9 @@ export function supplierModels(model) {
     { ...model, primary: true, provider: 'byteplus_modelark', supplierLabel: 'BytePlus' },
     { ...model, primary: false, provider: 'modeltop', supplierLabel: 'ModelTop', capabilities: {
       ...model.capabilities, seed: true, returnLastFrame: true, cancelSupported: false,
-      resolutions: model.id === 'dreamina-seedance-2.0' ? [...model.capabilities.resolutions, '4k'] : model.capabilities.resolutions,
+      resolutions: model.id === 'dreamina-seedance-2.5'
+        ? model.capabilities.resolutions.filter(value => value !== '4k')
+        : model.capabilities.resolutions,
       // This adapter doesn't accept output_format, including on 2.5.
       outputFormats: undefined,
     } },

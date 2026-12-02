@@ -10,9 +10,9 @@
 
 国内 `doubao-seedance-2.5` 新增 [Draft 样片转成片](docs/client-api/videos.md#seedance-25-draft样片转成片)：通过同一创建接口先生成 480p 样片，选定后引用本站样片 ID 生成 1080p 成片；两次调用分别记录真实 Token 用量。是否已开通以 `/v1/models` 的 `draft` 能力为准，BytePlus、ModelTop 和 Vega 不自动支持此流程。
 
-新增[Vega视频与素材](docs/client-api/vega.md)：5个视频版本统一使用本站视频创建/查询接口；[Vega素材与活体接口](docs/client-api/vega-materials.md)提供10个独立操作的参数和示例，位于“腾讯 → 素材接口”，使用 `POST /v1/vega/{action}`。Vega与火山素材ID不能混用；调用方始终只使用业务Key。
+腾讯云 TokenHub 当前仅支持 Vega Video Lite 和三款 Vega-Image，见 [TokenHub Vega视频](docs/client-api/vega.md) 与 [TokenHub Vega图片](docs/client-api/vega-image-vl.md)。其余四款Vega视频及三款Vega-VL已停止新请求。云点播渠道、TC3 适配及 `/v1/vega/{action}` 素材/活体接口已退役；旧路径经业务 Key 鉴权后返回 HTTP 410 `legacy_vod_retired`，不会调用云点播或 TokenHub。切换前任务、资源和计量仍保留原归属。
 
-新增[Vega-Image 与 Vega-VL](docs/client-api/vega-image-vl.md)：各3个型号，共用同一个Vega渠道。图片支持异步任务及同步兼容入口，VL支持多模态Chat JSON/SSE；不支持VL Responses。
+Vega-Image 使用 TokenHub API Key，支持异步任务及同步兼容入口；输出URL为12小时临时地址。TokenHub没有确认视频计费秒数，系统不按请求时长估算。
 
 ## 快速开始
 
@@ -63,7 +63,7 @@ curl "$BASE_URL/v1/chat/completions" \
 
 ## 按模型查阅
 
-左侧按模型厂商展示模型；同一模型不同渠道的参数和能力可能不同。实际接入类型以 `/v1/models` 和 `/v1/pricing` 的 `provider` 为准，`/v1/models` 的 `manufacturer` 表示模型厂商。销售价按模型和账期统一配置，切换渠道不改变单价；项目折扣另行应用。管理员可为项目模型配置多个渠道和权重；当前仅主渠道处理新请求，权重不参与分配，主渠道不可用时不会自动切换。所有模型仍通过星辰平台业务 Key 调用。
+左侧按模型厂商展示模型；同一模型不同渠道的参数和能力可能不同。实际接入类型以 `/v1/models` 的 `providers` 为准，`/v1/models` 的 `manufacturer` 表示模型厂商。销售价按模型和账期统一配置，切换渠道不改变单价；项目折扣另行应用。管理员可为项目模型配置多个渠道和权重；每个请求只在能力兼容且可用的渠道中按相对权重随机选择，选中后失败不自动切换。所有模型仍通过星辰平台业务 Key 调用。
 
 | 模型系列 | 接口文档 |
 |---|---|
@@ -76,7 +76,7 @@ curl "$BASE_URL/v1/chat/completions" \
 | Wan / MiniMax 视频 | [wan3.0-video](docs/client-api/model-reference.md#wan30-video) · [minimax-h3](docs/client-api/model-reference.md#minimax-h3) |
 | 向量 | [doubao-embedding-vision](docs/client-api/model-reference.md#doubao-embedding-vision) |
 | 语音与音频 | [语音合成](docs/client-api/model-reference.md#doubao-seed-tts-20) · [录音识别](docs/client-api/model-reference.md#doubao-seedasr-20) · [音频生成](docs/client-api/model-reference.md#doubao-seed-audio-10) |
-| Vega 图片 / 多模态理解 | [Vega-Image / Vega-VL 参数和限制](docs/client-api/vega-image-vl.md) · [Vega 视频](docs/client-api/vega.md) |
+| 腾讯云 TokenHub Vega模型 | [Vega-Image 参数](docs/client-api/vega-image-vl.md) · [Vega Video Lite](docs/client-api/vega.md) |
 
 [查看全部模型的独立接口参考](docs/client-api/model-reference.md) · [查询可用模型与价格](docs/client-api/models.md)
 
@@ -85,14 +85,14 @@ curl "$BASE_URL/v1/chat/completions" \
 素材按供应商分别查阅，均使用星辰平台业务 Key，不能跨供应商混用资源ID：
 
 - [火山素材](docs/client-api/assets.md)：位于“字节跳动 → 素材接口”，原有11项操作不变。上传与登记分两步，素材状态为 `Active` 后才可用于任务。
-- [Vega素材与活体](docs/client-api/vega-materials.md)：位于“腾讯 → 素材接口”，包含登记、任务查询、素材/组管理及真人活体10项操作；仅支持视频Pro系列，素材任务完成且ErrCode=0后才可引用。
+- 云点播素材与活体写操作已停用；迁移前资源和任务记录保留原渠道归属。
 
 | 操作 | 文档 |
 |---|---|
 | 上传图片、视频、音频 | [上传文件](docs/client-api/assets.md#上传本地素材) |
 | 火山素材组管理 | [创建](docs/client-api/assets.md#创建素材组) · [列表](docs/client-api/assets.md#查询素材组列表) · [详情](docs/client-api/assets.md#查询单个素材组) · [修改](docs/client-api/assets.md#修改素材组) · [删除](docs/client-api/assets.md#删除素材组) |
 | 火山素材管理 | [登记](docs/client-api/assets.md#登记素材) · [列表](docs/client-api/assets.md#查询素材列表) · [状态](docs/client-api/assets.md#查询单个素材) · [修改名称](docs/client-api/assets.md#修改素材名称) · [删除](docs/client-api/assets.md#删除素材) |
-| Vega素材及真人认证 | [逐项参数与示例](docs/client-api/vega-materials.md#素材流程与接口概览) |
+| TokenHub视频及图片任务 | [Vega Video Lite](docs/client-api/vega.md) · [Vega-Image](docs/client-api/vega-image-vl.md) |
 | 流程与媒体限制 | [素材规格及处理流程](docs/client-api/assets.md#素材接口概览) |
 
 ## 接口总览
@@ -130,21 +130,12 @@ curl "$BASE_URL/v1/chat/completions" \
 | `POST` | `/api/v3/contents/generations/tasks` | 创建统一异步视频任务 |
 | `GET` | `/api/v3/contents/generations/tasks/{taskId}` | 查询异步视频任务 |
 | `DELETE` | `/api/v3/contents/generations/tasks/{taskId}` | 取消支持取消的视频任务 |
-| `POST` | `/v1/vega/CreateAigcMaterial` | Vega登记素材 |
-| `POST` | `/v1/vega/DescribeTaskDetail` | 查询Vega素材登记任务 |
-| `POST` | `/v1/vega/DescribeAigcMaterial` | 查询Vega素材详情 |
-| `POST` | `/v1/vega/DescribeAigcMaterialList` | 查询Vega素材列表 |
-| `POST` | `/v1/vega/ModifyAigcMaterial` | 修改Vega素材名称 |
-| `POST` | `/v1/vega/DeleteAigcMaterial` | 删除Vega素材或素材组 |
-| `POST` | `/v1/vega/DescribeAigcMaterialGroup` | 查询Vega素材组详情 |
-| `POST` | `/v1/vega/ModifyAigcMaterialGroup` | 修改Vega素材组 |
-| `POST` | `/v1/vega/CreateAigcLivenessValidate` | 发起Vega真人活体认证 |
-| `POST` | `/v1/vega/DescribeAigcLivenessValidateResult` | 查询Vega真人活体结果 |
+云点播VOD素材/活体路由已停用新请求；切换前任务与资源保留原归属。旧素材任务仅可按其原任务凭证路径查询。
 
 ## 调用前必须知道
 
 - 模型授权按项目管理，但图片幂等、视频和录音识别任务访问按业务 Key 隔离。同项目另一枚 Key 也不能查询原 Key 的任务。
-- 同名模型可绑定不同渠道，实际能力由主渠道决定；平台销售价按模型统一配置。请求不能指定供应商、渠道、Base URL、项目或真实上游模型 ID。缺失真实用量或销售价时该用量待核算，不代表免费。
+- 同名模型可绑定不同渠道，实际能力由本次请求选中的兼容渠道决定；平台销售价按模型统一配置。请求不能指定供应商、渠道、Base URL、项目或真实上游模型 ID。缺失真实用量或销售价时该用量待核算，不代表免费。
 - 文本支持流式；图片支持同步 JSON，Vega另提供异步创建/查询。异步图片及视频创建成功只返回任务 ID，必须轮询至 `succeeded`。
 - 图片、视频创建应提前保存 `Idempotency-Key` 和原始请求。超时或断线不代表没有生成、没有扣费；不要换键或开启 SDK 自动重试。
 - 长耗时生成不能套用 30 秒总超时，见[等待时间与断线恢复](docs/client-api/errors.md#等待时间)。媒体 URL 可能过期，成功后及时保存。

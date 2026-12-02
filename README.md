@@ -85,7 +85,7 @@
 | 模块 | 能力 | 边界 |
 |---|---|---|
 | 客户与Key | 火山ProjectName校验、项目隔离、多Key、启停和子额度 | Bearer Key与管理员Session不能互相替代 |
-| 模型中转 | 火山方舟、DeepSeek 官方、BytePlus ModelArk、豆包语音、阿里百炼、MiniMax、MaxModel、ModelTop等适配 | 默认关闭；未绑定可用渠道的模型不可调用 |
+| 模型中转 | 火山方舟、DeepSeek 官方、BytePlus ModelArk、豆包语音、阿里百炼、MiniMax、ModelTop等适配 | 默认关闭；未绑定可用渠道的模型不可调用 |
 | 多模态API | Chat、Responses、图片、异步视频、向量、语音合成/识别和音频生成 | 按模型能力选接口，不是全模型全协议兼容 |
 | 素材 | 图片/视频/音频、URL登记、素材组、TOS中转及清理 | 上传与登记分两步，assetId不代表已可用 |
 | 风控 | QPM、写并发、每日上传量、素材数、存储及项目/Key额度 | 查询QPM超量告警，写QPM可拒绝；空额度默认不限额 |
@@ -96,7 +96,7 @@
 
 模型厂商和渠道接入类型分别展示。管理接口见 [项目模型渠道组](backend/ADMIN_MODEL_CHANNELS.md)。
 
-- 同一项目模型可配置多个兼容渠道和权重；当前仅主渠道处理新请求，权重不参与分流，也不自动故障切换。
+- 同一项目模型可配置多个兼容渠道和权重；每个请求仅在可用且能力兼容的渠道中按相对权重随机选择，选中后不自动故障切换。
 - 销售价按模型、计量维度和生效账期设置，项目折扣另行应用；官方渠道价格仅供参考。旧价目存在多套候选时需由管理员选择，确认前用量待核算。
 - 账单只使用上游实际返回或系统可靠记录的用量；缺失时进入待核算。普通管理员可在账单详情填写真实用量及依据，并以当前密码确认；已确认账单不修改。
 - 凭证使用独立主密钥加密；客户不能覆盖供应商、渠道、Base URL、项目或真实上游模型ID。
@@ -161,6 +161,8 @@ uv sync --extra test
 | `VOLCENGINE_ACCESS_KEY / VOLCENGINE_SECRET_KEY` | 素材和真实项目校验，仅服务端使用 |
 | `TOS_*` | 文件中转 |
 | `MULTI_PROVIDER_ENABLED` | 模型中转开关，默认false |
+| `MODEL_CHANNEL_FAILURE_THRESHOLD` | 项目模型渠道连续故障阈值，默认 3，范围 1～100 |
+| `MODEL_CHANNEL_COOLDOWN_SECONDS` | 渠道故障冷却秒数，默认 60，范围 1～86400 |
 | `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` | 凭证独立主密钥；留空使用持久化密钥文件 |
 
 首次初始化唯一超级管理员，再启动服务：
@@ -189,7 +191,7 @@ npm run dev -- --host 127.0.0.1 --port 3001
 1. 在火山创建客户项目，取得真实ProjectName，并开通对应上游权限。
 2. 普通管理员在本系统创建项目，服务端校验该火山项目确实存在。
 3. 超级管理员进入“供应商渠道”，为该客户录入上游凭证。
-4. 普通管理员在“项目模型”配置渠道组、指定主渠道并启用模型，设置约定额度和可选计费规则。
+4. 普通管理员在“项目模型”配置渠道组及权重并启用模型，设置约定额度和可选计费规则。
 5. 生成并安全交付业务Key、API地址和接口文档。项目下现有有效Key共享已开通模型权限。
 6. 客户先查询模型再调用；真实生成会消耗上游额度，必须经过授权。
 
@@ -299,17 +301,15 @@ uv run --extra test pytest --cov=app --cov-branch --cov-report=term-missing --co
 
 ### Vega 统一渠道
 
-同一个 `vega` 渠道支持5个Vega视频版本、3个 `vega-image-1.0-{lite,flash,pro}` 图片型号，以及3个 `wand-vega-vl-1.0-{lite,flash,pro}` 多模态理解型号。视频/图片使用腾讯云VOD的TC3签名，VL使用同渠道加密保存的API Token，不创建额外的VL供应商。
+同一个腾讯云 TokenHub 渠道使用 API Key，支持 Vega Video Lite、三款 Vega-Image，以及已映射的 DeepSeek、GLM 和 Seedream 模型。其余四款视频与三款Vega-VL停止新请求；切换前任务、资源及账单保留原渠道归属；未完成的云点播任务不再查询，返回410。TokenHub图片和视频结果为12小时临时URL。
 
-- `.env` 无Vega专属新增项；只需现有 `MULTI_PROVIDER_ENABLED=true`。超级管理员在“供应商渠道”选择Vega，填写国内/国际站、SubAppId、视频/图片的SecretId与SecretKey，以及VL的API Token；按需填写，轮换留空项保留原值。不要重新生成已有的 `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` 或 `provider_credentials.key`。
-- 普通管理员为项目选择Vega渠道并启用模型，客户使用原业务Key即可。视频复用本站 `/api/v3/contents/generations/tasks`；图片推荐 `/v1/images/tasks` 创建和查询，也支持 `/v1/images/generations` 同步兼容；VL使用 `/v1/chat/completions`。视频Pro素材/活体接口为 `/v1/vega/{action}`，按项目、Key、渠道隔离，不能引用火山素材ID。
-- 图片Lite单次1张，Flash/Pro最多4张，以实际返回张数结算；视频Pro系列当前仅开放已验证的mp4输出，具体格式通过模型`outputFormats`查询。不支持的张数或格式在本站返回422，避免提交后才被供应商拒绝。
-- 现有国内站和国际站刊例价作为参考保留；存在多套候选时管理员先选择模型统一销售价，未启用项目不会自动计费。销售价可按实际秒数、成功图片数或真实 Token 等指标设置；缺失用量或价格进入待核算。
-- 概览Token优先采用供应商总量；未返回总量时汇总已有的真实输入/输出分项，并提示未返回完整Token的调用。完全未知时显示“—”，不将未知值当零、不按秒数估算；历史用量无需回填。素材组名最多64字符，首次自动建组使用短名称，不覆盖已有组名。
-- 素材/活体创建失败会保存错误和结果是否未知，同一幂等键不重复调用供应商；重启时，无上游ID的残留创建转为待核对，不继续假排队，也不推断供应商一定未创建。
-- 腾讯云需先开通VOD并申请模型权限，默认通常仅1路并发；渠道“测试”不会自动发起付费生成。真实调用验收需单独授权。素材/活体及供应商存储收费不属于视频自动账单。
+- `.env` 无 Vega 专属新增项；启用现有 `MULTI_PROVIDER_ENABLED=true` 后，超级管理员在“供应商渠道”选择 Vega 并填写 TokenHub API Key。不要重新生成已有的 `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` 或 `provider_credentials.key`。
+- 普通管理员为项目选择 Vega 渠道并启用模型，客户使用业务 Key。视频使用 `/api/v3/contents/generations/tasks`；图片推荐 `/v1/images/tasks` 创建和查询，也支持 `/v1/images/generations` 同步兼容。腾讯云点播渠道及其素材/活体接口已移除；旧路径返回410。
+- 图片按实际返回张数计量；未返回计费所需用量时进入待核算。TokenHub 供应商成本不沿用旧云点播价格，已配置的客户销售价保留。
+- 概览 Token 优先采用供应商总量；未返回总量时汇总已有的真实输入/输出分项，并提示未返回完整 Token 的调用。完全未知时显示“—”，不将未知值当零、不按秒数估算。
+- 腾讯云 TokenHub 渠道使用 API Key；可用模型及参数限制见渠道接入说明。渠道“测试”不会自动发起付费生成。TokenHub视频计费秒数尚未核实，系统不按请求时长估算；云点播请求入口已移除，旧路径统一返回410。
 
-客户参数和示例见 [Vega视频与素材](backend/docs/client-api/vega.md)、[Vega图片与VL](backend/docs/client-api/vega-image-vl.md)，渠道配置、计量与本地验收见 [Vega接入说明](backend/VEGA_RELAY.md)。图片推荐异步任务，VL支持Chat JSON/SSE但不支持Responses；未配置销售价不按零元结算。
+客户参数和示例见 [TokenHub Vega视频](backend/docs/client-api/vega.md)、[TokenHub Vega图片](backend/docs/client-api/vega-image-vl.md)，渠道配置与历史数据边界见 [Vega接入说明](backend/VEGA_RELAY.md)。已配置的客户销售价保留；视频真实秒数及TokenHub供应商成本不作估算。
 
 | 我需要… | 文档 |
 |---|---|

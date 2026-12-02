@@ -4,7 +4,7 @@
 
 ## 创建图片
 
-Vega-Image另提供 `POST /v1/images/tasks` 和 `GET /v1/images/tasks/{taskId}` 异步入口；同步入口同样必须传幂等键。其提示词上限2000字符、参考图数量和 `aspect_ratio` 等专属参数见 [Vega图片与多模态理解](vega-image-vl.md)，不要直接套用Seedream的全部参数与限制。
+TokenHub Vega-Image另提供 `POST /v1/images/tasks` 和 `GET /v1/images/tasks/{taskId}` 异步入口；同步入口同样必须传幂等键。提示词最多8192字符、只接受HTTP(S)参考图URL、单次仅生成一张；参数见 [Vega-Image TokenHub说明](vega-image-vl.md)。输出URL有效期12小时。
 
 `POST /v1/images/generations`
 
@@ -83,11 +83,10 @@ Pro 的单图价按输出图实际像素分两档，Flash 和 Lite 按成功输�
 
 ## GPT Image 与渠道差异
 
-同一个 `gpt-image-2` 可绑定 MaxModel 或 ModelTop，由管理员为项目选择；请求中始终只填写标准别名。先查询 `/v1/models` 的能力，不要因为名称相同而假定支持同样的参数。
+`gpt-image-2` 使用 ModelTop 渠道，请求中只填写标准别名；先查询 `/v1/models` 的能力。
 
 | 渠道 | 模型 | 数量与输入 | 结果 |
 |---|---|---|---|
-| MaxModel | `gpt-image-2` | 当前单张，具体参数以能力为准 | 同步 JSON |
 | ModelTop | `gpt-image-2`、`gpt-image-2.5-flare`、`gpt-image-2.5-sunburst` | 最多 10 张；当前只开放文生图 | 同步 JSON，优先读取 `data[].b64_json` |
 
 ### ModelTop 请求参数

@@ -2,7 +2,7 @@
 
 仅普通管理员会话可调用；写操作必须通过同源 Cookie 和 CSRF 校验。渠道属于项目，由超级管理员管理凭证；本接口不返回凭证明文。
 
-`GET /api/internal/project/{projectName}/models` 返回每个模型的 `manufacturer`（模型厂商）、`provider`（当前接入类型）、`channels`（渠道成员）和 `version`。未配置模型的版本为 0。成员包括 `channelId`、名称、接入类型、状态、`weight` 和 `primary`。
+`GET /api/internal/project/{projectName}/models` 返回每个模型的 `manufacturer`（模型厂商）、`provider`（目录默认接入类型）、`channels`（渠道成员）和 `version`。未配置模型的版本为 0。成员包括 `channelId`、名称、接入类型、状态和 `weight`。
 
 每个模型的 `channelMetering` 按接入类型返回 `status`（`compatible`、`unknown` 或 `incompatible`）、`message` 和 `missingMetrics`，仅表示配置时的保守判断；实际请求缺少真实用量时仍会待核算。销售价格按模型统一设置，渠道官方价格只供参考。
 
@@ -15,12 +15,12 @@
   "version": 1,
   "enabled": true,
   "channels": [
-    {"channelId": "channel-id-a", "weight": 70, "primary": true},
-    {"channelId": "channel-id-b", "weight": 30, "primary": false}
+    {"channelId": "channel-id-a", "weight": 70},
+    {"channelId": "channel-id-b", "weight": 30}
   ]
 }
 ```
 
-渠道必须属于当前项目、支持该模型且不重复，权重为 1–10000 的整数，必须恰有一个主渠道；权重只保存，不参与请求分配。成功返回 `projectName` 和更新后的 `model`。版本过期返回 `409 model_binding_conflict`，客户端应重新读取后由管理员确认更改。跨项目、无效权重、主渠道错误和不兼容组合均拒绝整次更新。
+渠道必须属于当前项目、支持该模型且不重复，权重为 1–10000 的整数。新请求先筛选可用且能力兼容的渠道，再按候选权重的相对比例随机分配；权重不是请求上限。成功返回 `projectName` 和更新后的 `model`。版本过期返回 `409 model_binding_conflict`，客户端应重新读取后由管理员确认更改。跨项目、无效权重和不兼容组合均拒绝整次更新。
 
-旧的 `PUT /api/internal/project/{projectName}/models` 在项目存在新版渠道组后返回 `409 channel_group_update_required`，防止旧客户端覆盖渠道组；旧项目仍可使用单渠道更新。删除仍被渠道组引用的渠道会被拒绝。
+旧的 `PUT /api/internal/project/{projectName}/models` 以及包含主渠道字段的渠道组写入返回 `409 channel_group_update_required`，客户端须升级后使用渠道组接口。删除仍被渠道组引用的渠道会被拒绝。

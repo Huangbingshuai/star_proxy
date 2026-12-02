@@ -372,7 +372,8 @@
       "resolutions": [
         "480p",
         "720p",
-        "1080p"
+        "1080p",
+        "4k"
       ],
       "maxContent": 50,
       "maxN": 1,
@@ -411,7 +412,8 @@
       "resolutions": [
         "480p",
         "720p",
-        "1080p"
+        "1080p",
+        "4k"
       ],
       "maxContent": 20,
       "maxN": 1,
@@ -424,9 +426,10 @@
       "maxVideos": 3,
       "maxAudios": 3,
       "audioOnly": false,
-      "returnLastFrame": false,
+      "returnLastFrame": true,
       "billingMetric": "output_tokens",
-      "billingUnit": 1000000
+      "billingUnit": 1000000,
+      "outputFormats": ["mp4"]
     },
     "summary": "异步视频"
   },
@@ -458,9 +461,10 @@
       "maxVideos": 3,
       "maxAudios": 3,
       "audioOnly": false,
-      "returnLastFrame": false,
+      "returnLastFrame": true,
       "billingMetric": "output_tokens",
-      "billingUnit": 1000000
+      "billingUnit": 1000000,
+      "outputFormats": ["mp4"]
     },
     "summary": "异步视频"
   },
@@ -492,9 +496,10 @@
       "maxVideos": 3,
       "maxAudios": 3,
       "audioOnly": false,
-      "returnLastFrame": false,
+      "returnLastFrame": true,
       "billingMetric": "output_tokens",
-      "billingUnit": 1000000
+      "billingUnit": 1000000,
+      "outputFormats": ["mp4"]
     },
     "summary": "异步视频"
   },
@@ -601,9 +606,21 @@
     "name": "GPT Image 2",
     "modality": "image",
     "capabilities": {
-      "generations": true
+      "generations": true,
+      "maxN": 10,
+      "billingMetric": "image_tokens",
+      "billingUnit": 1000000,
+      "imageTokenBilling": true,
+      "qualityLevels": [
+        "auto",
+        "low",
+        "medium",
+        "high"
+      ],
+      "customSizes": false,
+      "outputFormat": false
     },
-    "summary": "生图；MaxModel单张、ModelTop最多10张"
+    "summary": "生图；ModelTop最多10张"
   },
   {
     "id": "doubao-embedding-vision",
@@ -864,179 +881,24 @@
       "image": true,
       "video": true,
       "audio": true,
-      "generateAudio": true,
+      "generateAudio": false,
       "durationMin": 4,
       "durationMax": 15,
       "smartDuration": false,
       "resolutions": [
-        "480p",
-        "768p",
-        "1080p",
-        "2k",
-        "4k"
+        "768P",
+        "1080P",
+        "2K",
+        "4K"
       ],
-      "defaultResolution": "768p",
-      "maxContent": 13,
-      "maxImages": 9,
-      "maxVideos": 3,
-      "maxAudios": 3,
-      "maxFiles": 12,
-      "audioOnly": false,
-      "cancelSupported": false,
+      "defaultResolution": "768P",
       "seed": false,
-      "returnLastFrame": false,
+      "returnLastFrame": true,
+      "cancelSupported": false,
       "billingMetric": "video_second",
       "billingUnit": 1
     },
-    "summary": "多模态异步视频"
-  },
-  {
-    "id": "vega-1.0-pro",
-    "name": "Vega 1.0-pro",
-    "modality": "video",
-    "capabilities": {
-      "text": true,
-      "image": true,
-      "video": true,
-      "audio": true,
-      "generateAudio": true,
-      "durationMin": 4,
-      "durationMax": 15,
-      "smartDuration": true,
-      "resolutions": [
-        "720p",
-        "1080p",
-        "2k",
-        "4k"
-      ],
-      "defaultResolution": "720p",
-      "maxContent": 13,
-      "maxImages": 9,
-      "maxVideos": 3,
-      "maxAudios": 3,
-      "maxFiles": 12,
-      "audioOnly": false,
-      "cancelSupported": false,
-      "seed": true,
-      "returnLastFrame": true,
-      "billingMetric": "video_second",
-      "billingUnit": 1,
-      "outputFormats": [
-        "mp4"
-      ]
-    },
-    "summary": "多模态异步视频"
-  },
-  {
-    "id": "vega-1.0-pro-fast",
-    "name": "Vega 1.0-pro-fast",
-    "modality": "video",
-    "capabilities": {
-      "text": true,
-      "image": true,
-      "video": true,
-      "audio": true,
-      "generateAudio": true,
-      "durationMin": 4,
-      "durationMax": 15,
-      "smartDuration": true,
-      "resolutions": [
-        "720p",
-        "1080p",
-        "2k",
-        "4k"
-      ],
-      "defaultResolution": "720p",
-      "maxContent": 13,
-      "maxImages": 9,
-      "maxVideos": 3,
-      "maxAudios": 3,
-      "maxFiles": 12,
-      "audioOnly": false,
-      "cancelSupported": false,
-      "seed": true,
-      "returnLastFrame": true,
-      "billingMetric": "video_second",
-      "billingUnit": 1,
-      "outputFormats": [
-        "mp4"
-      ]
-    },
-    "summary": "多模态异步视频"
-  },
-  {
-    "id": "vega-1.0-pro-mini",
-    "name": "Vega 1.0-pro-mini",
-    "modality": "video",
-    "capabilities": {
-      "text": true,
-      "image": true,
-      "video": true,
-      "audio": true,
-      "generateAudio": true,
-      "durationMin": 4,
-      "durationMax": 15,
-      "smartDuration": true,
-      "resolutions": [
-        "720p",
-        "1080p",
-        "2k",
-        "4k"
-      ],
-      "defaultResolution": "720p",
-      "maxContent": 13,
-      "maxImages": 9,
-      "maxVideos": 3,
-      "maxAudios": 3,
-      "maxFiles": 12,
-      "audioOnly": false,
-      "cancelSupported": false,
-      "seed": true,
-      "returnLastFrame": true,
-      "billingMetric": "video_second",
-      "billingUnit": 1,
-      "outputFormats": [
-        "mp4"
-      ]
-    },
-    "summary": "多模态异步视频"
-  },
-  {
-    "id": "vega-1.5-pro",
-    "name": "Vega 1.5-pro",
-    "modality": "video",
-    "capabilities": {
-      "text": true,
-      "image": true,
-      "video": true,
-      "audio": true,
-      "generateAudio": true,
-      "durationMin": 4,
-      "durationMax": 30,
-      "smartDuration": true,
-      "resolutions": [
-        "720p",
-        "1080p",
-        "2k",
-        "4k"
-      ],
-      "defaultResolution": "720p",
-      "maxContent": 51,
-      "maxImages": 30,
-      "maxVideos": 10,
-      "maxAudios": 10,
-      "maxFiles": 50,
-      "audioOnly": false,
-      "cancelSupported": false,
-      "seed": true,
-      "returnLastFrame": true,
-      "billingMetric": "video_second",
-      "billingUnit": 1,
-      "outputFormats": [
-        "mp4"
-      ]
-    },
-    "summary": "多模态异步视频"
+    "summary": "TokenHub异步视频；Vega Video Lite"
   },
   {
     "id": "vega-image-1.0-lite",
@@ -1045,11 +907,11 @@
     "capabilities": {
       "generations": true,
       "imageInput": true,
-      "maxInputImages": 3,
-      "maxInputImageBytes": 10485760,
-      "maxInlineImageBytes": 7340032,
+      "maxInputImages": 10,
+      "maxInputImageBytes": 20971520,
+      "maxInlineImageBytes": 0,
       "maxN": 1,
-      "maxPromptCharacters": 2000,
+      "maxPromptCharacters": 8192,
       "sizes": [
         "1K",
         "2K",
@@ -1060,7 +922,7 @@
       "billingUnit": 1,
       "inputFreeCount": null
     },
-    "summary": "异步文生图与参考生图"
+    "summary": "TokenHub异步文生图与参考生图；临时URL有效期12小时"
   },
   {
     "id": "vega-image-1.0-flash",
@@ -1069,11 +931,11 @@
     "capabilities": {
       "generations": true,
       "imageInput": true,
-      "maxInputImages": 6,
-      "maxInputImageBytes": 10485760,
-      "maxInlineImageBytes": 7340032,
-      "maxN": 4,
-      "maxPromptCharacters": 2000,
+      "maxInputImages": 10,
+      "maxInputImageBytes": 20971520,
+      "maxInlineImageBytes": 0,
+      "maxN": 1,
+      "maxPromptCharacters": 8192,
       "sizes": [
         "1K",
         "2K",
@@ -1084,7 +946,7 @@
       "billingUnit": 1,
       "inputFreeCount": null
     },
-    "summary": "异步文生图与参考生图"
+    "summary": "TokenHub异步文生图与参考生图；临时URL有效期12小时"
   },
   {
     "id": "vega-image-1.0-pro",
@@ -1093,11 +955,11 @@
     "capabilities": {
       "generations": true,
       "imageInput": true,
-      "maxInputImages": 6,
-      "maxInputImageBytes": 10485760,
-      "maxInlineImageBytes": 7340032,
-      "maxN": 4,
-      "maxPromptCharacters": 2000,
+      "maxInputImages": 10,
+      "maxInputImageBytes": 20971520,
+      "maxInlineImageBytes": 0,
+      "maxN": 1,
+      "maxPromptCharacters": 8192,
       "sizes": [
         "1K",
         "2K",
@@ -1108,66 +970,6 @@
       "billingUnit": 1,
       "inputFreeCount": 3
     },
-    "summary": "异步文生图与参考生图"
-  },
-  {
-    "id": "wand-vega-vl-1.0-lite",
-    "name": "Vega-VL 1.0 Lite",
-    "modality": "text",
-    "capabilities": {
-      "chat": true,
-      "responses": false,
-      "stream": true,
-      "imageInput": true,
-      "videoInput": true,
-      "audioInput": true,
-      "fileInput": true,
-      "textOnly": true,
-      "maxVideos": 10,
-      "thinking": true,
-      "billingMetric": "input_tokens",
-      "billingUnit": 1000000
-    },
-    "summary": "图片、音频、视频和文件理解"
-  },
-  {
-    "id": "wand-vega-vl-1.0-flash",
-    "name": "Vega-VL 1.0 Flash",
-    "modality": "text",
-    "capabilities": {
-      "chat": true,
-      "responses": false,
-      "stream": true,
-      "imageInput": true,
-      "videoInput": true,
-      "audioInput": true,
-      "fileInput": true,
-      "textOnly": true,
-      "maxVideos": 10,
-      "thinking": true,
-      "billingMetric": "input_tokens",
-      "billingUnit": 1000000
-    },
-    "summary": "图片、音频、视频和文件理解"
-  },
-  {
-    "id": "wand-vega-vl-1.0-pro",
-    "name": "Vega-VL 1.0 Pro",
-    "modality": "text",
-    "capabilities": {
-      "chat": true,
-      "responses": false,
-      "stream": true,
-      "imageInput": true,
-      "videoInput": true,
-      "audioInput": true,
-      "fileInput": true,
-      "textOnly": false,
-      "maxVideos": 10,
-      "thinking": true,
-      "billingMetric": "input_tokens",
-      "billingUnit": 1000000
-    },
-    "summary": "图片、音频、视频和文件理解"
+    "summary": "TokenHub异步文生图与参考生图；临时URL有效期12小时"
   }
 ]

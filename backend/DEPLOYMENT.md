@@ -159,6 +159,8 @@ python deploy/volcengine/verify_admin_auth.py \
 | `MODEL_STREAM_IDLE_TIMEOUT_SECONDS` | 300 | >0～3600秒，流式响应连续无数据等待 |
 | `MODEL_WRITE_TIMEOUT_SECONDS` | 120 | >0～300秒，向供应商发送请求数据 |
 | `MODEL_IMAGE_MAX_INFLIGHT` | 16 | 1～128，单实例后台生图上限 |
+| `MODEL_CHANNEL_FAILURE_THRESHOLD` | 3 | 1～100，项目模型渠道连续故障熔断阈值 |
+| `MODEL_CHANNEL_COOLDOWN_SECONDS` | 60 | 1～86400 秒，渠道熔断冷却时间 |
 
 HTTPX 的读取超时是两次接收数据之间的等待，不是整个请求的总秒数（[官方说明](https://www.python-httpx.org/advanced/timeouts/)）。不要简单把所有超时都关闭；保持短连接超时、较长生成读等待和有界后台并发。`httpx` 不自动重试，两个网关模型路由显式 `proxy_next_upstream off`。
 

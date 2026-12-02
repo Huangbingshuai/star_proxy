@@ -9,7 +9,7 @@ curl "$BASE_URL/v1/models" \
   -H "Authorization: Bearer $API_KEY"
 ```
 
-只返回当前项目已启用且主渠道可用的模型。响应中的 `manufacturer` 表示模型厂商，`provider` 表示当前主渠道的接入类型；`capabilities` 反映该渠道的能力。同一项目的有效业务 Key 共享模型授权；任务访问仍按创建任务的 Key 隔离。请求中的 `model` 必须原样使用返回的 `id`，不能拼接版本号或真实上游模型 ID。
+只返回当前项目已启用且至少有一个可用兼容渠道的模型。响应中的 `manufacturer` 表示模型厂商，`provider` 表示模型目录默认接入类型，`providers` 列出当前可用渠道类型；`capabilities` 反映这些渠道的共同能力。同一项目的有效业务 Key 共享模型授权；任务访问仍按创建任务的 Key 隔离。请求中的 `model` 必须原样使用返回的 `id`，不能拼接版本号或真实上游模型 ID。
 
 响应示例：
 
@@ -24,6 +24,7 @@ curl "$BASE_URL/v1/models" \
       "owned_by": "richbest",
       "manufacturer": "bytedance",
       "provider": "volcengine_ark",
+      "providers": ["volcengine_ark"],
       "display_name": "Doubao Seed 2.0 Lite",
       "modality": "text",
       "capabilities": {
@@ -42,7 +43,7 @@ curl "$BASE_URL/v1/models" \
 
 ## 模型与接口对照表
 
-此表说明已接入范围，不代表项目默认全部开通。同一别名只出现一次，实际能力取决于当前项目主渠道，销售价格按模型统一配置。
+此表说明已接入范围，不代表项目默认全部开通。同一别名只出现一次，实际可用参数取决于本次请求选中的兼容渠道，销售价格按模型统一配置。
 
 | 对外模型别名 | 能力 | 发起请求接口 | 响应方式或结果接口 | 独立参考 |
 |---|---|---|---|---|
@@ -63,7 +64,7 @@ curl "$BASE_URL/v1/models" \
 | `doubao-seedream-5.0` | 生图、参考图改图；最多 10 张参考图，单次 1 张结果 | `POST /v1/images/generations` | 同步 JSON；结果为 URL 或 Base64 | [查看接口](model-reference.md#doubao-seedream-50) |
 | `doubao-seedream-4.5` | 生图、参考图改图、组图；最多 10 张参考图、15 张结果 | `POST /v1/images/generations` | 同步 JSON；结果为 URL 或 Base64 | [查看接口](model-reference.md#doubao-seedream-45) |
 | `doubao-seedream-4.0` | 生图、参考图改图、组图；最多 10 张参考图、15 张结果 | `POST /v1/images/generations` | 同步 JSON；结果为 URL 或 Base64 | [查看接口](model-reference.md#doubao-seedream-40) |
-| `gpt-image-2` | 生图；MaxModel单张、ModelTop最多10张 | `POST /v1/images/generations` | 同步JSON；ModelTop优先读取Base64 | [查看接口](model-reference.md#gpt-image-2) |
+| `gpt-image-2` | 生图；ModelTop最多10张 | `POST /v1/images/generations` | 同步JSON；优先读取Base64 | [查看接口](model-reference.md#gpt-image-2) |
 | `doubao-embedding-vision` | 文本、图片和视频多模态向量化 | `POST /v1/embeddings`<br>`POST /v1/embeddings/multimodal` | 同步 JSON | [查看接口](model-reference.md#doubao-embedding-vision) |
 | `doubao-seed-tts-2.0` | 语音合成 | `POST /v1/audio/speech` | 音频二进制响应 | [查看接口](model-reference.md#doubao-seed-tts-20) |
 | `doubao-seedasr-2.0` | 异步录音识别 | `POST /v1/audio/transcriptions` | `GET /v1/audio/transcriptions/{taskId}` | [查看接口](model-reference.md#doubao-seedasr-20) |
@@ -94,20 +95,13 @@ curl "$BASE_URL/v1/models" \
 模型是否已经对当前项目开放，以 `/v1/models` 的实时返回结果为准。请求未开通的模型会返回 `403 model_not_allowed`，请联系管理员确认项目授权和供应商渠道状态。
 
 | `vega-1.0-lite` | Vega多模态异步视频 | `POST /api/v3/contents/generations/tasks` | `GET /api/v3/contents/generations/tasks/{taskId}` | [查看接口](model-reference.md#vega-10-lite) |
-| `vega-1.0-pro` | Vega多模态异步视频 | `POST /api/v3/contents/generations/tasks` | `GET /api/v3/contents/generations/tasks/{taskId}` | [查看接口](model-reference.md#vega-10-pro) |
-| `vega-1.0-pro-fast` | Vega多模态异步视频 | `POST /api/v3/contents/generations/tasks` | `GET /api/v3/contents/generations/tasks/{taskId}` | [查看接口](model-reference.md#vega-10-pro-fast) |
-| `vega-1.0-pro-mini` | Vega多模态异步视频 | `POST /api/v3/contents/generations/tasks` | `GET /api/v3/contents/generations/tasks/{taskId}` | [查看接口](model-reference.md#vega-10-pro-mini) |
-| `vega-1.5-pro` | Vega多模态异步视频 | `POST /api/v3/contents/generations/tasks` | `GET /api/v3/contents/generations/tasks/{taskId}` | [查看接口](model-reference.md#vega-15-pro) |
 | `vega-image-1.0-lite` | 文生图、参考图生图；最多3张参考图 | `POST /v1/images/tasks` / `POST /v1/images/generations` | 异步查询或同步JSON，临时URL | [查看接口](model-reference.md#vega-image-10-lite) |
 | `vega-image-1.0-flash` | 文生图、参考图生图；最多6张参考图 | `POST /v1/images/tasks` / `POST /v1/images/generations` | 异步查询或同步JSON，临时URL | [查看接口](model-reference.md#vega-image-10-flash) |
 | `vega-image-1.0-pro` | 文生图、参考图生图；最多6张参考图 | `POST /v1/images/tasks` / `POST /v1/images/generations` | 异步查询或同步JSON，临时URL | [查看接口](model-reference.md#vega-image-10-pro) |
-| `wand-vega-vl-1.0-lite` | 纯文本及图片、视频、音频、文件理解 | `POST /v1/chat/completions` | JSON / SSE，不支持Responses | [查看接口](model-reference.md#wand-vega-vl-10-lite) |
-| `wand-vega-vl-1.0-flash` | 纯文本及图片、视频、音频、文件理解 | `POST /v1/chat/completions` | JSON / SSE，不支持Responses | [查看接口](model-reference.md#wand-vega-vl-10-flash) |
-| `wand-vega-vl-1.0-pro` | 图片、视频、音频、文件理解；不支持纯文本 | `POST /v1/chat/completions` | JSON / SSE，不支持Responses | [查看接口](model-reference.md#wand-vega-vl-10-pro) |
 
 每个“查看接口”包含该模型的请求、参数、示例与结果；无需先猜测应使用哪类接口。
 
-左侧按模型厂商分组，再选择标注接入类型的模型文档。同名模型的渠道版本可能有不同参数、结果格式和取消能力；请按 `/v1/models` 的 `provider` 选择对应版本。销售单价按模型统一设置，项目折扣另行应用。项目模型可配置多个渠道和权重，当前仅主渠道处理新请求，权重不参与分流，主渠道不可用不会自动切换。
+左侧按模型厂商分组，再选择标注接入类型的模型文档。同名模型的渠道版本可能有不同参数、结果格式和取消能力；请根据 `/v1/models` 返回的 `providers` 和 `capabilities` 判断当前可用接口。销售单价按模型统一设置，项目折扣另行应用。项目模型可配置多个渠道和权重；每个请求只在能力兼容且可用的渠道中按相对权重随机选择，选中后失败不自动切换。
 
 ## 查询模型价格
 
@@ -190,7 +184,7 @@ curl "$BASE_URL/v1/pricing?model=glm-5.2" \
 |---|---|---|
 | `id` | string | 请求模型接口时使用的公开模型名称 |
 | `display_name` | string | 用于界面展示的模型名称 |
-| `provider` | string | 当前主渠道接入类型标识 |
+| `provider` | string | 模型目录默认接入类型标识；可用渠道见 `providers` |
 | `modality` | string | `text`、`image`、`video`、`embedding` 或 `audio` |
 | `configured` | boolean | 是否已有可用价格；为 `false` 时 `prices` 为空且不代表免费 |
 | `prices[].metric` | string | 计价指标，例如输入、缓存输入、输出、图片、视频时长、字符或音频时长 |

@@ -123,15 +123,15 @@ curl "$BASE_URL/api/v3/contents/generations/tasks" \
 | 模型 | `content` | 支持的创建参数 | 当前默认值 |
 |---|---|---|---|
 | `doubao-seedance-*` | 文本；能力允许的图片、视频、音频 | `duration`、`frames`、`resolution`、`ratio`、`generate_audio`、`draft`、`seed`、`camera_fixed`、`watermark`、`return_last_frame`、`service_tier`、`execution_expires_after`、`task_type`；具体以模型能力为准 | 由对应 Seedance 模型决定 |
-| `dreamina-seedance-2.5` | 文本、图片、视频、音频 | `duration`（4～30 或 -1）、`resolution`（480p/720p/1080p）、`ratio`、`generate_audio`、`watermark`、`return_last_frame`、`service_tier=default`、`execution_expires_after`、`output_format`（mp4/mov） | 默认由上游决定；可省略时长 |
-| `dreamina-seedance-2.0` | 文本、图片、视频；参考音频需搭配参考图或视频 | `duration`（4～15 或 -1）、`resolution`（480p/720p/1080p）、`ratio`、`generate_audio`、`watermark`、`service_tier=default`、`execution_expires_after` | 默认由上游决定 |
-| `dreamina-seedance-2.0-fast`、`dreamina-seedance-2.0-mini` | 同海外 2.0 | 同海外 2.0，但分辨率仅 480p/720p | 默认由上游决定 |
+| `dreamina-seedance-2.5` | 文本、图片、视频、音频 | `duration`（4～30 或 -1）、`resolution`（480p/720p/1080p/4k）、`ratio`、`generate_audio`、`watermark`、`return_last_frame`、`service_tier=default`、`execution_expires_after`、`output_format`（mp4/mov） | 默认由上游决定；可省略时长 |
+| `dreamina-seedance-2.0` | 文本、图片、视频；参考音频需搭配参考图或视频 | `duration`（4～15 或 -1）、`resolution`（480p/720p/1080p/4k）、`ratio`、`generate_audio`、`watermark`、`return_last_frame`、`output_format=mp4`、`service_tier=default`、`execution_expires_after` | 默认由上游决定 |
+| `dreamina-seedance-2.0-fast`、`dreamina-seedance-2.0-mini` | 同海外 2.0 | 同海外 2.0，但分辨率仅 480p/720p，输出格式为 mp4 | 默认由上游决定 |
 | `wan3.0-video` | 文本；最多一张 HTTP(S) 首帧图片，角色必须为 `first_frame` | `duration`、`resolution`、`ratio`、`generate_audio`、`watermark` | `resolution=1080P`、`ratio=adaptive`、`generate_audio=true`；服务端固定启用提示词扩写 |
 | `minimax-h3` | 文本和 HTTP(S) 图片；总计不超过 20 项 | `duration`、`resolution`、`ratio`、`seed`、`watermark` | `resolution=768P`、`ratio=adaptive` |
 
 公共字段不代表所有模型都支持。比如给 `wan3.0-video` 传 `seed`，或给 `minimax-h3` 传 `generate_audio`，会返回 `422 video_parameter_unsupported`，不会把未知参数直接传给供应商。
 
-BytePlus 渠道的海外视频不接受 `seed`、`camera_fixed`、`frames`、`draft` 或 `service_tier=flex`；ModelTop 的差异见[ModelTop 视频](#modeltop-视频)。2.5 全能参考最多 30 张图片、10 个视频、10 段音频；2.0 系列最多 9 张图片、3 个视频、3 段音频；首末帧不能与全能参考混用。仅填写末帧而缺少首帧会返回 `422`。国内素材库的 `asset://` ID 不能直接用于海外模型，请传海外服务可访问的 HTTP(S) 素材地址、合法的图片/音频 Data URL，或海外同一账号可用的素材 ID。
+BytePlus 渠道的海外视频不接受 `seed`、`camera_fixed`、`frames`、`draft` 或 `service_tier=flex`；BytePlus 2.0 系列和 2.5 支持 `return_last_frame`。4k 仅适用于 BytePlus 的 2.5 与 2.0 基础版，不适用于 2.0 Fast/Mini；ModelTop 的差异见[ModelTop 视频](#modeltop-视频)。2.5 全能参考最多 30 张图片、10 个视频、10 段音频；2.0 系列最多 9 张图片、3 个视频、3 段音频；首末帧不能与全能参考混用。仅填写末帧而缺少首帧会返回 `422`。国内素材库的 `asset://` ID 不能直接用于海外模型，请传海外服务可访问的 HTTP(S) 素材地址、合法的图片/音频 Data URL，或海外同一账号可用的素材 ID。
 
 海外视频示例（更换 `model` 即可使用另外三款，参数需在对应能力范围内）：
 
