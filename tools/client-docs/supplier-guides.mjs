@@ -37,7 +37,13 @@ export function primarySupplier(model) {
 }
 export function supplierModels(model) {
   let variants;
-  const withGroup = variants => variants.map(variant => ({ ...variant, manufacturer: modelManufacturer(variant.id) }));
+  const withGroup = variants => {
+    const text = ['deepseek-v4.1-flash', 'deepseek-v4-pro', 'glm-5.2'];
+    const image = ['doubao-seedream-5.0-pro', 'dola-seedream-5.0-pro', 'dola-seedream-5.0-flash'];
+    if (text.includes(model.id)) variants.push({ ...model, primary: false, provider: 'vega', supplierLabel: '腾讯云 TokenHub', capabilities: { chat: true, responses: true, stream: true } });
+    if (image.includes(model.id)) variants.push({ ...model, primary: false, provider: 'vega', supplierLabel: '腾讯云 TokenHub', capabilities: { generations: true, imageInput: true, maxInputImages: 10, maxInputImageBytes: 30 * 1024 * 1024, maxN: 1, outputFormat: true } });
+    return variants.map(variant => ({ ...variant, manufacturer: modelManufacturer(variant.id) }));
+  };
   if (model.id === 'deepseek-v4.1-flash') return withGroup([
     { ...model, primary: true, provider: 'volcengine_ark', supplierLabel: '火山引擎' },
     { ...model, primary: false, provider: 'deepseek', supplierLabel: 'DeepSeek 官方', capabilities: { chat: true, responses: true, stream: true, imageInput: true } },

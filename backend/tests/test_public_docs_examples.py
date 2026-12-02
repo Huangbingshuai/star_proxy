@@ -72,7 +72,7 @@ def mock_provider(provider, calls):
             return httpx.Response(200, json={"data": {"url": "https://example.com/audio.mp3", "original_duration": 2}})
         if "/embeddings" in path:
             return httpx.Response(200, json={"data": {"embedding": [0.1, 0.2]}, "usage": {"prompt_tokens": 2}})
-        if path.endswith("/images/generations"):
+        if path.endswith(("/images/generations", "/si-image/generation")):
             image = {"b64_json": "aGVsbG8="} if provider == "modeltop" or body.get("response_format") == "b64_json" else {"url": "https://example.com/image.png"}
             data = {"model": body["model"], "data": [image]}
             return httpx.Response(200, json={"code": 200, "data": data} if provider == "maxmodel" else data)

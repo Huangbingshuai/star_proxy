@@ -112,6 +112,13 @@ function textGuide(model) {
 
 function imageGuide(model) {
   const { id, capabilities: caps } = model;
+  if (model.provider === 'vega' && !id.startsWith('vega-')) return [
+    '### 接口', inline('POST /v1/images/generations'),
+    'TokenHub Seedream 支持文生图和参考图；每次最多生成一张，提示词不超过 600 字符。',
+    '### 请求示例', curl('/v1/images/generations', { model: id, prompt: '白色背景上的蓝色陶瓷杯', size: '2K' }, { idempotency: true }),
+    '### 请求参数', table([modelField(id), [inline('prompt'), '是', '1～600 个字符'], [inline('image'), '否', '参考图片 URL 或 Data URL，最多 10 张'], [inline('size'), '否', '1K、1.5K、2K 或符合限制的像素尺寸'], [inline('response_format'), '否', 'url 或 b64_json']]),
+    '使用同一幂等键和请求体恢复结果；结果 URL 可能过期。TokenHub 返回的总 Token 不拆分为输入和输出用量。',
+  ].join('\n\n');
   if (id.startsWith('vega-image-')) return [
     '### 接口', inline('POST /v1/images/tasks'),
     'Vega异步生图。提交后保存本站返回的id，使用相同业务Key轮询；必须发送Idempotency-Key。',
