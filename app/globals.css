@@ -788,6 +788,13 @@ label > small { color: #8b908a; font-size: 10px; font-weight: 400; line-height: 
 .relayFilters select, .relayFilters input { max-width: 260px; }
 .relayUsageTable { margin: 14px 16px; }
 .relayUsageTable .tableRow { grid-template-columns: 150px 1.2fr 1fr 1fr 1fr 90px; }
+.relayChannelStats { margin: 14px 16px 0; overflow: hidden; border: 1px solid #e6e5de; border-radius: 16px; background: #fbfcf8; }
+.relayChannelStatsHead { padding: 14px 18px 5px; }
+.relayChannelStatsHead strong, .relayChannelStatsHead small { display: block; }
+.relayChannelStatsHead strong { color: #354b41; font-size: 13px; }
+.relayChannelStatsHead small { margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.relayChannelStatsTable { margin: 0; }
+.relayChannelStatsTable .tableRow { grid-template-columns: 1.5fr 1fr .7fr .9fr .8fr .9fr; }
 .relayUsageTable i { font-style: normal; }
 .relayTaskStrip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 16px 16px; color: var(--muted); }
 .relayTaskStrip code { padding: 5px 8px; border-radius: 8px; background: #f4f1ed; }

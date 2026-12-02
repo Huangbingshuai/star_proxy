@@ -19,7 +19,7 @@ it('管理员按厂商筛选并编辑项目模型渠道组', async () => {
   expect(icon?.getAttribute('src')).toContain('zhipu.svg');
   await user.click(screen.getByRole('button',{name:'配置GLM 5.2渠道'}));
   const dialog = screen.getByRole('dialog');
-  expect(within(dialog).getByText(/请求占比，合计始终为 100%/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/比例按当前勾选的全部渠道计算/)).toBeInTheDocument();
   expect(within(dialog).getAllByText(/缺失计量将待核算.*cached_input_tokens/)).toHaveLength(4);
   await user.click(within(dialog).getByLabelText('添加方舟二'));
   await user.click(within(dialog).getByLabelText('添加方舟三'));
@@ -80,11 +80,16 @@ it('无项目时目录请求失败会显示错误而不是静默空白', async (
 it('中转用量显示实际渠道和仅返回的总 Token', async () => {
   const api = vi.fn(async (path: string) => {
     if (path.includes('/inference/usage')) return {usage:[{id:'usage-1', projectName:'p', apiKeyId:'key-1', model:'glm-5.2', provider:'vega', channelName:'腾讯渠道 A', status:'succeeded', totalTokens:60000, createdAt:'2026-12-03'}]};
+    if (path.includes('/inference/channel-stats')) return {stats:[{channelId:'channel-a',channelName:'腾讯渠道 A',provider:'vega',requestCount:4,successCount:3,failureCount:0,unknownCount:1,successRate:100,averageResponseMs:284}]};
     if (path.includes('/provider/channels')) return {channels:[]};
     if (path.includes('/model/catalog') || path.includes('/models')) return {models:[]};
     return {tasks:[]};
   });
   render(<ModelRelayPanel projects={[{name:'p',displayName:'项目'}]} apiKeys={[]} adminApi={api} />);
-  expect(await screen.findByText('腾讯渠道 A')).toBeInTheDocument();
+  const stats = await screen.findByRole('region', { name: '渠道调用表现' });
+  expect(await within(stats).findByText('284 ms')).toBeInTheDocument();
+  expect(within(stats).getByText('腾讯渠道 A')).toBeInTheDocument();
   expect(screen.getByText('60000 tokens（总量）')).toBeInTheDocument();
+  expect(within(stats).getByText('4')).toBeInTheDocument();
+  expect(screen.getByText(/未知结果不计入成功率/)).toBeInTheDocument();
 });

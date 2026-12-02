@@ -1406,6 +1406,132 @@ class ProviderRelay:
 
     def _speech_headers(
         self, route: ModelRoute, *, resource_id: str | None, request_id: str, require_usage: bool = False
+    @staticmethod
+    def _channel_request_status(error: BaseException) -> str:
+        if isinstance(error, asyncio.CancelledError):
+            return "unknown"
+        if isinstance(error, ApiError) and error.details.get("outcomeUnknown") is True:
+            return "unknown"
+        return "failed"
+
+    def _record_channel_request(
+        self,
+        *,
+        principal: ApiPrincipal,
+        route: ModelRoute,
+        operation: str,
+        status: str,
+        duration_ms: int,
+    ) -> None:
+        try:
+            with self.database.connect() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO provider_request_metrics
+                    (id,api_key_id,project_name,model_alias,channel_id,channel_name,provider,
+                     operation,status,duration_ms)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        f"prm_{uuid.uuid4().hex}", principal.id, principal.project_name,
+                        route.alias, route.channel_id, route.channel_name, route.provider,
+                        operation, status, max(0, duration_ms),
+                    ),
+                )
+        except Exception:
+            # Telemetry is best-effort and must not change a customer's model result.
+            logger.warning("Could not persist provider channel request metric", exc_info=True)
+
+    async def _track_channel_request(
+        self,
+        principal: ApiPrincipal,
+        route: ModelRoute,
+        operation: str,
+        call: Callable[[], Any],
+    ) -> Any:
+        started = time.monotonic()
+        status = "unknown"
+        try:
+            result = await call()
+        except BaseException as error:
+            status = self._channel_request_status(error)
+            raise
+        else:
+            status = "succeeded"
+            return result
+        finally:
+            self._record_channel_request(
+                principal=principal,
+                route=route,
+                operation=operation,
+                status=status,
+                duration_ms=round((time.monotonic() - started) * 1000),
+            )
+
+    def channel_request_stats(
+        self,
+        *,
+        project_name: str | None,
+        key_id: str | None,
+        model: str | None,
+        provider: str | None,
+        start: str | None,
+        end: str | None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if project_name:
+            clauses.append("m.project_name=?")
+            params.append(project_name)
+        if key_id:
+            clauses.append("m.api_key_id=?")
+            params.append(key_id)
+        if model:
+            clauses.append("m.model_alias=?")
+            params.append(model)
+        if provider:
+            clauses.append("m.provider=?")
+            params.append(provider)
+        if start:
+            clauses.append("m.created_at>=?")
+            params.append(start)
+        if end:
+            clauses.append("m.created_at<?")
+            params.append(end)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self.database.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT m.channel_id,COALESCE(c.name,MAX(m.channel_name)) AS channel_name,
+                       m.provider,COUNT(*) AS request_count,
+                       SUM(CASE WHEN m.status='succeeded' THEN 1 ELSE 0 END) AS success_count,
+                       SUM(CASE WHEN m.status='failed' THEN 1 ELSE 0 END) AS failure_count,
+                       SUM(CASE WHEN m.status='unknown' THEN 1 ELSE 0 END) AS unknown_count,
+                       AVG(m.duration_ms) AS average_response_ms
+                FROM provider_request_metrics m
+                LEFT JOIN provider_channels c ON c.id=m.channel_id
+                """ + where + " GROUP BY m.channel_id,m.provider,c.name ORDER BY request_count DESC,channel_name",
+                params,
+            ).fetchall()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            success = int(row["success_count"] or 0)
+            failed = int(row["failure_count"] or 0)
+            known = success + failed
+            average = row["average_response_ms"]
+            result.append({
+                "channelId": row["channel_id"],
+                "channelName": row["channel_name"],
+                "provider": row["provider"],
+                "requestCount": int(row["request_count"] or 0),
+                "successCount": success,
+                "failureCount": failed,
+                "unknownCount": int(row["unknown_count"] or 0),
+                "successRate": round(success * 100 / known, 2) if known else None,
+                "averageResponseMs": round(average) if average is not None else None,
+            })
+        return result
+
     ) -> dict[str, str]:
         headers = self._headers(route)
         headers.update({
@@ -1530,7 +1656,8 @@ class ProviderRelay:
                 )
             upstream["input"] = [{"type": "text", "text": input_value}]
             upstream.pop("sparse_embedding", None)
-        response, data = await self._request(
+        response, data = await self._track_channel_request(
+            principal,
             route,
             "POST",
             "/embeddings/multimodal" if multimodal or adapt_vision_text else "/embeddings",
@@ -1603,11 +1730,20 @@ class ProviderRelay:
                     f"{self._base_url(route)}/api/v3/tts/unidirectional/sse",
                     headers=self._speech_headers(
                         route, resource_id=route.upstream_model, request_id=request_id, require_usage=True
+        metric_started = time.monotonic()
                     ),
                     json=body,
                 )
         except httpx.RequestError as error:
-            raise self._transport_error(error, submitted=True) from error
+            failure = self._transport_error(error, submitted=True)
+            self._record_channel_request(
+                principal=principal,
+                route=route,
+                operation="tts",
+                status=self._channel_request_status(failure),
+                duration_ms=round((time.monotonic() - metric_started) * 1000),
+            )
+            raise failure from error
         if response.status_code >= 400:
             raise ApiError(
                 response.headers.get("x-api-message") or "豆包语音服务拒绝了请求",
@@ -1615,6 +1751,13 @@ class ProviderRelay:
                 "provider_request_failed",
             )
         chunks: list[bytes] = []
+            self._record_channel_request(
+                principal=principal,
+                route=route,
+                operation="tts",
+                status="failed",
+                duration_ms=round((time.monotonic() - metric_started) * 1000),
+            )
         provider_request_id = response.headers.get("x-tt-logid") or request_id
         for line in response.text.splitlines():
             if not line.startswith("data:"):
@@ -1633,15 +1776,43 @@ class ProviderRelay:
                 try:
                     chunks.append(base64.b64decode(encoded, validate=True))
                 except (ValueError, binascii.Error) as error:
+                self._record_channel_request(
+                    principal=principal,
+                    route=route,
+                    operation="tts",
+                    status="failed",
+                    duration_ms=round((time.monotonic() - metric_started) * 1000),
+                )
                     raise ApiError("语音数据格式无效", 502, "provider_response_invalid") from error
         if not chunks:
             raise ApiError("语音服务未返回音频数据", 502, "provider_response_invalid")
         self._record_usage(
             request_id=f"aud_{uuid.uuid4().hex}", principal=principal, route=route,
             status="succeeded", provider_request_id=provider_request_id,
+                    self._record_channel_request(
+                        principal=principal,
+                        route=route,
+                        operation="tts",
+                        status="failed",
+                        duration_ms=round((time.monotonic() - metric_started) * 1000),
+                    )
             input_characters=len(text),
         )
+            self._record_channel_request(
+                principal=principal,
+                route=route,
+                operation="tts",
+                status="failed",
+                duration_ms=round((time.monotonic() - metric_started) * 1000),
+            )
         media_types = {"mp3": "audio/mpeg", "pcm": "audio/L16", "ogg_opus": "audio/ogg"}
+        self._record_channel_request(
+            principal=principal,
+            route=route,
+            operation="tts",
+            status="succeeded",
+            duration_ms=round((time.monotonic() - metric_started) * 1000),
+        )
         return b"".join(chunks), media_types[output_format], provider_request_id
 
     async def generate_audio(
@@ -1659,9 +1830,14 @@ class ProviderRelay:
         }}
         upstream["text_prompt"] = prompt
         upstream["model"] = route.upstream_model
-        response, data = await self._speech_request(
-            route, "/api/v3/tts/create", upstream,
-            request_id=request_id, resource_id=None,
+        response, data = await self._track_channel_request(
+            principal,
+            route,
+            "audio_generation",
+            lambda: self._speech_request(
+                route, "/api/v3/tts/create", upstream,
+                request_id=request_id, resource_id=None,
+            ),
         )
         content = data.get("data") if isinstance(data.get("data"), dict) else data
         duration = content.get("original_duration") if isinstance(content, dict) else None
@@ -1727,7 +1903,8 @@ class ProviderRelay:
         if normalized["language"]:
             request_body["request"]["language"] = normalized["language"]
         try:
-            response, _ = await self._speech_request(
+            response, _ = await self._track_channel_request(
+                principal,
                 route,
                 "/api/v3/auc/bigmodel/submit",
                 request_body,
@@ -1855,8 +2032,15 @@ class ProviderRelay:
             upstream_payload["stream"] = False
             async with self.channel_health.hold(ticket):
                 try:
-                    response, data = await self._request(candidate, "POST", path, upstream_payload,
-                                                         connect_budget=max(0.001, remaining))
+                    response, data = await self._track_channel_request(
+                        principal,
+                        candidate,
+                        operation,
+                        lambda: self._request(
+                            candidate, "POST", path, upstream_payload,
+                            connect_budget=max(0.001, remaining),
+                        ),
+                    )
                 except ApiError as error:
                     classification = classify_failure(error)
                     if classification.category:
@@ -1976,6 +2160,8 @@ class ProviderRelay:
                     except ValueError:
                         data = {}
                     message = data.get("message") if isinstance(data, dict) else None
+        metric_started = time.monotonic()
+        metric_status = "unknown"
                     raise ApiError(
                         str(message or "模型供应商拒绝了流式请求")[:500],
                         response.status_code,
@@ -2018,7 +2204,14 @@ class ProviderRelay:
             known_unsent = classify_failure(failure).safe_to_retry
             raise failure from error
         except ssl.SSLError as error:
-            raise self._ssl_error(submitted=True) from error
+            failure = self._ssl_error(submitted=True)
+            metric_status = self._channel_request_status(failure)
+            raise failure from error
+        except ApiError as error:
+            metric_status = self._channel_request_status(error)
+            raise
+        else:
+            metric_status = "failed" if stream_error else "succeeded" if stream_completed else "unknown"
         finally:
             await client.aclose()
             if not known_unsent:
@@ -2031,12 +2224,20 @@ class ProviderRelay:
                     usage=usage,
                 )
 
+            metric_status = self._channel_request_status(failure)
     def _find_idempotent_task(
         self, principal: ApiPrincipal, operation: str, idempotency_key: str, request_hash: str
     ) -> dict[str, Any] | None:
         with self.database.connect() as connection:
             row = connection.execute(
                 "SELECT * FROM inference_tasks WHERE api_key_id=? AND operation=? AND idempotency_key=?",
+                self._record_channel_request(
+                    principal=principal,
+                    route=route,
+                    operation=operation,
+                    status=metric_status,
+                    duration_ms=round((time.monotonic() - metric_started) * 1000),
+                )
                 (principal.id, operation, idempotency_key),
             ).fetchone()
         if row is None:
@@ -2435,6 +2636,7 @@ class ProviderRelay:
             uncertain = failure.details.get("outcomeUnknown") is True
             with self.database.connect() as connection:
                 connection.execute(
+        metric_started = time.monotonic()
                     "UPDATE inference_tasks SET status='failed',error_code=?,error_message=?,"
                     "metadata_json=?,completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
                     (failure.code, failure.message, _json({"outcomeUnknown": uncertain}), task["id"]),
@@ -2448,6 +2650,13 @@ class ProviderRelay:
         images = data.get("data") if isinstance(data.get("data"), list) else []
         if route.provider in {"byteplus_modelark", "modeltop"} or route.alias in TOKENHUB_SEEDREAM_MODELS and route.provider == "vega":
             # A partial batch can contain error entries. Only actual outputs
+            self._record_channel_request(
+                principal=principal,
+                route=route,
+                operation="image",
+                status=self._channel_request_status(error),
+                duration_ms=round((time.monotonic() - metric_started) * 1000),
+            )
             # count as successful images; an empty/malformed response is not free usage.
             images = [item for item in images if isinstance(item, dict) and (item.get("url") or item.get("b64_json")) and not item.get("error")]
             if not images:
@@ -2466,12 +2675,26 @@ class ProviderRelay:
                 "metadata_json=?,completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
                 (provider_id, _json({"response": data}), task["id"]),
             )
+                self._record_channel_request(
+                    principal=principal,
+                    route=route,
+                    operation="image",
+                    status="failed",
+                    duration_ms=round((time.monotonic() - metric_started) * 1000),
+                )
         self._record_usage(
             request_id=task["id"],
             task_id=task["id"],
             principal=principal,
             route=route,
             status="succeeded",
+        self._record_channel_request(
+            principal=principal,
+            route=route,
+            operation="image",
+            status="succeeded",
+            duration_ms=round((time.monotonic() - metric_started) * 1000),
+        )
             provider_request_id=provider_id,
             usage=usage,
             generated_images=(sum(1 for item in images if isinstance(item, dict) and (item.get("url") or item.get("b64_json")) and not item.get("error")) or None),
@@ -2949,6 +3172,7 @@ class ProviderRelay:
                 r"[A-Za-z0-9_-]{1,512}", str(upstream_task_id)
             ):
                 raise ApiError("TokenHub返回了无效任务ID，请勿更换幂等键重试", 502,
+        metric_started = time.monotonic()
                                "provider_task_id_invalid", details={"outcomeUnknown": True})
             provider_id = data.get("request_id") if route.provider == "vega" else _provider_request_id(response.headers, data)
             with self.database.connect() as connection:
@@ -2971,13 +3195,36 @@ class ProviderRelay:
                 self._record_usage(request_id=task["id"], task_id=task["id"], principal=principal,
                                    route=route, status="unknown")
             raise
+            self._record_channel_request(
+                principal=principal,
+                route=route,
+                operation="video",
+                status="succeeded",
+                duration_ms=round((time.monotonic() - metric_started) * 1000),
+            )
         return self._video_public(self.get_local_task(principal, task["id"]))
 
     async def create_ark_video(
         self,
         principal: ApiPrincipal,
         alias: str,
+        except asyncio.CancelledError as error:
+            self._record_channel_request(
+                principal=principal,
+                route=route,
+                operation="video",
+                status=self._channel_request_status(error),
+                duration_ms=round((time.monotonic() - metric_started) * 1000),
+            )
+            raise
         payload: dict[str, Any],
+            self._record_channel_request(
+                principal=principal,
+                route=route,
+                operation="video",
+                status=self._channel_request_status(error),
+                duration_ms=round((time.monotonic() - metric_started) * 1000),
+            )
         idempotency_key: str | None,
     ) -> dict[str, Any]:
         metadata = {

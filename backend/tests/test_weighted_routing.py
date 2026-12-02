@@ -344,7 +344,7 @@ def test_text_and_stream_pick_one_channel_and_record_that_channel(tmp_path: Path
     import httpx
 
     with relay_client(tmp_path) as client:
-        _, key, first = provision(client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored")
+        key_id, key, first = provision(client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored")
         relay = client.app.state.provider_relay
         second = relay.create_channel(project_name="relay_project", name="second", provider="volcengine_ark",
                                       config={}, secret="second-secret-abcdefgh", actor_id="owner")
@@ -376,13 +376,73 @@ def test_text_and_stream_pick_one_channel_and_record_that_channel(tmp_path: Path
             rows = connection.execute("SELECT channel_id FROM inference_usage ORDER BY rowid").fetchall()
         assert [row[0] for row in rows] == expected
         assert calls[0].headers["authorization"] != calls[1].headers["authorization"]
+        stats = relay.channel_request_stats(
+            project_name="relay_project", key_id=key_id, model="glm-5.2", provider="volcengine_ark",
+            start=None, end=None,
+        )
+        assert {item["channelId"] for item in stats} == set(expected)
+        assert all(item["requestCount"] == 1 and item["successRate"] == 100 for item in stats)
+        assert all(item["averageResponseMs"] is not None for item in stats)
+
+
+def test_unknown_channel_outcome_counts_as_request_but_not_success_denominator(tmp_path: Path) -> None:
+    import asyncio
+    import pytest
+    from app.errors import ApiError
+
+    with relay_client(tmp_path) as client:
+        key_id, _, _ = provision(client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored")
+        relay = client.app.state.provider_relay
+        route = relay.resolve(ApiPrincipal(key_id, "relay_project"), "glm-5.2")
+        async def unknown_call():
+            raise ApiError("result not confirmed", 503, "provider_outcome_unknown",
+                           details={"outcomeUnknown": True})
+        with pytest.raises(ApiError):
+            asyncio.run(relay._track_channel_request(
+                ApiPrincipal(key_id, "relay_project"), route, "chat", unknown_call,
+            ))
+        stats = relay.channel_request_stats(
+            project_name="relay_project", key_id=key_id, model="glm-5.2", provider="volcengine_ark",
+            start=None, end=None,
+        )
+        assert stats[0]["channelId"] == route.channel_id
+        assert stats[0]["requestCount"] == 1
+        assert stats[0]["unknownCount"] == 1
+        assert stats[0]["successRate"] is None
+        assert stats[0]["averageResponseMs"] >= 0
+
+
+def test_channel_request_stats_endpoint_requires_business_admin(tmp_path: Path) -> None:
+    from conftest import ADMIN_HEADERS
+
+    with relay_client(tmp_path) as client:
+        key_id, _, _ = provision(client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored")
+        relay = client.app.state.provider_relay
+        route = relay.resolve(ApiPrincipal(key_id, "relay_project"), "glm-5.2")
+        relay._record_channel_request(
+            principal=ApiPrincipal(key_id, "relay_project"), route=route, operation="chat",
+            status="succeeded", duration_ms=12,
+        )
+        path = "/api/internal/inference/channel-stats?projectName=relay_project&model=glm-5.2"
+        session_cookie = client.cookies.get("avatar_admin_session")
+        csrf_cookie = client.cookies.get("avatar_admin_csrf")
+        client.cookies.clear()
+        assert client.get(path).status_code == 401
+        client.cookies.set("avatar_admin_session", session_cookie, path="/api/internal")
+        client.cookies.set("avatar_admin_csrf", csrf_cookie, path="/")
+        response = client.get(
+            path,
+            headers=ADMIN_HEADERS,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["stats"][0]["requestCount"] == 1
 
 
 def test_selected_channel_failure_never_retries_another_channel(tmp_path: Path) -> None:
     import httpx
 
     with relay_client(tmp_path) as client:
-        _, key, first = provision(client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored")
+        key_id, key, first = provision(client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored")
         relay = client.app.state.provider_relay
         second = relay.create_channel(project_name="relay_project", name="second", provider="volcengine_ark",
                                       config={}, secret="second-secret-abcdefgh", actor_id="owner")
@@ -399,6 +459,12 @@ def test_selected_channel_failure_never_retries_another_channel(tmp_path: Path) 
         assert len(calls) == 1
         with relay.database.connect() as connection:
             assert connection.execute("SELECT COUNT(*) FROM inference_usage WHERE status='succeeded'").fetchone()[0] == 0
+        stats = relay.channel_request_stats(
+            project_name="relay_project", key_id=None, model="glm-5.2", provider="volcengine_ark",
+            start=None, end=None,
+        )
+        assert sum(item["requestCount"] for item in stats) == 1
+        assert sum(item["failureCount"] for item in stats) == 1
 
 
 def test_image_and_video_use_one_selected_channel(tmp_path: Path) -> None:
@@ -436,8 +502,56 @@ def test_image_and_video_use_one_selected_channel(tmp_path: Path) -> None:
             assert task["channel_id"] == min(first["id"], second["id"])
             selected = first if first["id"] == task["channel_id"] else second
             assert task["credential_id"] == selected["credentialId"]
+            stats = relay.channel_request_stats(
+                project_name="relay_project", key_id=None, model=alias, provider="modeltop",
+                start=None, end=None,
+            )
+            assert sum(item["requestCount"] for item in stats) == 1
+            if alias != "gpt-image-2":
+                task_id = result.json()["id"]
+                polled = client.get(
+                    f"/api/v3/contents/generations/tasks/{task_id}",
+                    headers={"Authorization": "Bearer " + key},
+                )
+                assert polled.status_code == 200, polled.text
+                stats_after_poll = relay.channel_request_stats(
+                    project_name="relay_project", key_id=None, model=alias, provider="modeltop",
+                    start=None, end=None,
+                )
+                assert sum(item["requestCount"] for item in stats_after_poll) == 1
             assert client.post(path, headers={"Authorization": "Bearer " + key, "Idempotency-Key": "once"}, json=payload).status_code == 200
-            assert len(draws) == len(calls) == 1
+            assert len(draws) == 1
+            assert len(calls) == (2 if alias != "gpt-image-2" else 1)
+
+
+def test_local_rejection_and_channel_probe_do_not_count_as_model_calls(tmp_path: Path) -> None:
+    import asyncio
+    import httpx
+
+    with relay_client(tmp_path) as client:
+        key_id, key, channel = provision(
+            client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored",
+        )
+        relay = client.app.state.provider_relay
+        calls = []
+        def respond(request):
+            calls.append(request)
+            return httpx.Response(200, json={"data": []})
+        relay.transport = httpx.MockTransport(respond)
+        probe = asyncio.run(relay.test_channel(channel["id"]))
+        assert probe["status"] == "success"
+        rejected = client.post(
+            "/v1/chat/completions",
+            headers={"Authorization": "Bearer " + key},
+            json={"model": "glm-5.2", "messages": [], "thinking_enabled": True},
+        )
+        assert rejected.status_code == 422
+        assert len(calls) == 1
+        stats = relay.channel_request_stats(
+            project_name="relay_project", key_id=key_id, model="glm-5.2", provider="volcengine_ark",
+            start=None, end=None,
+        )
+        assert stats == []
 
 
 def test_weighted_migration_preserves_legacy_group_and_rolls_back_invalid_rows(tmp_path: Path) -> None:

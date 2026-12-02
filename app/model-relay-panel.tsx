@@ -80,6 +80,17 @@ type Usage = {
   audioSeconds?: number | null;
   createdAt: string;
 };
+type ChannelRequestStats = {
+  channelId: string;
+  channelName: string;
+  provider: string;
+  requestCount: number;
+  successCount: number;
+  failureCount: number;
+  unknownCount: number;
+  successRate: number | null;
+  averageResponseMs: number | null;
+};
 type Task = {
   id: string;
   object: string;
@@ -225,6 +236,7 @@ export default function ModelRelayPanel({
   const [channels, setChannels] = useState<Channel[]>([]);
   const [models, setModels] = useState<ProjectModel[]>([]);
   const [usage, setUsage] = useState<Usage[]>([]);
+  const [channelStats, setChannelStats] = useState<ChannelRequestStats[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [modelFilter, setModelFilter] = useState("");
   const [providerFilter, setProviderFilter] = useState("");
@@ -275,6 +287,7 @@ export default function ModelRelayPanel({
           manufacturer: item.manufacturer, providers: item.providers, modality: item.modality, enabled: false })));
         setChannels([]);
         setUsage([]);
+        setChannelStats([]);
         setTasks([]);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : "模型目录加载失败");
@@ -294,7 +307,9 @@ export default function ModelRelayPanel({
       if (providerFilter) usageQuery.set("provider", providerFilter);
       if (startTime) usageQuery.set("start", startTime);
       if (endTime) usageQuery.set("end", endTime);
-      const [catalogData, channelData, modelData, usageData, taskData] =
+      const statsQuery = new URLSearchParams(usageQuery);
+      statsQuery.delete("limit");
+      const [catalogData, channelData, modelData, usageData, statsData, taskData] =
         await Promise.all([
           adminApi("/api/internal/model/catalog"),
           adminApi(
@@ -304,6 +319,7 @@ export default function ModelRelayPanel({
             `/api/internal/project/${encodeURIComponent(activeProjectName)}/models`,
           ),
           adminApi(`/api/internal/inference/usage?${usageQuery.toString()}`),
+          adminApi(`/api/internal/inference/channel-stats?${statsQuery.toString()}`),
           adminApi(
             `/api/internal/inference/tasks?projectName=${encodeURIComponent(activeProjectName)}&limit=100`,
           ),
@@ -312,6 +328,7 @@ export default function ModelRelayPanel({
       setChannels((channelData.channels ?? []) as Channel[]);
       setModels((modelData.models ?? []) as ProjectModel[]);
       setUsage((usageData.usage ?? []) as Usage[]);
+      setChannelStats((statsData.stats ?? []) as ChannelRequestStats[]);
       setTasks((taskData.tasks ?? []) as Task[]);
     } catch (caught) {
       setError(
@@ -402,7 +419,7 @@ export default function ModelRelayPanel({
       {editingModel && <div className="modalBackdrop"><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-group-title">
         <header><h2 id="channel-group-title">配置模型渠道 · {editingModel.displayName}</h2><button type="button" aria-label="关闭" onClick={() => setEditingModel(null)}>×</button></header>
         <div className="channelGroupBody">
-          <p className="channelGroupNotice">直接设置每个渠道的请求占比，合计始终为 100%。每次请求会先排除不可用或能力不兼容的渠道，再按剩余渠道比例随机分配；请求失败不会自动切换渠道。</p>
+          <p className="channelGroupNotice">上方比例按当前勾选的全部渠道计算。每次请求会先筛选可用且能力兼容的渠道，再按这些候选渠道的权重重新计算比例；因此单次请求的比例可能与此预览不同。选中渠道调用失败后不会自动切换渠道。</p>
           {dialogError && <div className="formError" role="alert">{dialogError}</div>}
           <section className="channelAllocationSummary" aria-label="渠道流量分配预览">
             <div className="channelAllocationHead">
@@ -705,6 +722,37 @@ export default function ModelRelayPanel({
             onChange={(event) => setEndTime(event.target.value)}
           />
         </div>
+        <section className="relayChannelStats" aria-label="渠道调用表现">
+          <div className="relayChannelStatsHead">
+            <div>
+              <strong>渠道调用表现</strong>
+              <small>统计当前筛选范围内实际发往供应商的调用；未知结果不计入成功率，异步任务按供应商是否接受提交计算。</small>
+            </div>
+          </div>
+          <div className="dataTable relayUsageTable relayChannelStatsTable">
+            <div className="tableRow tableHead">
+              <span>实际渠道</span>
+              <span>供应商</span>
+              <span>调用数</span>
+              <span>成功率</span>
+              <span>未知结果</span>
+              <span>平均响应</span>
+            </div>
+            {channelStats.map((item) => (
+              <div className="tableRow" key={item.channelId}>
+                <b>{item.channelName || "未知渠道"}</b>
+                <span>{providerLabel[item.provider] || item.provider}</span>
+                <span>{item.requestCount}</span>
+                <span>{item.successRate == null ? "暂无明确结果" : `${item.successRate.toFixed(2).replace(/\.?0+$/, "")}%`}</span>
+                <span>{item.unknownCount}</span>
+                <span>{item.averageResponseMs == null ? "—" : `${item.averageResponseMs} ms`}</span>
+              </div>
+            ))}
+            {!loading && !channelStats.length && (
+              <div className="emptyRow">当前筛选条件下暂无渠道调用记录。</div>
+            )}
+          </div>
+        </section>
         <div className="dataTable relayUsageTable">
           <div className="tableRow tableHead">
             <span>时间</span>

@@ -336,6 +336,29 @@ def inference_usage(
     }
 
 
+@router.get("/inference/channel-stats")
+def inference_channel_stats(
+    request: Request,
+    _: BusinessAdminDependency,
+    project_name: str | None = Query(default=None, alias="projectName", max_length=64),
+    key_id: str | None = Query(default=None, alias="keyId", max_length=64),
+    model: str | None = Query(default=None, max_length=128),
+    provider: str | None = Query(default=None, pattern="^(openai|deepseek|maxmodel|modeltop|volcengine_ark|byteplus_modelark|volcengine_speech|aliyun_bailian|minimax|vega)$"),
+    start: str | None = Query(default=None, max_length=40),
+    end: str | None = Query(default=None, max_length=40),
+) -> dict:
+    return {
+        "stats": request.app.state.provider_relay.channel_request_stats(
+            project_name=project_name,
+            key_id=key_id,
+            model=model,
+            provider=provider,
+            start=start,
+            end=end,
+        )
+    }
+
+
 @router.get("/inference/tasks")
 def inference_tasks(
     request: Request,

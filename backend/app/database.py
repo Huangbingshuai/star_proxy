@@ -621,6 +621,23 @@ CREATE TABLE IF NOT EXISTS billing_model_rates (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT,
     UNIQUE(model_alias,metric,resolution,effective_month)
+CREATE TABLE IF NOT EXISTS provider_request_metrics (
+    id TEXT PRIMARY KEY,
+    api_key_id TEXT NOT NULL,
+    project_name TEXT NOT NULL,
+    model_alias TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    channel_name TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('succeeded','failed','unknown')),
+    duration_ms INTEGER NOT NULL CHECK(duration_ms >= 0),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_provider_request_metrics_project_created
+    ON provider_request_metrics(project_name, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_provider_request_metrics_model_channel_created
+    ON provider_request_metrics(model_alias, channel_id, created_at DESC);
 );
 CREATE TABLE IF NOT EXISTS app_migrations (
     id TEXT PRIMARY KEY,

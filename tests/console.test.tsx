@@ -151,6 +151,7 @@ function installFetch(data: MockData = {}) {
       ] });
     }
     if (url.pathname === "/api/internal/inference/usage") return jsonResponse({ usage: [{ id: "usage-1", projectName: "customer_a", apiKeyId: "key-a", model: "glm-5.2", provider: "volcengine_ark", status: "succeeded", inputTokens: 10, outputTokens: 20, generatedImages: null, videoSeconds: null, createdAt: "2026-09-02 08:00:00" }] });
+    if (url.pathname === "/api/internal/inference/channel-stats") return jsonResponse({ stats: [] });
     if (url.pathname === "/api/internal/inference/tasks") return jsonResponse({ tasks: [{ id: "task-1", object: "video", model: "wan3.0-video", status: "running", progress: 50, created_at: 1_788_000_000 }] });
     if (url.pathname === "/api/internal/billing/rates") return jsonResponse({ month: url.searchParams.get("month"), rates: [
       { model: "glm-5.2", displayName: "GLM 5.2", provider: "volcengine_ark", modality: "text", configured: true, sourceMonths: ["2026-09"], prices: { inputPerMillionYuan: "8.000000", outputPerMillionYuan: "28.000000" }, rules: [{ metric: "input_tokens", dimension: "", unitSize: 1000000, unitPriceYuan: "8.000000" }, { metric: "output_tokens", dimension: "", unitSize: 1000000, unitPriceYuan: "28.000000" }], editableRules: [{ metric: "input_tokens", dimension: "", unitSize: 1000000, unitPriceYuan: "8.000000" }, { metric: "output_tokens", dimension: "", unitSize: 1000000, unitPriceYuan: "28.000000" }], officialSource: { version: "2026-09-04", url: "https://www.volcengine.com/docs/82379/1544106" } },
