@@ -5,6 +5,7 @@ import asyncio
 import binascii
 import hashlib
 import json
+import logging
 import os
 import random
 import re
@@ -14,7 +15,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, AsyncIterator, Callable
+from typing import Any, AsyncIterator, Awaitable, Callable
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
@@ -53,6 +54,7 @@ TOKENHUB_SEEDREAM_MODELS = {
 }
 TERMINAL_TASK_STATUSES = {"succeeded", "failed", "canceled"}
 ACTIVE_TASK_STATUSES = {"queued", "running"}
+logger = logging.getLogger(__name__)
 ALIYUN_REGIONS = {
     "cn-beijing": "cn-beijing",
     "ap-southeast-1": "ap-southeast-1",
@@ -757,9 +759,11 @@ class ProviderRelay:
             ).fetchall()
             members = connection.execute(
                 "SELECT g.project_name,g.model_alias,g.channel_id,g.weight,c.name,c.provider,c.status,"
-                "m.upstream_model,m.capabilities_json "
+                "m.upstream_model,m.capabilities_json,h.state AS health_state,h.failure_count,"
+                "h.last_error_class,h.last_failure_at,h.cooldown_until,h.probe_expires_at "
                 "FROM project_model_channels g JOIN provider_channels c ON c.id=g.channel_id "
                 "JOIN model_catalog m ON m.alias=g.model_alias "
+                "LEFT JOIN channel_health h ON h.project_name=g.project_name AND h.model_alias=g.model_alias AND h.channel_id=g.channel_id "
                 "WHERE g.project_name=? AND c.deleted_at IS NULL AND c.provider!='maxmodel' ORDER BY c.name,c.id", (canonical,),
             ).fetchall()
         grouped: dict[str, list[dict[str, Any]]] = {}
@@ -767,6 +771,9 @@ class ProviderRelay:
             grouped.setdefault(member["model_alias"], []).append({
                 "channelId": member["channel_id"], "name": member["name"], "provider": member["provider"],
                 "status": member["status"], "weight": member["weight"],
+                "health": {"state": member["health_state"] or "healthy", "failureCount": member["failure_count"] or 0,
+                           "lastErrorClass": member["last_error_class"], "lastFailureAt": member["last_failure_at"],
+                           "cooldownUntil": member["cooldown_until"], "probeExpiresAt": member["probe_expires_at"]},
                 "capabilities": _channel_model(member["model_alias"], member["provider"],
                                                 member["upstream_model"], member["capabilities_json"])[1],
             })
@@ -800,7 +807,7 @@ class ProviderRelay:
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             binding = connection.execute(
-                "SELECT version FROM project_model_bindings WHERE project_name=? AND model_alias=?",
+                "SELECT version,enabled FROM project_model_bindings WHERE project_name=? AND model_alias=?",
                 (canonical, alias),
             ).fetchone()
             if version != (binding["version"] if binding else 0):
@@ -841,6 +848,16 @@ class ProviderRelay:
                 "updated_at=CURRENT_TIMESTAMP,version=version+1",
                 (canonical, alias, int(enabled), actor_id),
             )
+            if binding is not None and bool(binding["enabled"]) != bool(enabled):
+                # Results from requests admitted under the previous binding
+                # state must not change health after an administrator toggles it.
+                connection.execute(
+                    "UPDATE channel_health SET generation=generation+1,"
+                    "state=CASE WHEN state='half_open' THEN 'open' ELSE state END,"
+                    "probe_token=NULL,probe_expires_at=NULL "
+                    "WHERE project_name=? AND model_alias=?",
+                    (canonical, alias),
+                )
             existing = connection.execute(
                 "SELECT channel_id FROM project_model_channels WHERE project_name=? AND model_alias=?", (canonical, alias)
             ).fetchall()
@@ -1404,8 +1421,6 @@ class ProviderRelay:
                 ),
             )
 
-    def _speech_headers(
-        self, route: ModelRoute, *, resource_id: str | None, request_id: str, require_usage: bool = False
     @staticmethod
     def _channel_request_status(error: BaseException) -> str:
         if isinstance(error, asyncio.CancelledError):
@@ -1532,6 +1547,8 @@ class ProviderRelay:
             })
         return result
 
+    def _speech_headers(
+        self, route: ModelRoute, *, resource_id: str | None, request_id: str, require_usage: bool = False
     ) -> dict[str, str]:
         headers = self._headers(route)
         headers.update({
@@ -1553,10 +1570,11 @@ class ProviderRelay:
         request_id: str,
         resource_id: str | None,
         require_usage: bool = False,
+        connect_budget: float | None = None,
     ) -> tuple[httpx.Response, dict[str, Any]]:
         try:
             async with httpx.AsyncClient(
-                timeout=self._model_timeout(generation=not path.endswith("/query")),
+                timeout=self._model_timeout(generation=not path.endswith("/query"), connect_budget=connect_budget),
                 transport=self.transport,
             ) as client:
                 response = await client.post(
@@ -1625,57 +1643,55 @@ class ProviderRelay:
     async def embeddings(
         self, principal: ApiPrincipal, alias: str, payload: dict[str, Any], *, multimodal: bool
     ) -> tuple[dict[str, Any], str]:
-        route = self.resolve(principal, alias, operation="embeddings", multimodal=multimodal)
+        route = self.resolve(principal, alias, operation="embeddings", multimodal=multimodal, resilient=True)
         if route.modality != "embedding" or not route.capabilities.get("embeddings"):
             raise ApiError("该模型不支持向量化接口", 422, "model_modality_mismatch")
         if multimodal and not route.capabilities.get("multimodal"):
             raise ApiError("该模型不支持多模态向量化", 422, "model_operation_unsupported")
-        upstream = dict(payload)
-        upstream["model"] = route.upstream_model
-        # Ark's current embedding-vision release accepts text through the
-        # multimodal endpoint. Preserve an OpenAI-compatible text endpoint by
-        # adapting a single text input and normalising the provider response.
-        adapt_vision_text = not multimodal and route.upstream_model.startswith(
-            "doubao-embedding-vision-"
+        async def send(candidate: ModelRoute, connect_budget: float | None):
+            upstream = dict(payload)
+            upstream["model"] = candidate.upstream_model
+            # Ark's current embedding-vision release accepts text through the
+            # multimodal endpoint. Preserve the compatible surface by adapting
+            # one text input and normalizing the provider response.
+            adapt_vision_text = not multimodal and candidate.upstream_model.startswith(
+                "doubao-embedding-vision-"
+            )
+            if adapt_vision_text:
+                input_value = upstream.get("input")
+                if isinstance(input_value, list):
+                    if len(input_value) != 1 or not isinstance(input_value[0], str):
+                        raise ApiError("当前模型的文本向量化一次仅支持一个字符串", 422, "embedding_batch_unsupported")
+                    input_value = input_value[0]
+                if not isinstance(input_value, str):
+                    raise ApiError("当前模型的文本向量化仅支持字符串输入", 422, "embedding_input_invalid")
+                upstream["input"] = [{"type": "text", "text": input_value}]
+                upstream.pop("sparse_embedding", None)
+            response, data = await self._request(
+                candidate, "POST", "/embeddings/multimodal" if multimodal or adapt_vision_text else "/embeddings",
+                upstream, connect_budget=connect_budget,
+            )
+            if adapt_vision_text:
+                provider_data = data.get("data")
+                vector = provider_data.get("embedding") if isinstance(provider_data, dict) else None
+                if not isinstance(vector, list):
+                    raise ApiError("模型供应商返回了无效向量", 502, "provider_response_invalid")
+                data = {
+                    "object": "list",
+                    "data": [{"object": "embedding", "index": 0, "embedding": vector}],
+                    "model": candidate.alias,
+                    "usage": data.get("usage") if isinstance(data.get("usage"), dict) else {},
+                }
+            else:
+                data["model"] = candidate.alias
+            return response, data, adapt_vision_text
+
+        route, (response, data, adapt_vision_text) = await self._call_resilient(
+            principal, route, "embeddings", send,
+            compatible=lambda candidate: self._route_supports_operation(
+                candidate, "embeddings", multimodal=multimodal,
+            ),
         )
-        if adapt_vision_text:
-            input_value = upstream.get("input")
-            if isinstance(input_value, list):
-                if len(input_value) != 1 or not isinstance(input_value[0], str):
-                    raise ApiError(
-                        "当前模型的文本向量化一次仅支持一个字符串",
-                        422,
-                        "embedding_batch_unsupported",
-                    )
-                input_value = input_value[0]
-            if not isinstance(input_value, str):
-                raise ApiError(
-                    "当前模型的文本向量化仅支持字符串输入",
-                    422,
-                    "embedding_input_invalid",
-                )
-            upstream["input"] = [{"type": "text", "text": input_value}]
-            upstream.pop("sparse_embedding", None)
-        response, data = await self._track_channel_request(
-            principal,
-            route,
-            "POST",
-            "/embeddings/multimodal" if multimodal or adapt_vision_text else "/embeddings",
-            upstream,
-        )
-        if adapt_vision_text:
-            provider_data = data.get("data")
-            vector = provider_data.get("embedding") if isinstance(provider_data, dict) else None
-            if not isinstance(vector, list):
-                raise ApiError("模型供应商返回了无效向量", 502, "provider_response_invalid")
-            data = {
-                "object": "list",
-                "data": [{"object": "embedding", "index": 0, "embedding": vector}],
-                "model": route.alias,
-                "usage": data.get("usage") if isinstance(data.get("usage"), dict) else {},
-            }
-        else:
-            data["model"] = route.alias
         request_id = _provider_request_id(response.headers, data) or f"req_{uuid.uuid4().hex}"
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         self._record_usage(
@@ -1692,7 +1708,7 @@ class ProviderRelay:
     async def synthesize_speech(
         self, principal: ApiPrincipal, alias: str, payload: dict[str, Any]
     ) -> tuple[bytes, str, str]:
-        route = self.resolve(principal, alias, operation="tts")
+        route = self.resolve(principal, alias, operation="tts", resilient=True)
         if route.modality != "audio" or route.protocol != "speech_tts":
             raise ApiError("该模型不支持语音合成接口", 422, "model_modality_mismatch")
         text = str(payload.get("input") or "").strip()
@@ -1724,121 +1740,76 @@ class ProviderRelay:
                 "additions": _json({"disable_markdown_filter": False}),
             },
         }
-        try:
-            async with httpx.AsyncClient(timeout=self._model_timeout(generation=True), transport=self.transport) as client:
-                response = await client.post(
-                    f"{self._base_url(route)}/api/v3/tts/unidirectional/sse",
-                    headers=self._speech_headers(
-                        route, resource_id=route.upstream_model, request_id=request_id, require_usage=True
-        metric_started = time.monotonic()
-                    ),
-                    json=body,
-                )
-        except httpx.RequestError as error:
-            failure = self._transport_error(error, submitted=True)
-            self._record_channel_request(
-                principal=principal,
-                route=route,
-                operation="tts",
-                status=self._channel_request_status(failure),
-                duration_ms=round((time.monotonic() - metric_started) * 1000),
-            )
-            raise failure from error
-        if response.status_code >= 400:
-            raise ApiError(
-                response.headers.get("x-api-message") or "豆包语音服务拒绝了请求",
-                response.status_code,
-                "provider_request_failed",
-            )
-        chunks: list[bytes] = []
-            self._record_channel_request(
-                principal=principal,
-                route=route,
-                operation="tts",
-                status="failed",
-                duration_ms=round((time.monotonic() - metric_started) * 1000),
-            )
-        provider_request_id = response.headers.get("x-tt-logid") or request_id
-        for line in response.text.splitlines():
-            if not line.startswith("data:"):
-                continue
+        async def send(candidate: ModelRoute, connect_budget: float | None):
             try:
-                event = json.loads(line[5:].strip())
-            except ValueError:
-                continue
-            if not isinstance(event, dict):
-                continue
-            code = event.get("code")
-            if code not in {None, 0, 20000000}:
-                raise ApiError(str(event.get("message") or "语音合成失败")[:500], 502, "provider_request_failed")
-            encoded = event.get("data")
-            if isinstance(encoded, str) and encoded:
+                async with httpx.AsyncClient(
+                    timeout=self._model_timeout(generation=True, connect_budget=connect_budget),
+                    transport=self.transport,
+                ) as client:
+                    response = await client.post(
+                        f"{self._base_url(candidate)}/api/v3/tts/unidirectional/sse",
+                        headers=self._speech_headers(candidate, resource_id=candidate.upstream_model,
+                                                     request_id=request_id, require_usage=True),
+                        json=body,
+                    )
+            except httpx.RequestError as error:
+                raise self._transport_error(error, submitted=True) from error
+            if response.status_code >= 400:
+                raise ApiError(response.headers.get("x-api-message") or "豆包语音服务拒绝了请求",
+                               response.status_code, "provider_request_failed")
+            chunks: list[bytes] = []
+            provider_request_id = response.headers.get("x-tt-logid") or request_id
+            for line in response.text.splitlines():
+                if not line.startswith("data:"):
+                    continue
                 try:
-                    chunks.append(base64.b64decode(encoded, validate=True))
-                except (ValueError, binascii.Error) as error:
-                self._record_channel_request(
-                    principal=principal,
-                    route=route,
-                    operation="tts",
-                    status="failed",
-                    duration_ms=round((time.monotonic() - metric_started) * 1000),
-                )
-                    raise ApiError("语音数据格式无效", 502, "provider_response_invalid") from error
-        if not chunks:
-            raise ApiError("语音服务未返回音频数据", 502, "provider_response_invalid")
+                    event = json.loads(line[5:].strip())
+                except ValueError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                code = event.get("code")
+                if code not in {None, 0, 20000000}:
+                    raise ApiError(str(event.get("message") or "语音合成失败")[:500], 502, "provider_request_failed")
+                encoded = event.get("data")
+                if isinstance(encoded, str) and encoded:
+                    try:
+                        chunks.append(base64.b64decode(encoded, validate=True))
+                    except (ValueError, binascii.Error) as error:
+                        raise ApiError("语音数据格式无效", 502, "provider_response_invalid") from error
+            if not chunks:
+                raise ApiError("语音服务未返回音频数据", 502, "provider_response_invalid")
+            return b"".join(chunks), provider_request_id
+
+        route, (audio, provider_request_id) = await self._call_resilient(principal, route, "tts", send)
         self._record_usage(
             request_id=f"aud_{uuid.uuid4().hex}", principal=principal, route=route,
             status="succeeded", provider_request_id=provider_request_id,
-                    self._record_channel_request(
-                        principal=principal,
-                        route=route,
-                        operation="tts",
-                        status="failed",
-                        duration_ms=round((time.monotonic() - metric_started) * 1000),
-                    )
             input_characters=len(text),
         )
-            self._record_channel_request(
-                principal=principal,
-                route=route,
-                operation="tts",
-                status="failed",
-                duration_ms=round((time.monotonic() - metric_started) * 1000),
-            )
         media_types = {"mp3": "audio/mpeg", "pcm": "audio/L16", "ogg_opus": "audio/ogg"}
-        self._record_channel_request(
-            principal=principal,
-            route=route,
-            operation="tts",
-            status="succeeded",
-            duration_ms=round((time.monotonic() - metric_started) * 1000),
-        )
-        return b"".join(chunks), media_types[output_format], provider_request_id
+        return audio, media_types[output_format], provider_request_id
 
     async def generate_audio(
         self, principal: ApiPrincipal, alias: str, payload: dict[str, Any]
     ) -> tuple[dict[str, Any], str]:
-        route = self.resolve(principal, alias, operation="audio_generation")
+        route = self.resolve(principal, alias, operation="audio_generation", resilient=True)
         if route.modality != "audio" or route.protocol != "speech_audio_generation":
             raise ApiError("该模型不支持音频生成接口", 422, "model_modality_mismatch")
         prompt = str(payload.get("prompt") or "").strip()
         if not prompt or len(prompt) > 4000:
             raise ApiError("prompt不能为空或过长", 422, "audio_prompt_invalid")
         request_id = str(uuid.uuid4())
-        upstream = {key: value for key, value in payload.items() if key in {
-            "speaker", "audio_url", "audio_data", "image_url", "image_data", "duration", "format"
-        }}
-        upstream["text_prompt"] = prompt
-        upstream["model"] = route.upstream_model
-        response, data = await self._track_channel_request(
-            principal,
-            route,
-            "audio_generation",
-            lambda: self._speech_request(
-                route, "/api/v3/tts/create", upstream,
-                request_id=request_id, resource_id=None,
-            ),
-        )
+        async def send(candidate: ModelRoute, connect_budget: float | None):
+            upstream = {key: value for key, value in payload.items() if key in {
+                "speaker", "audio_url", "audio_data", "image_url", "image_data", "duration", "format"
+            }}
+            upstream["text_prompt"] = prompt
+            upstream["model"] = candidate.upstream_model
+            return await self._speech_request(candidate, "/api/v3/tts/create", upstream,
+                                              request_id=request_id, resource_id=None,
+                                              connect_budget=connect_budget)
+        route, (response, data) = await self._call_resilient(principal, route, "audio_generation", send)
         content = data.get("data") if isinstance(data.get("data"), dict) else data
         duration = content.get("original_duration") if isinstance(content, dict) else None
         try:
@@ -1862,6 +1833,7 @@ class ProviderRelay:
         alias: str,
         payload: dict[str, Any],
         idempotency_key: str | None,
+        *, acquire_quota=None, request_state=None,
     ) -> dict[str, Any]:
         audio_url = str(payload.get("url") or "").strip()
         if not audio_url.startswith("https://") or len(audio_url) > 2048:
@@ -1879,11 +1851,15 @@ class ProviderRelay:
             if existing:
                 if existing['project_name'] != principal.project_name:
                     raise ApiError('录音识别任务不存在', 404, 'transcription_task_not_found')
-                self.model_rate.check(principal, existing['model_alias'], 'inference', existing_task=True)
+                self.model_rate.check(principal, existing['model_alias'], 'inference', existing_task=True, request_state=request_state)
+                if acquire_quota is not None:
+                    await acquire_quota()
                 return self._transcription_public(existing)
         self.require_enabled()
-        alias = self.model_rate.check(principal, alias, 'inference')
-        route = self.resolve(principal, alias, operation="asr")
+        alias = self.model_rate.check(principal, alias, 'inference', request_state=request_state)
+        if acquire_quota is not None:
+            await acquire_quota()
+        route = self.resolve(principal, alias, operation="asr", resilient=True)
         task, created = self._create_task(
             principal, route, "transcription", normalized, idempotency_key
         )
@@ -1903,14 +1879,21 @@ class ProviderRelay:
         if normalized["language"]:
             request_body["request"]["language"] = normalized["language"]
         try:
-            response, _ = await self._track_channel_request(
-                principal,
-                route,
-                "/api/v3/auc/bigmodel/submit",
-                request_body,
-                request_id=upstream_id,
-                resource_id=route.upstream_model,
-            )
+            async def send(candidate: ModelRoute, connect_budget: float | None):
+                with self.database.connect() as connection:
+                    changed = connection.execute(
+                        "UPDATE inference_tasks SET channel_id=?,credential_id=?,upstream_model=? "
+                        "WHERE id=? AND status='queued' AND upstream_task_id IS NULL",
+                        (candidate.channel_id, candidate.credential_id, candidate.upstream_model, task["id"]),
+                    ).rowcount
+                if changed != 1:
+                    raise ApiError("识别任务状态已改变，不能重新提交", 409, "task_route_changed")
+                return await self._speech_request(
+                    candidate, "/api/v3/auc/bigmodel/submit", request_body,
+                    request_id=upstream_id, resource_id=candidate.upstream_model,
+                    connect_budget=connect_budget,
+                )
+            route, (response, _) = await self._call_resilient(principal, route, "asr", send)
         except Exception:
             with self.database.connect() as connection:
                 connection.execute(
@@ -2038,7 +2021,7 @@ class ProviderRelay:
                         operation,
                         lambda: self._request(
                             candidate, "POST", path, upstream_payload,
-                            connect_budget=max(0.001, remaining),
+                            connect_budget=max(0.001, remaining) if last_error else None,
                         ),
                     )
                 except ApiError as error:
@@ -2095,11 +2078,13 @@ class ProviderRelay:
             if ticket is None:
                 continue
             emitted = False
+            stream_result: dict[str, bool] = {}
             async with self.channel_health.hold(ticket):
                 try:
                     async for chunk in self._text_stream_once(
                         principal, alias, operation, payload, user_session_id=user_session_id,
-                        route=candidate, connect_budget=max(0.001, remaining),
+                        route=candidate, connect_budget=max(0.001, remaining) if last_error else None,
+                        health_result=stream_result,
                     ):
                         emitted = True
                         yield chunk
@@ -2111,7 +2096,8 @@ class ProviderRelay:
                         raise
                     last_error = error
                     continue
-                self.channel_health.success(ticket)
+                if not stream_result.get("error"):
+                    self.channel_health.success(ticket)
             return
         if last_error is not None:
             raise last_error
@@ -2121,6 +2107,7 @@ class ProviderRelay:
         self, principal: ApiPrincipal, alias: str, operation: str, payload: dict[str, Any],
         *, user_session_id: str | None = None, route: ModelRoute | None = None,
         connect_budget: float | None = None,
+        health_result: dict[str, bool] | None = None,
     ) -> AsyncIterator[bytes]:
         route = route or self.validate_text_operation(principal, alias, operation, stream=True, payload=payload)
         self.validate_deepseek_text_payload(route, operation, payload)
@@ -2145,6 +2132,8 @@ class ProviderRelay:
         stream_completed = False
         stream_error = False
         known_unsent = False
+        metric_started = time.monotonic()
+        metric_status = "unknown"
         try:
             async with client.stream(
                 "POST",
@@ -2160,8 +2149,6 @@ class ProviderRelay:
                     except ValueError:
                         data = {}
                     message = data.get("message") if isinstance(data, dict) else None
-        metric_started = time.monotonic()
-        metric_status = "unknown"
                     raise ApiError(
                         str(message or "模型供应商拒绝了流式请求")[:500],
                         response.status_code,
@@ -2202,6 +2189,7 @@ class ProviderRelay:
         except httpx.RequestError as error:
             failure = self._transport_error(error, submitted=True)
             known_unsent = classify_failure(failure).safe_to_retry
+            metric_status = self._channel_request_status(failure)
             raise failure from error
         except ssl.SSLError as error:
             failure = self._ssl_error(submitted=True)
@@ -2214,23 +2202,9 @@ class ProviderRelay:
             metric_status = "failed" if stream_error else "succeeded" if stream_completed else "unknown"
         finally:
             await client.aclose()
+            if health_result is not None:
+                health_result["error"] = stream_error
             if not known_unsent:
-                self._record_usage(
-                request_id=request_id,
-                principal=principal,
-                route=route,
-                status="succeeded" if usage and (route.provider != "vega" or stream_completed and not stream_error) else "unknown",
-                provider_request_id=provider_request_id,
-                    usage=usage,
-                )
-
-            metric_status = self._channel_request_status(failure)
-    def _find_idempotent_task(
-        self, principal: ApiPrincipal, operation: str, idempotency_key: str, request_hash: str
-    ) -> dict[str, Any] | None:
-        with self.database.connect() as connection:
-            row = connection.execute(
-                "SELECT * FROM inference_tasks WHERE api_key_id=? AND operation=? AND idempotency_key=?",
                 self._record_channel_request(
                     principal=principal,
                     route=route,
@@ -2238,6 +2212,21 @@ class ProviderRelay:
                     status=metric_status,
                     duration_ms=round((time.monotonic() - metric_started) * 1000),
                 )
+                self._record_usage(
+                    request_id=request_id,
+                    principal=principal,
+                    route=route,
+                    status="succeeded" if usage and (route.provider != "vega" or stream_completed and not stream_error) else "unknown",
+                    provider_request_id=provider_request_id,
+                    usage=usage,
+                )
+
+    def _find_idempotent_task(
+        self, principal: ApiPrincipal, operation: str, idempotency_key: str, request_hash: str
+    ) -> dict[str, Any] | None:
+        with self.database.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM inference_tasks WHERE api_key_id=? AND operation=? AND idempotency_key=?",
                 (principal.id, operation, idempotency_key),
             ).fetchone()
         if row is None:
@@ -2588,6 +2577,7 @@ class ProviderRelay:
                 route = self.resolve(
                     principal, alias, operation="image",
                     compatible=lambda candidate: self._image_upstream_payload(candidate, payload) is not None,
+                    resilient=True,
                 )
         if existing:
             task, created = existing, False
@@ -2611,23 +2601,170 @@ class ProviderRelay:
                 raise ApiError("上次生图结果尚未确认，请联系管理员核对，勿更换幂等键重复付费生成", 409,
                                "idempotency_outcome_unknown", details={"taskId": task["id"], "outcomeUnknown": True})
             raise ApiError("相同幂等请求此前执行失败", 409, "idempotency_request_failed")
-        job = asyncio.create_task(self._execute_image(principal, route, upstream, task))
+        job = asyncio.create_task(self._execute_image(principal, route, upstream, task, payload))
         self._image_jobs.add(job)
         job.add_done_callback(self._image_job_done)
         # A closed browser connection must not abort an already submitted paid
         # generation. The same idempotency key can retrieve the cached response.
         return await asyncio.shield(job)
 
+    async def _submit_resilient_task(
+        self, principal: ApiPrincipal, initial: ModelRoute, task: dict[str, Any], operation: str,
+        prepare: Callable[[ModelRoute], tuple[str, dict[str, Any]]], *,
+        compatible: Callable[[ModelRoute], bool] | None = None, resource_bound: bool = False,
+        original_payload: dict[str, Any] | None = None,
+        validate_response: Callable[[ModelRoute, httpx.Response, dict[str, Any]], None] | None = None,
+    ) -> tuple[ModelRoute, httpx.Response, dict[str, Any]]:
+        attempted: set[str] = set()
+        deadline = time.monotonic() + self.settings.model_connect_timeout_seconds
+        candidate: ModelRoute | None = initial
+        task.setdefault("channel_id", initial.channel_id)
+        task.setdefault("credential_id", initial.credential_id)
+        last_error: ApiError | None = None
+        while len(attempted) < 3:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 and last_error is not None:
+                raise last_error
+            if candidate is None:
+                try:
+                    candidate = self.resolve(principal, initial.alias, operation=operation, resilient=True,
+                                             excluded_channels=attempted, compatible=compatible,
+                                             resource_bound=resource_bound)
+                except ApiError:
+                    if last_error is not None:
+                        raise last_error
+                    raise
+            attempted.add(candidate.channel_id)
+            path, upstream = prepare(candidate)
+            ticket = self.channel_health.acquire(principal.project_name, initial.alias, candidate.channel_id)
+            if ticket is None:
+                candidate = None
+                continue
+            metadata = _loaded(task.get("billing_metadata_json"), {})
+            if candidate.provider == "vega":
+                metadata["providerTransport"] = "tokenhub"
+            else:
+                metadata.pop("providerTransport", None)
+            if operation == "video" and original_payload is not None:
+                original_metadata = original_payload.get("metadata")
+                original_metadata = original_metadata if isinstance(original_metadata, dict) else {}
+                if original_metadata.get("resolution") is None:
+                    default_resolution = {"aliyun_bailian": "1080p", "minimax": "768p"}.get(candidate.provider)
+                    if default_resolution is None:
+                        metadata.pop("resolution", None)
+                    else:
+                        metadata["resolution"] = default_resolution
+            with self.database.connect() as connection:
+                changed = connection.execute(
+                    "UPDATE inference_tasks SET channel_id=?,credential_id=?,upstream_model=?,billing_metadata_json=? "
+                    "WHERE id=? AND status='queued' AND upstream_task_id IS NULL AND channel_id=? AND credential_id=?",
+                    (candidate.channel_id, candidate.credential_id, candidate.upstream_model, _json(metadata),
+                     task["id"], task["channel_id"], task["credential_id"]),
+                ).rowcount
+            if changed != 1:
+                self.channel_health.abandon(ticket)
+                raise ApiError("任务状态已改变，不能重新提交", 409, "task_route_changed")
+            task.update(channel_id=candidate.channel_id, credential_id=candidate.credential_id,
+                        upstream_model=candidate.upstream_model, billing_metadata_json=_json(metadata),
+                        _selected_route=candidate)
+            async with self.channel_health.hold(ticket):
+                try:
+                    async def send_attempt():
+                        response, data = await self._request(
+                            candidate, "POST", path, upstream,
+                            connect_budget=max(0.001, remaining) if last_error else None,
+                        )
+                        if validate_response is not None:
+                            validate_response(candidate, response, data)
+                        return response, data
+
+                    response, data = await self._track_channel_request(principal, candidate, operation, send_attempt)
+                except ApiError as error:
+                    classification = classify_failure(error)
+                    if classification.category:
+                        self.channel_health.failure(ticket, classification.category)
+                    if not classification.safe_to_retry:
+                        raise
+                    last_error = error
+                    candidate = None
+                    continue
+                self.channel_health.success(ticket)
+                return candidate, response, data
+        if last_error is not None:
+            raise last_error
+        raise ApiError("当前模型没有可用的健康渠道，请稍后重试", 503, "model_channels_unavailable")
+
+    async def _call_resilient(
+        self, principal: ApiPrincipal, initial: ModelRoute, operation: str,
+        send: Callable[[ModelRoute, float | None], Awaitable[Any]], *,
+        compatible: Callable[[ModelRoute], bool] | None = None,
+    ) -> tuple[ModelRoute, Any]:
+        """Run a provider operation with project-scoped health and safe connect failover."""
+        attempted: set[str] = set()
+        deadline = time.monotonic() + self.settings.model_connect_timeout_seconds
+        candidate: ModelRoute | None = initial
+        last_error: ApiError | None = None
+        while len(attempted) < 3:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 and last_error is not None:
+                raise last_error
+            if candidate is None:
+                try:
+                    candidate = self.resolve(principal, initial.alias, operation=operation, resilient=True,
+                                             excluded_channels=attempted, compatible=compatible)
+                except ApiError:
+                    if last_error is not None:
+                        raise last_error
+                    raise
+            attempted.add(candidate.channel_id)
+            ticket = self.channel_health.acquire(principal.project_name, initial.alias, candidate.channel_id)
+            if ticket is None:
+                candidate = None
+                continue
+            async with self.channel_health.hold(ticket):
+                try:
+                    result = await self._track_channel_request(
+                        principal, candidate, operation,
+                        lambda: send(candidate, max(0.001, remaining) if last_error else None),
+                    )
+                except ApiError as error:
+                    classification = classify_failure(error)
+                    if classification.category:
+                        self.channel_health.failure(ticket, classification.category)
+                    if not classification.safe_to_retry:
+                        raise
+                    last_error = error
+                    candidate = None
+                    continue
+                self.channel_health.success(ticket)
+                return candidate, result
+        if last_error is not None:
+            raise last_error
+        raise ApiError("当前模型没有可用的健康渠道，请稍后重试", 503, "model_channels_unavailable")
+
     async def _execute_image(
-        self, principal: ApiPrincipal, route: ModelRoute, upstream: dict[str, Any], task: dict[str, Any]
+        self, principal: ApiPrincipal, route: ModelRoute, upstream: dict[str, Any], task: dict[str, Any],
+        payload: dict[str, Any],
     ) -> dict[str, Any]:
         try:
-            image_path = "/v1/wand/si-image/generation" if route.provider == "vega" and route.alias in TOKENHUB_SEEDREAM_MODELS else "/images/generations"
-            response, data = await self._request(route, "POST", image_path, upstream)
+            def prepare(candidate: ModelRoute) -> tuple[str, dict[str, Any]]:
+                path = "/v1/wand/si-image/generation" if candidate.provider == "vega" and candidate.alias in TOKENHUB_SEEDREAM_MODELS else "/images/generations"
+                return path, self._image_upstream_payload(candidate, payload)
+            def validate_image(candidate: ModelRoute, _response: httpx.Response, data: dict[str, Any]) -> None:
+                if candidate.provider in {"byteplus_modelark", "modeltop"} or candidate.alias in TOKENHUB_SEEDREAM_MODELS and candidate.provider == "vega":
+                    images = data.get("data") if isinstance(data.get("data"), list) else []
+                    if not any(isinstance(item, dict) and (item.get("url") or item.get("b64_json")) and not item.get("error") for item in images):
+                        raise ApiError("模型供应商未返回成功生成的图片", 502, "provider_response_invalid", details={"outcomeUnknown": False})
+            route, response, data = await self._submit_resilient_task(
+                principal, route, task, "image", prepare,
+                compatible=lambda candidate: self._image_upstream_payload(candidate, payload) is not None,
+                validate_response=validate_image,
+            )
             provider_id: str | None = None
             if route.provider == "maxmodel":
                 data, provider_id = self._maxmodel_image_response(response, data)
         except (ApiError, asyncio.CancelledError) as error:
+            route = task.get("_selected_route", route)
             if isinstance(error, asyncio.CancelledError):
                 failure = ApiError("服务中断，生图结果未确认，请勿重复提交", 503, "provider_outcome_unknown",
                                    details={"outcomeUnknown": True})
@@ -2636,7 +2773,6 @@ class ProviderRelay:
             uncertain = failure.details.get("outcomeUnknown") is True
             with self.database.connect() as connection:
                 connection.execute(
-        metric_started = time.monotonic()
                     "UPDATE inference_tasks SET status='failed',error_code=?,error_message=?,"
                     "metadata_json=?,completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
                     (failure.code, failure.message, _json({"outcomeUnknown": uncertain}), task["id"]),
@@ -2650,13 +2786,6 @@ class ProviderRelay:
         images = data.get("data") if isinstance(data.get("data"), list) else []
         if route.provider in {"byteplus_modelark", "modeltop"} or route.alias in TOKENHUB_SEEDREAM_MODELS and route.provider == "vega":
             # A partial batch can contain error entries. Only actual outputs
-            self._record_channel_request(
-                principal=principal,
-                route=route,
-                operation="image",
-                status=self._channel_request_status(error),
-                duration_ms=round((time.monotonic() - metric_started) * 1000),
-            )
             # count as successful images; an empty/malformed response is not free usage.
             images = [item for item in images if isinstance(item, dict) and (item.get("url") or item.get("b64_json")) and not item.get("error")]
             if not images:
@@ -2675,26 +2804,12 @@ class ProviderRelay:
                 "metadata_json=?,completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
                 (provider_id, _json({"response": data}), task["id"]),
             )
-                self._record_channel_request(
-                    principal=principal,
-                    route=route,
-                    operation="image",
-                    status="failed",
-                    duration_ms=round((time.monotonic() - metric_started) * 1000),
-                )
         self._record_usage(
             request_id=task["id"],
             task_id=task["id"],
             principal=principal,
             route=route,
             status="succeeded",
-        self._record_channel_request(
-            principal=principal,
-            route=route,
-            operation="image",
-            status="succeeded",
-            duration_ms=round((time.monotonic() - metric_started) * 1000),
-        )
             provider_request_id=provider_id,
             usage=usage,
             generated_images=(sum(1 for item in images if isinstance(item, dict) and (item.get("url") or item.get("b64_json")) and not item.get("error")) or None),
@@ -3086,13 +3201,16 @@ class ProviderRelay:
         alias: str,
         payload: dict[str, Any],
         idempotency_key: str | None,
+        *, acquire_quota=None, request_state=None,
     ) -> dict[str, Any]:
         if idempotency_key:
             existing = self._find_idempotent_task(principal, "video", idempotency_key, _request_hash("video", payload))
             if existing:
                 if existing['project_name'] != principal.project_name:
                     raise ApiError('视频任务不存在', 404, 'video_task_not_found')
-                self.model_rate.check(principal, existing["model_alias"], 'inference', existing_task=True)
+                self.model_rate.check(principal, existing["model_alias"], 'inference', existing_task=True, request_state=request_state)
+                if acquire_quota is not None:
+                    await acquire_quota()
                 if existing["status"] not in TERMINAL_TASK_STATUSES:
                     old_route = self._task_route(existing)
                     if old_route.provider == "vega" and not self._is_tokenhub_route(old_route):
@@ -3100,7 +3218,9 @@ class ProviderRelay:
                                        410, "legacy_vod_retired", details={"taskId": existing["id"]})
                 return self._video_public(existing)
         self.require_enabled()
-        alias = self.model_rate.check(principal, alias, 'inference')
+        alias = self.model_rate.check(principal, alias, 'inference', request_state=request_state)
+        if acquire_quota is not None:
+            await acquire_quota()
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         content = metadata.get("content")
         has_draft_ref = isinstance(content, list) and any(isinstance(item, dict) and item.get("type") == "draft_task" for item in content)
@@ -3124,7 +3244,7 @@ class ProviderRelay:
         try:
             route = self.resolve(
                 principal, alias, operation="video", compatible=video_compatible,
-                resource_bound=_contains_asset_reference(payload),
+                resource_bound=_contains_asset_reference(payload), resilient=True,
             )
         except ApiError as error:
             if parent is not None and error.code == "model_operation_unsupported":
@@ -3153,7 +3273,30 @@ class ProviderRelay:
         if not created:
             return self._video_public(task)
         try:
-            response, data = await self._request(route, "POST", path, upstream_payload)
+            def prepare_video(candidate: ModelRoute) -> tuple[str, dict[str, Any]]:
+                candidate_path, candidate_payload = self._video_submit_payload(candidate, payload)
+                if parent is not None:
+                    candidate_payload["content"][0]["draft_task"]["id"] = parent["upstream_task_id"]
+                return candidate_path, candidate_payload
+            def validate_video(candidate: ModelRoute, _response: httpx.Response, data: dict[str, Any]) -> None:
+                if candidate.provider == "aliyun_bailian":
+                    output = data.get("output") if isinstance(data.get("output"), dict) else {}
+                    upstream_id = output.get("task_id")
+                elif candidate.provider in ARK_PROVIDERS or candidate.provider == "vega":
+                    upstream_id = data.get("id")
+                else:
+                    upstream_id = data.get("task_id")
+                    if not upstream_id and isinstance(data.get("task"), dict):
+                        upstream_id = data["task"].get("id")
+                if not isinstance(upstream_id, (str, int)) or not str(upstream_id):
+                    raise ApiError("供应商未返回任务ID", 502, "provider_task_id_missing", details={"outcomeUnknown": True})
+                if candidate.provider == "vega" and self._is_tokenhub_route(candidate) and not re.fullmatch(r"[A-Za-z0-9_-]{1,512}", str(upstream_id)):
+                    raise ApiError("TokenHub返回了无效任务ID，请勿更换幂等键重试", 502, "provider_task_id_invalid", details={"outcomeUnknown": True})
+            route, response, data = await self._submit_resilient_task(
+                principal, route, task, "video", prepare_video,
+                compatible=lambda candidate: (not self._is_tokenhub_route(candidate) or bool(idempotency_key)) and video_compatible(candidate),
+                resource_bound=_contains_asset_reference(payload), original_payload=payload, validate_response=validate_video,
+            )
             if route.provider == "aliyun_bailian":
                 output = data.get("output") if isinstance(data.get("output"), dict) else {}
                 upstream_task_id = output.get("task_id")
@@ -3172,7 +3315,6 @@ class ProviderRelay:
                 r"[A-Za-z0-9_-]{1,512}", str(upstream_task_id)
             ):
                 raise ApiError("TokenHub返回了无效任务ID，请勿更换幂等键重试", 502,
-        metric_started = time.monotonic()
                                "provider_task_id_invalid", details={"outcomeUnknown": True})
             provider_id = data.get("request_id") if route.provider == "vega" else _provider_request_id(response.headers, data)
             with self.database.connect() as connection:
@@ -3181,7 +3323,10 @@ class ProviderRelay:
                     "updated_at=CURRENT_TIMESTAMP WHERE id=?",
                     (str(upstream_task_id), provider_id, task["id"]),
                 )
+        except asyncio.CancelledError as error:
+            raise
         except ApiError as error:
+            route = task.get("_selected_route", route)
             with self.database.connect() as connection:
                 connection.execute(
                     "UPDATE inference_tasks SET status='failed',error_code=?,error_message=?,"
@@ -3195,37 +3340,15 @@ class ProviderRelay:
                 self._record_usage(request_id=task["id"], task_id=task["id"], principal=principal,
                                    route=route, status="unknown")
             raise
-            self._record_channel_request(
-                principal=principal,
-                route=route,
-                operation="video",
-                status="succeeded",
-                duration_ms=round((time.monotonic() - metric_started) * 1000),
-            )
         return self._video_public(self.get_local_task(principal, task["id"]))
 
     async def create_ark_video(
         self,
         principal: ApiPrincipal,
         alias: str,
-        except asyncio.CancelledError as error:
-            self._record_channel_request(
-                principal=principal,
-                route=route,
-                operation="video",
-                status=self._channel_request_status(error),
-                duration_ms=round((time.monotonic() - metric_started) * 1000),
-            )
-            raise
         payload: dict[str, Any],
-            self._record_channel_request(
-                principal=principal,
-                route=route,
-                operation="video",
-                status=self._channel_request_status(error),
-                duration_ms=round((time.monotonic() - metric_started) * 1000),
-            )
         idempotency_key: str | None,
+        *, acquire_quota=None, request_state=None,
     ) -> dict[str, Any]:
         metadata = {
             key: value
@@ -3237,7 +3360,7 @@ class ProviderRelay:
             normalized["duration"] = payload["duration"]
         if "seed" in payload:
             normalized["seed"] = payload["seed"]
-        return await self.create_video(principal, alias, normalized, idempotency_key)
+        return await self.create_video(principal, alias, normalized, idempotency_key, acquire_quota=acquire_quota, request_state=request_state)
 
     @staticmethod
     def _ark_video_public(task: dict[str, Any]) -> dict[str, Any]:

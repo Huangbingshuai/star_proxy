@@ -3,6 +3,8 @@ import asyncio
 import json
 import sqlite3
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -19,14 +21,22 @@ from app.security import ApiPrincipal
 from conftest import ADMIN_HEADERS, build_settings, create_key, create_project
 
 
-def relay_client(tmp_path: Path, **overrides: object) -> TestClient:
+@contextmanager
+def relay_client(
+    tmp_path: Path, *, model_rate_enabled: bool = False, **overrides: object
+) -> Iterator[TestClient]:
     settings = build_settings(
         tmp_path / "relay.db",
         multi_provider_enabled=True,
         provider_credential_encryption_key=Fernet.generate_key().decode("ascii"),
         **overrides,
     )
-    return TestClient(create_app(settings))
+    app = create_app(settings)
+    with TestClient(app) as client:
+        if not model_rate_enabled:
+            with app.state.database.connect() as connection:
+                connection.execute("UPDATE model_rate_settings SET enabled=0 WHERE id=1")
+        yield client
 
 
 def test_legacy_relay_constraints_upgrade_preserves_rows(tmp_path: Path) -> None:
@@ -520,7 +530,16 @@ def test_seed_audio_and_async_asr_protocols(tmp_path: Path) -> None:
 def test_speech_validation_guards_and_manual_channel_test(tmp_path: Path) -> None:
     with relay_client(tmp_path) as client:
         create_project(client, "speech-guards")
-        _, secret = create_key(client, "speech-guards", "key")
+        key_id, secret = create_key(client, "speech-guards", "key")
+        client.app.state.model_rate.set_override(
+            key_id, "doubao-seed-tts-2.0", "audio", "inference", 20, actor="test-admin"
+        )
+        client.app.state.model_rate.set_override(
+            key_id, "doubao-seed-audio-1.0", "audio", "inference", 20, actor="test-admin"
+        )
+        client.app.state.model_rate.set_override(
+            key_id, "doubao-seedasr-2.0", "audio", "inference", 20, actor="test-admin"
+        )
         relay = client.app.state.provider_relay
         channel = relay.create_channel(
             project_name="speech-guards", name="speech", provider="volcengine_speech", config={},
@@ -647,9 +666,12 @@ def test_multimodal_embedding_and_speech_error_mapping(tmp_path: Path) -> None:
 
 
 def test_speech_tts_failure_responses_are_safely_mapped(tmp_path: Path) -> None:
-    with relay_client(tmp_path) as client:
-        _, secret, _ = provision(
+    with relay_client(tmp_path, model_channel_failure_threshold=10) as client:
+        key_id, secret, _ = provision(
             client, provider="volcengine_speech", alias="doubao-seed-tts-2.0", upstream_model="ignored"
+        )
+        client.app.state.model_rate.set_override(
+            key_id, "doubao-seed-tts-2.0", "audio", "inference", 20, actor="test-admin"
         )
         relay = client.app.state.provider_relay
         headers = {"Authorization": f"Bearer {secret}"}
@@ -1156,11 +1178,14 @@ def test_ark_native_video_contract_is_owned_idempotent_and_cancellable(tmp_path:
         return httpx.Response(204)
 
     with relay_client(tmp_path) as client:
-        _, secret, _ = provision(
+        key_id, secret, _ = provision(
             client,
             provider="volcengine_ark",
             alias="doubao-seedance-2.5",
             upstream_model="ignored-model",
+        )
+        client.app.state.model_rate.set_override(
+            key_id, "doubao-seedance-2.5", "video", "inference", 10, actor="test-admin"
         )
         _, other_secret = create_key(client, "relay_project", "other-key")
         client.app.state.provider_relay.transport = httpx.MockTransport(handler)
@@ -1735,7 +1760,7 @@ def test_doubao_alias_migration_rewrites_configuration_and_rejects_old_alias(tmp
             headers={"Authorization": f"Bearer {secret}"},
             json={"model": "seedance-2.0", "content": [{"type": "text", "text": "x"}]},
         )
-        assert rejected.status_code == 403
+        assert rejected.status_code == 403, rejected.text
         assert rejected.json()["error"]["code"] == "model_not_allowed"
         assert channel["provider"] == "volcengine_ark"
 

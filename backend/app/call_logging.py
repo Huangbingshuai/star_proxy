@@ -352,6 +352,17 @@ class ApiCallLoggingMiddleware:
                         response_bytes,
                         response_headers,
                     )
+                    rate_identity = state.get("model_rate_identity")
+                    if (status_code == 429 and isinstance(rate_identity, dict)
+                            and state.get("model_rate_outcome") == "allowed"
+                            and error_code in {"provider_request_failed", "tokenhub_request_failed"}):
+                        try:
+                            scope["app"].state.model_rate.monitor.record(
+                                rate_identity["project"], rate_identity["key"], rate_identity["model"],
+                                rate_identity["operation"], "upstream_rejected",
+                            )
+                        except Exception:
+                            logger.exception("Failed to aggregate upstream model rate rejection")
                     if failure is not None and not error_message:
                         error_code = "client_disconnected" if status_code == 499 else "unhandled_exception"
                         error_message = type(failure).__name__

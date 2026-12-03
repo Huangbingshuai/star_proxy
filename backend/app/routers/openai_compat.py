@@ -5,7 +5,7 @@ from fastapi import APIRouter, Body, Header, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from ..errors import ApiError
-from ..security import PrincipalDependency
+from ..security import PrincipalDependency, ModelPrincipalDependency, acquire_model_quota
 
 
 router = APIRouter(prefix="/v1", tags=["OpenAI兼容模型中转"])
@@ -73,7 +73,7 @@ def _check_image_rate(request: Request, principal, alias: str, payload: dict, id
     if existing and existing['project_name'] != principal.project_name:
         raise ApiError('生图任务不存在', 404, 'image_task_not_found')
     return request.app.state.model_rate.check(
-        principal, existing['model_alias'] if existing else alias, 'inference', existing_task=bool(existing)
+        principal, existing['model_alias'] if existing else alias, 'inference', existing_task=bool(existing), request_state=request.scope['state']
     )
 
 
@@ -112,11 +112,12 @@ async def _text(
         raise ApiError("stream必须是布尔值", 422, "stream_parameter_invalid", details={"param": "stream"})
     alias = str(payload["model"]).strip()
     request.app.state.provider_relay.require_enabled()
-    alias = request.app.state.model_rate.check(principal, alias, 'inference')
+    alias = request.app.state.model_rate.check(principal, alias, 'inference', request_state=request.scope['state'])
+    await acquire_model_quota(request, principal)
     stream = payload.get("stream") is True
     if stream:
         route = request.app.state.provider_relay.validate_text_operation(
-            principal, alias, operation, stream=True, payload=payload
+            principal, alias, operation, stream=True, payload=payload, resilient=True
         )
         request.app.state.provider_relay.validate_deepseek_text_payload(route, operation, payload)
         async def events():
@@ -147,7 +148,7 @@ async def _text(
 @router.post("/chat/completions")
 async def chat_completions(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
 ):
     return await _text("chat", request, principal, raw)
@@ -156,7 +157,7 @@ async def chat_completions(
 @router.post("/responses")
 async def responses(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
 ):
     return await _text("responses", request, principal, raw)
@@ -165,7 +166,7 @@ async def responses(
 @router.post("/images/generations")
 async def images_generations(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ):
@@ -194,6 +195,7 @@ async def images_generations(
         raise ApiError("Idempotency-Key长度无效", 422, "idempotency_key_invalid")
     alias = str(payload["model"]).strip()
     alias = _check_image_rate(request, principal, alias, payload, idempotency_key)
+    await acquire_model_quota(request, principal)
     data = await request.app.state.provider_relay.generate_image(
         principal, alias, payload, idempotency_key
     )
@@ -222,7 +224,8 @@ async def _embedding(
     if dimensions is not None and dimensions not in {1024, 2048}:
         raise ApiError("dimensions仅支持1024或2048", 422, "embedding_dimensions_invalid")
     request.app.state.provider_relay.require_enabled()
-    alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference')
+    alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference', request_state=request.scope['state'])
+    await acquire_model_quota(request, principal)
     data, request_id = await request.app.state.provider_relay.embeddings(
         principal, alias, payload, multimodal=multimodal
     )
@@ -232,7 +235,7 @@ async def _embedding(
 @router.post("/embeddings")
 async def embeddings(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
 ):
     return await _embedding(request, principal, raw, multimodal=False)
@@ -241,7 +244,7 @@ async def embeddings(
 @router.post("/embeddings/multimodal")
 async def multimodal_embeddings(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
 ):
     return await _embedding(request, principal, raw, multimodal=True)
@@ -250,7 +253,7 @@ async def multimodal_embeddings(
 @router.post("/audio/speech")
 async def audio_speech(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
 ):
     payload = _payload(raw)
@@ -258,7 +261,8 @@ async def audio_speech(
     if unknown:
         raise ApiError("语音合成请求包含不支持的字段", 422, "audio_parameter_unsupported", details={"fields": unknown})
     request.app.state.provider_relay.require_enabled()
-    alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference')
+    alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference', request_state=request.scope['state'])
+    await acquire_model_quota(request, principal)
     content, media_type, request_id = await request.app.state.provider_relay.synthesize_speech(
         principal, alias, payload
     )
@@ -268,7 +272,7 @@ async def audio_speech(
 @router.post("/audio/transcriptions")
 async def audio_transcriptions(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ):
@@ -279,7 +283,8 @@ async def audio_transcriptions(
     if idempotency_key is not None and not (1 <= len(idempotency_key) <= 128):
         raise ApiError("Idempotency-Key长度无效", 422, "idempotency_key_invalid")
     data = await request.app.state.provider_relay.create_transcription(
-        principal, str(payload["model"]).strip(), payload, idempotency_key
+        principal, str(payload["model"]).strip(), payload, idempotency_key,
+        acquire_quota=lambda: acquire_model_quota(request, principal), request_state=request.scope['state'],
     )
     return JSONResponse(content=data, status_code=202)
 
@@ -288,19 +293,20 @@ async def audio_transcriptions(
 async def audio_transcription_status(
     task_id: str,
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
 ):
     task = request.app.state.provider_relay.get_local_task(principal, task_id)
     if task['operation'] != 'transcription':
         raise ApiError('录音识别任务不存在', 404, 'transcription_task_not_found')
-    request.app.state.model_rate.check(principal, task['model_alias'], 'query', existing_task=True)
+    request.app.state.model_rate.check(principal, task['model_alias'], 'query', existing_task=True, request_state=request.scope['state'])
+    await acquire_model_quota(request, principal)
     return JSONResponse(content=await request.app.state.provider_relay.refresh_transcription(principal, task_id))
 
 
 @router.post("/audio/generations")
 async def audio_generations(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
 ):
     payload = _payload(raw)
@@ -308,7 +314,8 @@ async def audio_generations(
     if unknown:
         raise ApiError("音频生成请求包含不支持的字段", 422, "audio_parameter_unsupported", details={"fields": unknown})
     request.app.state.provider_relay.require_enabled()
-    alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference')
+    alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference', request_state=request.scope['state'])
+    await acquire_model_quota(request, principal)
     data, request_id = await request.app.state.provider_relay.generate_audio(
         principal, alias, payload
     )

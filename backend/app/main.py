@@ -16,10 +16,11 @@ from .database import Database
 from .errors import install_error_handlers
 from .maintenance import MaintenanceGate
 from .model_rate_limit import ModelRateService
+from .security import ModelQuotaLifetimeMiddleware
 from .provider_relay import ProviderRelay
 from .quota import QuotaManager
 from .routers import admin, ark_compat, assets, auth, billing, internal, openai_compat, providers, vega
-from .routers import vega_images
+from .routers import vega_images, model_rates
 from .storage import TosStorage
 from .system_monitor import DiskMonitor
 from .volcengine import VolcengineClient
@@ -62,6 +63,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         backup_maintenance = asyncio.create_task(app.state.backup.maintenance_loop())
         system_monitor_maintenance = asyncio.create_task(app.state.system_monitor.maintenance_loop())
         billing_maintenance = asyncio.create_task(app.state.billing.maintenance_loop())
+        async def model_rate_maintenance() -> None:
+            while True:
+                await asyncio.sleep(60)
+                await asyncio.to_thread(app.state.model_rate.monitor.flush)
+        model_rate_maintenance_task = asyncio.create_task(model_rate_maintenance())
         try:
             yield
         finally:
@@ -69,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             backup_maintenance.cancel()
             system_monitor_maintenance.cancel()
             billing_maintenance.cancel()
+            model_rate_maintenance_task.cancel()
             with suppress(asyncio.CancelledError):
                 await maintenance
             with suppress(asyncio.CancelledError):
@@ -77,6 +84,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await system_monitor_maintenance
             with suppress(asyncio.CancelledError):
                 await billing_maintenance
+            with suppress(asyncio.CancelledError):
+                await model_rate_maintenance_task
+            await asyncio.to_thread(app.state.model_rate.monitor.flush)
             await app.state.provider_relay.aclose()
             await app.state.system_monitor.aclose()
             await volcengine.aclose()
@@ -106,6 +116,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         expose_headers=["X-Request-Id", "X-Upstream-Service", "Retry-After"],
     )
     app.add_middleware(ApiCallLoggingMiddleware)
+    app.add_middleware(ModelQuotaLifetimeMiddleware)
 
     @app.middleware("http")
     async def maintenance_control(request, call_next):
@@ -143,6 +154,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(assets.router)
     app.include_router(openai_compat.router)
     app.include_router(vega_images.router)
+    app.include_router(model_rates.router)
     app.include_router(ark_compat.router)
     app.include_router(vega.router)
 

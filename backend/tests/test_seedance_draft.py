@@ -134,6 +134,7 @@ def test_draft_idempotency_survives_restart_expiration_and_rotation(harness, mon
     db.initialize()
     db.initialize()
     replacement = ProviderRelay(h.relay.settings, db)
+    replacement.model_rate = h.client.app.state.model_rate
     replacement.transport = h.relay.transport
     h.client.app.state.provider_relay = replacement
     monkeypatch.setattr("app.provider_relay._now_epoch", lambda: created_at + seedance_draft.TTL_SECONDS)
@@ -192,6 +193,33 @@ def test_final_uses_original_channel_when_another_group_member_would_be_selected
         source = connection.execute("SELECT channel_id,credential_id FROM inference_tasks WHERE id=?", (parent,)).fetchone()
         result = connection.execute("SELECT channel_id,credential_id FROM inference_tasks WHERE id=?", (final.json()["id"],)).fetchone()
     assert tuple(source) == tuple(result)
+
+
+def test_final_safe_connect_failure_stays_on_original_credential(harness):
+    h = harness
+    parent = make_draft(h)
+    with h.relay.database.connect() as connection:
+        source = connection.execute("SELECT channel_id,credential_id FROM inference_tasks WHERE id=?", (parent,)).fetchone()
+        source_secret = connection.execute("SELECT secret_ciphertext FROM provider_credentials WHERE id=?", (source["credential_id"],)).fetchone()[0]
+    other = h.relay.create_channel(project_name="relay_project", name="other-channel", provider="volcengine_ark",
+                                   secret="mock-other-account-abcdefgh", config={}, actor_id="admin")
+    h.relay.set_model_channel_group("relay_project", MODEL, [
+        {"channelId": h.channel["id"], "weight": 1}, {"channelId": other["id"], "weight": 9999}], True, 1, "admin")
+    h.relay.rotate_channel_secret(h.channel["id"], "mock-rotated-credential-abcdefgh", "admin")
+    calls = []
+    def fail_before_acceptance(request):
+        calls.append(request.headers["authorization"])
+        raise httpx.ConnectError("simulated", request=request)
+    h.relay.transport = httpx.MockTransport(fail_before_acceptance)
+    response = create(h, final_payload(parent), "final-connect-failure")
+    assert response.status_code == 502
+    assert len(calls) == 1
+    assert calls[0] == "Bearer " + h.relay.vault.decrypt(source_secret)
+    with h.relay.database.connect() as connection:
+        final = connection.execute("SELECT channel_id,credential_id,status FROM inference_tasks WHERE idempotency_key='final-connect-failure'").fetchone()
+        assert (final["channel_id"], final["credential_id"]) == tuple(source)
+        assert final["status"] == "failed"
+        assert connection.execute("SELECT COUNT(*) FROM inference_usage WHERE task_id=(SELECT id FROM inference_tasks WHERE idempotency_key='final-connect-failure')").fetchone()[0] == 0
 
 
 def test_unknown_missing_and_failed_supplier_tasks_are_not_promoted(harness):

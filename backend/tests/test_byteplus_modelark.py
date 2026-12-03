@@ -139,6 +139,7 @@ def test_current_schema_upgrade_preserves_channels_credentials_and_history(tmp_p
     with sqlite3.connect(path) as connection:
         connection.executescript(SCHEMA.replace("'byteplus_modelark',", ""))
     database = Database(path)
+    database.initialize()
     database.create_project("existing", "Existing", "")
     database.create_api_key("old-key", "Existing key", "test", "test-hash", "existing")
     with database.connect() as connection:
@@ -151,6 +152,7 @@ def test_current_schema_upgrade_preserves_channels_credentials_and_history(tmp_p
         project_name="existing", name="Existing", provider="volcengine_ark",
         config={}, secret="existing-provider-secret", actor_id="owner",
     )
+    database.initialize()
     relay.set_model_channel_group("existing", "existing-video", [{"channelId": channel["id"], "weight": 1}], True, 0, "owner")
     principal = ApiPrincipal("old-key", "existing")
     route = relay.resolve(principal, "existing-video")

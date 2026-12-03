@@ -51,7 +51,7 @@ class VegaImages:
                         raise ApiError("腾讯云点播渠道已退役；历史未完成任务不再查询",
                                        410, "legacy_vod_retired", details={"taskId": saved["id"]})
                 return self.public(saved)
-        route = self.relay.resolve(principal, alias, operation="image")
+        route = self.relay.resolve(principal, alias, operation="image", resilient=True)
         if route.provider != "vega" or route.alias not in vega_image.MODELS:
             raise ApiError("该模型不支持Vega异步生图接口", 422, "image_provider_unsupported")
         if not self.relay._is_tokenhub_route(route):
@@ -66,7 +66,21 @@ class VegaImages:
         with self.database.connect() as c:
             c.execute("UPDATE inference_tasks SET metadata_json=? WHERE id=?", (json.dumps({"vegaAsync": True}), task["id"]))
         try:
-            _, data = await self.relay._request(route, "POST", "/v1/wand/vega-images/generations", upstream)
+            def prepare(candidate):
+                return "/v1/wand/vega-images/generations", vega_image.tokenhub_submit_payload(candidate, payload)
+            def compatible(candidate):
+                return candidate.provider == "vega" and self.relay._is_tokenhub_route(candidate) and prepare(candidate) is not None
+            def validate_response(_candidate, _response, data):
+                upstream_id = data.get("task_id")
+                if not isinstance(upstream_id, str) or not upstream_id or len(upstream_id) > 2048:
+                    raise ApiError("Vega未返回生图任务ID，请联系管理员核对，勿重复生成", 502,
+                                   "provider_task_id_missing", details={"outcomeUnknown": True})
+                if not re.fullmatch(r"[A-Za-z0-9_-]{1,512}", upstream_id):
+                    raise ApiError("TokenHub返回了无效任务ID，请勿更换幂等键重试", 502,
+                                   "provider_task_id_invalid", details={"outcomeUnknown": True})
+            route, _, data = await self.relay._submit_resilient_task(
+                principal, route, task, "image", prepare, compatible=compatible, validate_response=validate_response,
+            )
             upstream_id = data.get("task_id")
             if not isinstance(upstream_id, str) or not upstream_id or len(upstream_id) > 2048:
                 raise ApiError("Vega未返回生图任务ID，请联系管理员核对，勿重复生成", 502,
@@ -75,6 +89,7 @@ class VegaImages:
                 raise ApiError("TokenHub返回了无效任务ID，请勿更换幂等键重试", 502,
                                "provider_task_id_invalid", details={"outcomeUnknown": True})
         except (ApiError, asyncio.CancelledError) as error:
+            route = task.get("_selected_route", route)
             unknown = isinstance(error, asyncio.CancelledError) or (
                 error.details.get("outcomeUnknown", error.code != "vega_request_failed")
                 if isinstance(error, ApiError) else True

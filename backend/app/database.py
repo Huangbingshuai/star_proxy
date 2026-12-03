@@ -200,6 +200,18 @@ CREATE TABLE IF NOT EXISTS model_rate_overrides (
     PRIMARY KEY(api_key_id, model_alias, operation),
     FOREIGN KEY(api_key_id) REFERENCES api_keys(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS model_rate_metrics (
+    minute TEXT NOT NULL,
+    project_name TEXT NOT NULL,
+    api_key_id TEXT NOT NULL,
+    model_alias TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    allowed INTEGER NOT NULL DEFAULT 0,
+    local_rejected INTEGER NOT NULL DEFAULT 0,
+    upstream_rejected INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(minute,project_name,api_key_id,model_alias,operation)
+);
+CREATE INDEX IF NOT EXISTS idx_model_rate_metrics_minute ON model_rate_metrics(minute);
 CREATE TABLE IF NOT EXISTS video_usage (
     api_key_id TEXT NOT NULL,
     project_name TEXT NOT NULL,
@@ -609,18 +621,6 @@ CREATE TABLE IF NOT EXISTS inference_usage (
     FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT,
     FOREIGN KEY(channel_id) REFERENCES provider_channels(id) ON DELETE RESTRICT
 );
-CREATE TABLE IF NOT EXISTS billing_model_rates (
-    id TEXT PRIMARY KEY,
-    model_alias TEXT NOT NULL,
-    metric TEXT NOT NULL CHECK(metric IN ('input_tokens','cached_input_tokens','output_tokens','image','video_second','characters','audio_second')),
-    resolution TEXT NOT NULL DEFAULT '',
-    effective_month TEXT NOT NULL,
-    unit_size INTEGER NOT NULL CHECK(unit_size > 0),
-    unit_price_micros INTEGER NOT NULL CHECK(unit_price_micros >= 0),
-    created_by TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT,
-    UNIQUE(model_alias,metric,resolution,effective_month)
 CREATE TABLE IF NOT EXISTS provider_request_metrics (
     id TEXT PRIMARY KEY,
     api_key_id TEXT NOT NULL,
@@ -638,6 +638,18 @@ CREATE INDEX IF NOT EXISTS idx_provider_request_metrics_project_created
     ON provider_request_metrics(project_name, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_provider_request_metrics_model_channel_created
     ON provider_request_metrics(model_alias, channel_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS billing_model_rates (
+    id TEXT PRIMARY KEY,
+    model_alias TEXT NOT NULL,
+    metric TEXT NOT NULL CHECK(metric IN ('input_tokens','cached_input_tokens','output_tokens','image','video_second','characters','audio_second')),
+    resolution TEXT NOT NULL DEFAULT '',
+    effective_month TEXT NOT NULL,
+    unit_size INTEGER NOT NULL CHECK(unit_size > 0),
+    unit_price_micros INTEGER NOT NULL CHECK(unit_price_micros >= 0),
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT,
+    UNIQUE(model_alias,metric,resolution,effective_month)
 );
 CREATE TABLE IF NOT EXISTS app_migrations (
     id TEXT PRIMARY KEY,

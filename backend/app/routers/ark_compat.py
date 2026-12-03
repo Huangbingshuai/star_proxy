@@ -4,7 +4,7 @@ from fastapi import APIRouter, Body, Header, Request
 from fastapi.responses import JSONResponse, Response
 
 from ..errors import ApiError
-from ..security import PrincipalDependency
+from ..security import ModelPrincipalDependency, acquire_model_quota
 
 
 router = APIRouter(prefix="/api/v3", tags=["火山方舟兼容视频中转"])
@@ -73,7 +73,7 @@ def _idempotency_key(value: str | None) -> str | None:
 @router.post("/contents/generations/tasks")
 async def create_video_task(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[Any, Body()],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ):
@@ -83,24 +83,28 @@ async def create_video_task(
         str(payload["model"]).strip(),
         payload,
         _idempotency_key(idempotency_key),
+        acquire_quota=lambda: acquire_model_quota(request, principal),
+        request_state=request.scope['state'],
     )
     return JSONResponse(content={"id": data["id"]})
 
 
 @router.get("/contents/generations/tasks/{task_id}")
-async def get_video_task(task_id: str, request: Request, principal: PrincipalDependency):
+async def get_video_task(task_id: str, request: Request, principal: ModelPrincipalDependency):
     task = request.app.state.provider_relay.get_local_task(principal, task_id)
     if task['operation'] != 'video':
         raise ApiError('视频任务不存在', 404, 'video_task_not_found')
-    request.app.state.model_rate.check(principal, task['model_alias'], 'query', existing_task=True)
+    request.app.state.model_rate.check(principal, task['model_alias'], 'query', existing_task=True, request_state=request.scope['state'])
+    await acquire_model_quota(request, principal)
     return await request.app.state.provider_relay.refresh_ark_video(principal, task_id)
 
 
 @router.delete("/contents/generations/tasks/{task_id}")
-async def delete_video_task(task_id: str, request: Request, principal: PrincipalDependency):
+async def delete_video_task(task_id: str, request: Request, principal: ModelPrincipalDependency):
     task = request.app.state.provider_relay.get_local_task(principal, task_id)
     if task['operation'] != 'video':
         raise ApiError('视频任务不存在', 404, 'video_task_not_found')
-    request.app.state.model_rate.check(principal, task['model_alias'], 'cancel', existing_task=True)
+    request.app.state.model_rate.check(principal, task['model_alias'], 'cancel', existing_task=True, request_state=request.scope['state'])
+    await acquire_model_quota(request, principal)
     await request.app.state.provider_relay.cancel_ark_video(principal, task_id)
     return Response(status_code=204)

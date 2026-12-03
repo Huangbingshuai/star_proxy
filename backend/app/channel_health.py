@@ -31,6 +31,8 @@ def classify_failure(error: ApiError) -> FailureClassification:
         status = getattr(error, "upstream_status", None)
         if status is None and error.code == "provider_request_failed":
             status = error.status_code
+        if status == 401:
+            return FailureClassification("authentication")
         if status == 429:
             return FailureClassification("rate_limit")
         if status is not None and 500 <= status <= 599:
@@ -130,7 +132,13 @@ class ChannelHealth:
         async def heartbeat() -> None:
             while True:
                 await asyncio.sleep(60)
-                if not self.renew(ticket):
+                try:
+                    renewed = self.renew(ticket)
+                except Exception:
+                    # Health bookkeeping must not break an active provider
+                    # request. The lease will expire if the store is unavailable.
+                    return
+                if not renewed:
                     return
 
         task = asyncio.create_task(heartbeat()) if ticket.probe_token else None
@@ -139,7 +147,7 @@ class ChannelHealth:
         finally:
             if task is not None:
                 task.cancel()
-                with suppress(asyncio.CancelledError):
+                with suppress(asyncio.CancelledError, Exception):
                     await task
                 self.abandon(ticket)
 

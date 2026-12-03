@@ -2,13 +2,17 @@
 
 import re
 import threading
+import logging
+import time
 from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
 
 from .database import BUILTIN_MODEL_ALIAS_MIGRATIONS
 from .errors import ApiError
 
 _ALIASES = dict(BUILTIN_MODEL_ALIAS_MIGRATIONS)
 _FAST_VARIANT = re.compile(r"(?:^|[-_.])(lite|mini|flash|fast)(?:$|[-_.0-9])", re.IGNORECASE)
+logger = logging.getLogger(__name__)
 
 
 def canonical_model(alias: str) -> str:
@@ -63,23 +67,24 @@ class RateSettings:
             ).fetchone()
             return row['qps'] if row else None
 
-    def _audit(self, connection, actor, action, target, before, after):
+    def _audit(self, connection, actor, action, target, before, after, audit_context=None):
+        audit_context = audit_context or {}
         self.database.write_admin_audit(
-            actor=actor, actor_id=None, source_ip=None, user_agent=None,
+            actor=actor, actor_id=audit_context.get('actor_id'), source_ip=audit_context.get('source_ip'), user_agent=audit_context.get('user_agent'),
             action=action, target_type='model_rate', target_id=target,
             before=before, after=after, connection=connection,
         )
 
-    def set_enabled(self, enabled: bool, *, actor: str) -> None:
+    def set_enabled(self, enabled: bool, *, actor: str, audit_context=None) -> None:
         if type(enabled) is not bool:
             raise ValueError('enabled must be boolean')
         with self.database.connect() as connection:
             before = bool(connection.execute('SELECT enabled FROM model_rate_settings WHERE id=1').fetchone()[0])
             connection.execute('UPDATE model_rate_settings SET enabled=? WHERE id=1', (enabled,))
-            self._audit(connection, actor, 'model_rate.enabled', 'global', {'enabled': before}, {'enabled': enabled})
+            self._audit(connection, actor, 'model_rate.enabled', 'global', {'enabled': before}, {'enabled': enabled}, audit_context)
 
     def set_override(self, key_id: str, alias: str, modality: str, operation: str,
-                     qps: int | None, *, actor: str) -> None:
+                     qps: int | None, *, actor: str, audit_context=None) -> None:
         alias = canonical_model(alias)
         with self.database.connect() as connection:
             model = connection.execute('SELECT modality FROM model_catalog WHERE alias=?', (alias,)).fetchone()
@@ -104,7 +109,7 @@ class RateSettings:
                 )
             self._audit(connection, actor, 'model_rate.override', key_id,
                         {'model': alias, 'operation': operation, 'qps': old['qps'] if old else None},
-                        {'model': alias, 'operation': operation, 'qps': qps})
+                        {'model': alias, 'operation': operation, 'qps': qps}, audit_context)
 
 
 class RateLimiter:
@@ -165,46 +170,159 @@ class ModelRateService:
         self.database = database
         self.settings = RateSettings(database)
         self.limiter = RateLimiter()
+        self.monitor = RateMonitor(database)
         self._lock = threading.RLock()
 
-    def set_enabled(self, enabled: bool, *, actor: str) -> None:
+    def set_enabled(self, enabled: bool, *, actor: str, audit_context=None) -> None:
         with self._lock:
             was_enabled = self.settings.enabled()
-            self.settings.set_enabled(enabled, actor=actor)
+            self.settings.set_enabled(enabled, actor=actor, audit_context=audit_context)
             if enabled and not was_enabled:
                 self.limiter.reset()
 
     def set_override(self, key_id: str, alias: str, modality: str, operation: str,
-                     qps: int | None, *, actor: str) -> None:
+                     qps: int | None, *, actor: str, audit_context=None) -> None:
         with self._lock:
-            self.settings.set_override(key_id, alias, modality, operation, qps, actor=actor)
+            self.settings.set_override(key_id, alias, modality, operation, qps, actor=actor, audit_context=audit_context)
 
-    def check(self, principal, alias: str, operation: str, *, existing_task=False) -> str:
+    def check(self, principal, alias: str, operation: str, *, existing_task=False, request_state=None) -> str:
         with self._lock:
-            return self._check_locked(principal, alias, operation, existing_task=existing_task)
+            return self._check_locked(principal, alias, operation, existing_task=existing_task,
+                                      request_state=request_state)
 
-    def _check_locked(self, principal, alias: str, operation: str, *, existing_task=False) -> str:
-        alias = canonical_model(alias)
+    def _check_locked(self, principal, alias: str, operation: str, *, existing_task=False, request_state=None) -> str:
+        requested_alias = alias.strip()
+        bucket_alias = canonical_model(requested_alias)
         with self.database.connect() as connection:
             if existing_task:
-                model = connection.execute('SELECT modality FROM model_catalog WHERE alias=?', (alias,)).fetchone()
+                model = connection.execute('SELECT modality FROM model_catalog WHERE alias=?', (requested_alias,)).fetchone()
             else:
                 model = connection.execute(
                     'SELECT m.modality FROM model_catalog m JOIN project_model_bindings b '
                     'ON b.model_alias=m.alias WHERE m.alias=? AND m.enabled=1 '
-                    'AND b.project_name=? AND b.enabled=1', (alias, principal.project_name),
+                    'AND b.project_name=? AND b.enabled=1', (requested_alias, principal.project_name),
                 ).fetchone()
             if model is None:
                 raise ApiError('当前项目未启用该模型或没有可用渠道', 403, 'model_not_allowed')
             enabled = connection.execute('SELECT enabled FROM model_rate_settings WHERE id=1').fetchone()[0]
             override = connection.execute(
                 'SELECT qps FROM model_rate_overrides WHERE api_key_id=? AND model_alias=? AND operation=?',
-                (principal.id, alias, operation),
+                (principal.id, bucket_alias, operation),
             ).fetchone()
         if enabled:
-            rate = effective_rate(alias, model['modality'], operation, override['qps'] if override else None)
-            allowed, retry = self.limiter.consume((principal.project_name, principal.id, alias, operation), rate)
+            rate = effective_rate(bucket_alias, model['modality'], operation, override['qps'] if override else None)
+            allowed, retry = self.limiter.consume((principal.project_name, principal.id, bucket_alias, operation), rate)
             if not allowed:
+                identity = {'project': principal.project_name, 'key': principal.id, 'model': bucket_alias, 'operation': operation}
+                if request_state is not None:
+                    request_state['model_rate_identity'] = identity
+                    request_state['model_rate_outcome'] = 'local_rejected'
+                self.monitor.record(**identity, outcome='local_rejected')
                 raise ApiError('模型请求过于频繁，请稍后重试', 429, 'model_rate_limited',
                                headers={'Retry-After': str(retry)})
-        return alias
+        identity = {'project': principal.project_name, 'key': principal.id, 'model': bucket_alias, 'operation': operation}
+        if request_state is not None:
+            request_state['model_rate_identity'] = identity
+            request_state['model_rate_outcome'] = 'allowed'
+        self.monitor.record(**identity, outcome='allowed')
+        return requested_alias
+
+
+class RateMonitor:
+    """Bounded minute aggregates; persistence never runs in the request path."""
+
+    RETENTION_DAYS = 30
+    CLEANUP_INTERVAL_SECONDS = 3600
+
+    def __init__(self, database, *, max_pending=10000, clock=None):
+        self.database = database
+        self.max_pending = max_pending
+        self._clock = clock or time.time
+        self._lock = threading.Lock()
+        self._pending = OrderedDict()
+        self._incomplete = False
+        self._last_flush = None
+        self._last_cleanup = None
+
+    def record(self, project, key, model, operation, outcome):
+        minute = datetime.fromtimestamp(self._clock(), timezone.utc).replace(second=0, microsecond=0).isoformat()
+        identity = (minute, project, key, canonical_model(model), operation)
+        column = {'allowed': 0, 'local_rejected': 1, 'upstream_rejected': 2}.get(outcome)
+        if column is None:
+            return
+        with self._lock:
+            row = self._pending.get(identity)
+            if row is None:
+                if len(self._pending) >= self.max_pending:
+                    self._incomplete = True
+                    return
+                row = [0, 0, 0]
+                self._pending[identity] = row
+            row[column] += 1
+
+    def flush(self):
+        with self._lock:
+            snapshot = [(key, tuple(value)) for key, value in self._pending.items()]
+            self._pending.clear()
+        now = self._clock()
+        cleanup_due = self._last_cleanup is None or now - self._last_cleanup >= self.CLEANUP_INTERVAL_SECONDS
+        if not snapshot and not cleanup_due:
+            self._last_flush = datetime.fromtimestamp(self._clock(), timezone.utc).isoformat()
+            return
+        try:
+            with self.database.connect() as connection:
+                if snapshot:
+                    connection.executemany(
+                        'INSERT INTO model_rate_metrics(minute,project_name,api_key_id,model_alias,operation,allowed,local_rejected,upstream_rejected) '
+                        'VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(minute,project_name,api_key_id,model_alias,operation) DO UPDATE SET '
+                        'allowed=allowed+excluded.allowed,local_rejected=local_rejected+excluded.local_rejected,'
+                        'upstream_rejected=upstream_rejected+excluded.upstream_rejected',
+                        [(*key, *value) for key, value in snapshot],
+                    )
+                if cleanup_due:
+                    cutoff = (datetime.fromtimestamp(now, timezone.utc) - timedelta(days=self.RETENTION_DAYS)).isoformat()
+                    connection.execute('DELETE FROM model_rate_metrics WHERE minute < ?', (cutoff,))
+                    self._last_cleanup = now
+            self._last_flush = datetime.fromtimestamp(self._clock(), timezone.utc).isoformat()
+        except Exception:
+            logger.exception('Failed to flush model rate aggregates')
+            with self._lock:
+                for key, values in snapshot:
+                    if key not in self._pending and len(self._pending) < self.max_pending:
+                        self._pending[key] = list(values)
+                    elif key in self._pending:
+                        self._pending[key] = [a + b for a, b in zip(self._pending[key], values)]
+                    else:
+                        self._incomplete = True
+                self._incomplete = True
+
+    def query(self, *, project=None, key=None, model=None):
+        self.flush()
+        start = (datetime.fromtimestamp(self._clock(), timezone.utc) - timedelta(hours=24)).replace(second=0, microsecond=0).isoformat()
+        clauses = ['minute >= ?']
+        params = [start]
+        for column, value in (('project_name', project), ('api_key_id', key), ('model_alias', canonical_model(model) if model else None)):
+            if value:
+                clauses.append(f'{column}=?')
+                params.append(value)
+        try:
+            with self.database.connect() as connection:
+                rows = connection.execute(
+                    'SELECT minute,project_name,api_key_id,model_alias,operation,SUM(allowed) AS allowed,'
+                    'SUM(local_rejected) AS local_rejected,SUM(upstream_rejected) AS upstream_rejected '
+                    'FROM model_rate_metrics WHERE ' + ' AND '.join(clauses) +
+                    ' GROUP BY minute,project_name,api_key_id,model_alias,operation ORDER BY minute', params,
+                ).fetchall()
+        except Exception:
+            logger.exception('Failed to read model rate aggregates')
+            return {'points': [], 'complete': False, 'lastFlush': self._last_flush, 'error': 'monitor_unavailable'}
+        points = [
+            {'minute': row['minute'], 'projectName': row['project_name'], 'keyId': row['api_key_id'],
+             'model': row['model_alias'], 'operation': row['operation'], 'allowed': row['allowed'],
+             'localRejected': row['local_rejected'], 'upstreamRejected': row['upstream_rejected']}
+            for row in rows
+        ]
+        with self._lock:
+            complete = not self._incomplete
+            last_flush = self._last_flush
+        return {'points': points, 'complete': complete, 'lastFlush': last_flush}
