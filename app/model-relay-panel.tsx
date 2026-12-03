@@ -642,8 +642,14 @@ export default function ModelRelayPanel({
                 </div>
                 <div className="relayFixedModel">
                   {(model.channels ?? []).length ? model.channels?.map((item) => {
-                    return <div key={item.channelId}><b>{item.name}</b><small>{formatSharePercent(channelSharePercent(model.channels ?? [], item.channelId))} 请求占比</small><small>{channelHealthDescription(item)}</small></div>;
-                  }) : <b>未配置</b>}
+                    const state = item.status !== "active" ? "disabled" : item.health?.state ?? "unknown";
+                    const stateLabel = { healthy: "正常", open: "冷却中", half_open: "试探中", disabled: "已停用", unknown: "未知" }[state];
+                    return <div className="relayChannelSummary" key={item.channelId}>
+                      <span className="relayChannelName" title={item.name}>{item.name}</span>
+                      <span className="relayChannelShare" aria-label={`请求占比 ${formatSharePercent(channelSharePercent(model.channels ?? [], item.channelId))}`}>{formatSharePercent(channelSharePercent(model.channels ?? [], item.channelId))}</span>
+                      <span className={`relayChannelHealth ${state}`} title={channelHealthDescription(item)} aria-label={channelHealthDescription(item)}>{stateLabel}</span>
+                    </div>;
+                  }) : <span className="relayChannelEmpty">未配置渠道</span>}
                 </div>
                 <label className="relaySwitch">
                   <input

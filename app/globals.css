@@ -661,9 +661,9 @@ label > small { color: #8b908a; font-size: 10px; font-weight: 400; line-height: 
 .relayFilterLine.search small { color: var(--muted); font-size: 12px; }
 
 .relayModelTable { overflow-x: auto; border-top: 1px solid var(--line); background: #fff; }
-.relayModelTableHead, .relayModelTableRow { display: grid; grid-template-columns: minmax(260px, 1.55fr) 100px minmax(190px, 1.15fr) minmax(220px, 1.25fr) 110px; align-items: center; gap: 16px; min-width: 1020px; }
+.relayModelTableHead, .relayModelTableRow { display: grid; grid-template-columns: minmax(210px, 1.2fr) 80px minmax(140px, .75fr) minmax(300px, 1.65fr) 80px; align-items: center; gap: 16px; min-width: 1020px; }
 .relayModelTableHead { min-height: 48px; padding: 0 22px; color: #4b413c; background: #faf9f8; font-size: 12px; font-weight: 800; }
-.relayModelTableRow { min-height: 92px; padding: 12px 22px; border-bottom: 1px solid #eee9e5; transition: background .16s ease; }
+.relayModelTableRow { min-height: 92px; padding: 16px 22px; align-items: center; border-bottom: 1px solid #eee9e5; transition: background .16s ease; }
 .relayModelTableRow:last-of-type { border-bottom: 0; }
 .relayModelTableRow:hover { background: #fffaf7; }
 .relayModelTableRow.disabled { background: rgba(250, 249, 248, .48); }
@@ -682,22 +682,29 @@ label > small { color: #8b908a; font-size: 10px; font-weight: 400; line-height: 
 .relayModelCell .relayModelIdentity b { font-size: 14px; }
 .relayModelIdentity small { display: block; overflow: hidden; color: #9a918b; font-size: 10px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
 .relayTypePill { display: inline-flex; align-items: center; justify-self: start; gap: 5px; padding: 5px 9px; border-radius: 7px; font-size: 11px; font-weight: 750; }
+.relayModelTableRow .relayTypePill { min-height: 32px; }
 .relayTypePill.text { color: #335fa3; background: #eef4ff; }
 .relayTypePill.image { color: #984a62; background: #fff0f5; }
 .relayTypePill.video { color: #8c601b; background: #fff5dc; }
 .relayTypePill.embedding { color: #5b4aa4; background: #f2efff; }
 .relayTypePill.audio { color: #087b72; background: #eafaf7; }
 .relayInlineControl { display: grid; gap: 4px; min-width: 0; }
+.relayModelTableRow .relayInlineControl .secondary { justify-self: start; min-height: 32px; padding: 6px 12px; font-size: 12px; white-space: nowrap; }
 .relayInlineControl select, .relayInlineControl input { width: 100%; min-width: 0; min-height: 40px; border: 1px solid var(--line); border-radius: 10px; padding: 0 11px; color: var(--ink); background: #fff; outline: 0; }
 .relayInlineControl select:focus, .relayInlineControl input:focus { border-color: #ff9f80; box-shadow: 0 0 0 3px rgba(255, 90, 95, .08); }
 .relayInlineControl select:disabled, .relayInlineControl input:disabled { color: #aaa29d; background: #f6f5f4; cursor: not-allowed; }
 .relayInlineControl small { color: #b05b43; font-size: 10px; }
-.relayFixedModel { display: grid; gap: 4px; min-width: 0; }
-.relayFixedModel > div { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
-.relayFixedModel code { display: block; overflow: hidden; color: #4c4541; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-.relayFixedModel small { color: var(--muted); font-size: 10px; }
+.relayFixedModel { display: grid; gap: 5px; min-width: 0; }
+.relayChannelSummary { display: grid; grid-template-columns: minmax(0, 1fr) 58px 54px; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 4px 8px; border-radius: 7px; background: #f8f7f5; }
+.relayChannelName { overflow: hidden; color: #4c4541; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.relayChannelShare { color: #514843; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.relayChannelHealth { color: #557363; font-size: 11px; text-align: right; white-space: nowrap; }
+.relayChannelHealth.open, .relayChannelHealth.half_open { color: #b05b32; }
+.relayChannelHealth.disabled, .relayChannelHealth.unknown { color: var(--muted); }
+.relayChannelEmpty { color: var(--muted); font-size: 12px; }
 .relayModelTableRow.disabled .relayFixedModel { opacity: .62; }
-.relayModelTableRow .relaySwitch { justify-items: start; }
+.relayModelTableRow .relaySwitch { display: flex; align-items: center; justify-content: flex-start; gap: 7px; min-height: 32px; }
+.relayModelTableRow .relaySwitch em { white-space: nowrap; }
 .relayModelTableRow.enabled .relaySwitch em { color: var(--coral-dark); }
 .channelGroupModal { display: flex; flex-direction: column; width: min(860px, 100%); max-height: calc(100vh - 44px); }
 .channelGroupModal > header { flex: 0 0 auto; }
