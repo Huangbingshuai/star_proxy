@@ -945,10 +945,16 @@ label > small { color: #8b908a; font-size: 10px; font-weight: 400; line-height: 
 .modelRateConsole > .pageIntro { margin-bottom: 0; }
 .modelRateConsole .pageIntro .secondary, .rateError .secondary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
 .ratePolicyCard .panelHead { align-items: center; }
-.rateToggle { min-width: 118px; padding: 9px 14px; display: inline-flex; align-items: center; justify-content: center; gap: 9px; border: 1px solid #e5c4ba; border-radius: 999px; color: #a04437; background: #fff5f1; font-size: 12px; font-weight: 800; cursor: pointer; }
-.rateToggle.enabled { border-color: #b8d8c5; color: #286749; background: #edf8f1; }
+.rateToggle { min-width: 130px; min-height: 44px; padding: 6px 10px; display: inline-flex; align-items: center; justify-content: center; gap: 9px; border: 1px solid transparent; border-radius: 12px; color: var(--muted); background: transparent; font-size: 12px; font-weight: 800; cursor: pointer; }
+.rateToggle:hover { border-color: var(--line); background: #faf9f7; }
+.rateToggle.enabled { color: var(--coral-dark); }
+.rateToggle:focus-visible { outline: 3px solid rgba(255, 90, 95, .3); outline-offset: 2px; }
 .rateToggle:disabled { opacity: .7; cursor: wait; }
-.rateToggleDot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.rateToggleTrack { position: relative; flex: 0 0 48px; width: 48px; height: 27px; border-radius: 999px; background: #c9c5c0; transition: background .18s ease; }
+.rateToggleTrack > span { position: absolute; top: 3px; left: 3px; width: 21px; height: 21px; border-radius: 50%; background: #fff; box-shadow: 0 2px 5px rgba(0, 0, 0, .18); transition: transform .18s ease; }
+.rateToggle.enabled .rateToggleTrack { background: var(--coral); }
+.rateToggle.enabled .rateToggleTrack > span { transform: translateX(21px); }
+@media (prefers-reduced-motion: reduce) { .rateToggleTrack, .rateToggleTrack > span { transition: none; } }
 .rateEditGrid { padding: 20px 22px 8px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .rateEditGrid label, .rateFilters label { display: grid; gap: 7px; color: #626a63; font-size: 11px; font-weight: 750; }
 .rateEditGrid input { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: white; color: var(--ink); font-size: 12px; }
@@ -1086,3 +1092,61 @@ label > small { color: #8b908a; font-size: 10px; font-weight: 400; line-height: 
   .clientDocsActions > span { display: none; }
   .clientDocsFrame { min-height: 600px; height: calc(100dvh - 180px); border-radius: 16px; }
 }
+
+/* 项目与 Key 维度的模型限流工作区 */
+.rateWorkspace .rateGlobal { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 20px; }
+.rateWorkspace .rateGlobal > div { display: grid; gap: 4px; }
+.rateWorkspace .rateGlobal b { font-size: 13px; }
+.rateWorkspace .rateGlobal small { color: var(--muted); font-size: 11px; }
+.rateWorkspaceBody { display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden; padding: 0; }
+.rateKeyPane { min-width: 0; padding: 18px 22px; border-bottom: 1px solid var(--line); background: #faf9f7; }
+.rateKeyHeading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.rateKeyHeading > div { display: flex; align-items: baseline; gap: 10px; }
+.rateKeyHeading h3, .rateKeyTitle h3, .rateModelHeading h3, .rateTrend h3, .rateRecent h3 { margin: 0; font-size: 14px; }
+.rateKeyHeading small { color: var(--muted); font-size: 11px; }
+.rateKeyHeading input, .rateModelFilters input { width: 100%; min-width: 0; height: 38px; padding: 0 11px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: white; }
+.rateKeyHeading input { max-width: 220px; }
+.rateKeyList { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 240px)); gap: 8px; }
+.rateKeyList button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 12px; text-align: left; color: var(--ink); background: #fff; cursor: pointer; }
+.rateKeyList button.active { border-color: #cce5d7; background: #edf8f1; }
+.rateKeyList button b { overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.rateKeyList button span { color: #27855e; font-size: 10px; }
+.rateKeyList button small { grid-column: 1 / -1; color: var(--muted); font-size: 10px; }
+.rateKeyContent { min-width: 0; padding: 22px; }
+.rateKeyTitle { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rateKeyTitle p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+.rateKeyTitle > span { padding: 6px 10px; border-radius: 999px; color: #267353; background: #edf8f1; font-size: 11px; font-weight: 700; }
+.rateKeyMetrics { display: flex; gap: 30px; align-items: center; margin: 18px 0 22px; padding: 14px 18px; border: 1px solid #eee9e4; border-radius: 14px; background: #fffaf7; }
+.rateKeyMetrics > div { display: grid; gap: 4px; min-width: 88px; }
+.rateKeyMetrics span, .rateKeyMetrics > small { color: var(--muted); font-size: 11px; }
+.rateKeyMetrics b { font-size: 20px; }
+.rateKeyMetrics > small { margin-left: auto; }
+.rateModelHeading, .rateTrendHeading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.rateModelFilters { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.rateModelFilters button, .rateOperationTabs button { padding: 7px 11px; border: 1px solid transparent; border-radius: 9px; color: var(--muted); background: transparent; cursor: pointer; font-size: 11px; font-weight: 700; }
+.rateModelFilters button.active, .rateOperationTabs button.active { border-color: #f7d1c3; color: var(--coral-dark); background: #fff3ed; }
+.rateModelFilters input { width: 160px; height: 34px; margin-left: 5px; font-size: 11px; }
+.rateModelList { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+.rateModelRow { display: grid; grid-template-columns: minmax(180px, 1fr) 115px 110px 70px; align-items: center; gap: 12px; min-width: 520px; padding: 12px 16px; border-top: 1px solid #f0efeb; }
+.rateModelHeader { border-top: 0; color: var(--muted); background: #faf9f7; font-size: 10px; font-weight: 700; }
+.rateModelIdentity { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.rateModelIdentity > div { min-width: 0; display: grid; gap: 4px; }
+.rateModelIdentity b, .rateModelIdentity small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rateModelIdentity b { font-size: 12px; }.rateModelIdentity small, .rateModelSource, .rateQps small { color: var(--muted); font-size: 10px; }
+.rateModelIcon { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 36px; border: 1px solid #eee9e5; border-radius: 11px; color: var(--coral); background: white; }
+.rateModelIcon img { width: 23px; height: 23px; object-fit: contain; }
+.rateQps { font-size: 15px; font-weight: 800; }.rateQps small { font-weight: 500; }
+.rateModelRow > button { min-height: 32px; padding: 5px 10px; font-size: 11px; }
+.rateMonitorGrid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(190px, 1fr); gap: 14px; margin-top: 18px; }
+.rateTrend, .rateRecent { min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+.rateTrendHeading small { color: var(--muted); font-size: 10px; }
+.rateTrend .rateChart { height: 100px; padding: 5px 0 0; }.rateTrend .rateLegend { padding: 4px 0; }
+.rateRecent p { margin: 10px 0 0; padding-top: 9px; border-top: 1px solid #f0efeb; color: var(--muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }.rateRecent p b { color: var(--ink); }.rateRecent p span { color: var(--coral-dark); }
+.rateDialog { width: min(460px, 100%); padding: 24px; border-radius: 20px; background: #fff; box-shadow: 0 25px 70px rgba(17, 37, 28, .22); }
+.rateDialogHead { display: flex; justify-content: space-between; align-items: start; gap: 12px; }.rateDialogHead h3 { margin: 0; font-size: 18px; }.rateDialogHead p { color: var(--muted); font-size: 11px; }
+.rateOperationTabs { display: flex; gap: 6px; margin: 18px 0; }.rateOperationTabs button { border-color: var(--line); font-size: 12px; }
+.rateDialogValue { display: grid; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 700; }.rateDialogValue input { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 16px; }
+.rateDialog input[type="range"] { width: 100%; margin: 16px 0 6px; accent-color: var(--coral); }.rateDialogBounds { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }.rateDialogHint { padding: 11px; border-radius: 10px; color: var(--muted); background: #faf9f7; font-size: 11px; }.rateDialogActions { display: flex; justify-content: space-between; gap: 10px; margin-top: 18px; }
+@media (max-width: 800px) { .rateMonitorGrid { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .rateWorkspace .rateGlobal { align-items: flex-start; flex-direction: column; }.rateKeyContent { padding: 16px; }.rateKeyMetrics { gap: 12px; flex-wrap: wrap; }.rateKeyMetrics > small { width: 100%; margin-left: 0; }.rateModelFilters input { width: 100%; margin-left: 0; } }
+@media (max-width: 560px) { .rateKeyPane { padding: 16px; }.rateKeyHeading { align-items: stretch; flex-direction: column; }.rateKeyHeading input { max-width: none; }.rateKeyList { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } }
