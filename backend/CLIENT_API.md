@@ -10,7 +10,7 @@
 
 [HTML 阅读版](CLIENT_API.html) · [模型与接口对照表](docs/client-api/models.md#模型与接口对照表) · [错误与安全重试](docs/client-api/errors.md)
 
-国内 `doubao-seedance-2.5` 新增 [Draft 样片转成片](docs/client-api/videos.md#seedance-25-draft样片转成片)：通过同一创建接口先生成 480p 样片，选定后引用本站样片 ID 生成 1080p 成片；两次调用分别记录真实 Token 用量。是否已开通以 `/v1/models` 的 `draft` 能力为准，BytePlus、ModelTop 和 Vega 不自动支持此流程。
+国内 `doubao-seedance-2.5` 新增 [Draft 样片转成片](docs/client-api/videos.md#seedance-25-draft样片转成片)：通过同一创建接口先生成 480p 样片，选定后引用本站样片 ID 生成 1080p 成片；两次任务分别按平台本地测得的输出视频秒数计量。是否已开通以 `/v1/models` 的 `draft` 能力为准，BytePlus、ModelTop 和 Vega 不自动支持此流程。
 
 腾讯云 TokenHub 当前仅支持 Vega Video Lite 和三款 Vega-Image，见 [TokenHub Vega视频](docs/client-api/vega.md) 与 [TokenHub Vega图片](docs/client-api/vega-image-vl.md)。其余四款Vega视频及三款Vega-VL已停止新请求。云点播渠道、TC3 适配及 `/v1/vega/{action}` 素材/活体接口已退役；旧路径经业务 Key 鉴权后返回 HTTP 410 `legacy_vod_retired`，不会调用云点播或 TokenHub。切换前任务、资源和计量仍保留原归属。
 
@@ -129,9 +129,23 @@ curl "$BASE_URL/v1/chat/completions" \
 | `POST` | `/v1/audio/transcriptions` | 创建异步录音识别任务 |
 | `GET` | `/v1/audio/transcriptions/{taskId}` | 查询录音识别任务 |
 | `POST` | `/v1/audio/generations` | 根据提示词生成音频 |
+| `GET` | `/v1/media/{token}` | 读取成功模型结果关联的短期媒体 |
 | `POST` | `/api/v3/contents/generations/tasks` | 创建统一异步视频任务 |
 | `GET` | `/api/v3/contents/generations/tasks/{taskId}` | 查询异步视频任务 |
 | `DELETE` | `/api/v3/contents/generations/tasks/{taskId}` | 取消支持取消的视频任务 |
+
+## 平台用量
+
+成功响应的 `usage` 由平台固定版本的本地计量规则生成，不直接透传供应商 usage 或供应商费用。Chat 返回 `prompt_tokens`、`completion_tokens`、`total_tokens`；Responses 返回 `input_tokens`、`output_tokens`、`total_tokens`；Embeddings 返回输入/输出/总 Token；图片、视频和音频操作返回对应图片数、媒体秒数或字符数。媒体维度可能与 Token 同时出现。
+
+流式 Chat 和 Responses 在正常终止事件中带最终平台 `usage`；异常或断流不会被当作成功完成。图片、视频和录音识别异步任务只在最终查询状态为 `succeeded` 时返回 `usage`。平台无法安全读取或计量的媒体会返回 `platform_usage_status: "pending"`，省略不完整的 `usage`，并进入后台待核算记录。失败或取消的操作不产生客户账单用量。
+
+新生成的图片、视频与音频结果直接返回供应商提供的 HTTPS URL，不通过本站代理或自动保存到 TOS。URL 有效期由供应商决定，域名及签名参数可能可见；请及时下载并自行保存。服务器只对计量允许列表中的域名读取媒体，读取失败不会影响结果 URL，相关用量可能保持待核算。`/v1/media/{token}` 仅用于兼容此前已发出的短期媒体链接。
+
+语音合成返回音频二进制，响应头提供 `X-Platform-Request-Id`、`X-Platform-Usage-Status`、`X-Platform-Meter-Version`；计量完成时按规则提供 `X-Platform-Usage-Characters` 和 Token 用量头。音频正文与 `Content-Type` 保持原格式。
+
+新平台单位的价目由管理员按模型和账期配置。切换只从指定完整账期生效；之前确认的账单金额保持不变，缺失计量或价目进入待核算，不视为免费。客户接口不返回渠道名称或实际供应商用量字段。
+
 云点播VOD素材/活体路由已停用新请求；切换前任务与资源保留原归属。旧素材任务仅可按其原任务凭证路径查询。
 
 ## 调用前必须知道
@@ -140,7 +154,7 @@ curl "$BASE_URL/v1/chat/completions" \
 - 同名模型可绑定不同渠道，实际能力由本次请求选中的兼容渠道决定；平台销售价按模型统一配置。请求不能指定供应商、渠道、Base URL、项目或真实上游模型 ID。缺失真实用量或销售价时该用量待核算，不代表免费。
 - 文本支持流式；图片支持同步 JSON，Vega另提供异步创建/查询。异步图片及视频创建成功只返回任务 ID，必须轮询至 `succeeded`。
 - 图片、视频创建应提前保存 `Idempotency-Key` 和原始请求。超时或断线不代表没有生成、没有扣费；不要换键或开启 SDK 自动重试。
-- 长耗时生成不能套用 30 秒总超时，见[等待时间与断线恢复](docs/client-api/errors.md#等待时间)。媒体 URL 可能过期，成功后及时保存。
+- 长耗时生成不能套用 30 秒总超时，见[等待时间与断线恢复](docs/client-api/errors.md#等待时间)。媒体结果 URL 可能过期，成功后及时下载并保存到自己的媒体存储。
 
 ## 客户系统对接检查表
 
@@ -153,4 +167,4 @@ curl "$BASE_URL/v1/chat/completions" \
 | 异步视频 | `/api/v3/contents/generations/tasks*` | 只发送 `ratio`，不发送 `aspect_ratio`；保存返回的 `vid_*`，并使用创建任务的同一枚业务 Key 查询或取消 |
 | 素材库 | `/api/asset*`、`/api/asset-group*` | 上传与登记分两步；素材变为 `Active` 后再用于生成任务 |
 
-业务 Key 只能保存在客户自己的服务端，不应下发给浏览器或终端用户。请求不得包含 `provider`、供应商 Key、供应商项目名、渠道 ID、Base URL 覆盖值或真实上游模型 ID。图片和视频创建建议使用客户自己的业务记录 ID 构造唯一 `Idempotency-Key`；供应商返回的图片、视频和音频 URL 可能过期，应及时转存到客户自己的媒体存储。
+业务 Key 只能保存在客户自己的服务端，不应下发给浏览器或终端用户。请求不得包含 `provider`、供应商 Key、供应商项目名、渠道 ID、Base URL 覆盖值或真实上游模型 ID。图片和视频创建建议使用客户自己的业务记录 ID 构造唯一 `Idempotency-Key`；供应商结果 URL 可能过期或包含签名参数，请及时下载并转存到客户自己的媒体存储，也不要把完整 URL 写入访问日志。

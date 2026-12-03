@@ -43,6 +43,7 @@ def test_provider_unauthorized_opens_channel_without_replaying_and_routes_next_r
     with relay_client(tmp_path) as client:
         key, relay, _, _ = two_channels(client, "volcengine_ark", "glm-5.2")
         relay.routing_random = lambda: 0
+        relay.channel_health.threshold = 1
         key_id = client.app.state.database
         with key_id.connect() as connection:
             principal_id = connection.execute("SELECT id FROM api_keys WHERE project_name='relay_project'").fetchone()[0]
@@ -59,14 +60,16 @@ def test_provider_unauthorized_opens_channel_without_replaying_and_routes_next_r
         relay.transport = httpx.MockTransport(handle)
         headers = {"Authorization": "Bearer " + key}
         payload = {"model": "glm-5.2", "messages": []}
-        for _ in range(3):
-            assert client.post("/v1/chat/completions", headers=headers, json=payload).status_code == 401
-        assert len(attempts) == 3
+        rejected = client.post("/v1/chat/completions", headers=headers, json=payload)
+        assert rejected.status_code == 502
+        assert rejected.json()["error"]["code"] == "model_service_unavailable"
+        assert len(attempts) == 1
         with relay.database.connect() as connection:
             health = connection.execute("SELECT state,failure_count,last_error_class FROM channel_health WHERE project_name=? AND model_alias=? AND channel_id=?", ("relay_project", "glm-5.2", broken.channel_id)).fetchone()
-            assert tuple(health) == ("open", 3, "authentication")
-        assert client.post("/v1/chat/completions", headers=headers, json=payload).status_code == 200
-        assert len(attempts) == 4 and attempts[-1] != attempts[0]
+            assert tuple(health) == ("open", 1, "authentication")
+        next_request = client.post("/v1/chat/completions", headers=headers, json=payload)
+        assert next_request.status_code == 200
+        assert len(attempts) == 2 and attempts[-1] != attempts[0]
 
 
 @pytest.mark.parametrize("path,payload", [
@@ -87,7 +90,9 @@ def test_text_connect_failure_switches_once_but_read_timeout_never_replays(tmp_p
                 attempted.append(request.headers["authorization"])
                 if len(attempted) == 1:
                     raise error_type("simulated failure", request=request)
-                return httpx.Response(200, json={"id": "ok", "model": "upstream", "choices": [], "usage": {"total_tokens": 1}})
+                if path == "/v1/responses":
+                    return httpx.Response(200, json={"id": "provider-response-id", "output": [], "usage": {"total_tokens": 1}})
+                return httpx.Response(200, json={"id": "provider-response-id", "model": "upstream", "choices": [], "usage": {"total_tokens": 1}})
             relay.transport = httpx.MockTransport(handle)
             response = client.post(path, headers={"Authorization": "Bearer " + key}, json=payload)
             assert response.status_code == expected_status
@@ -115,7 +120,9 @@ def test_stream_connect_failure_switches_before_any_output(tmp_path):
         relay.transport = httpx.MockTransport(handle)
         response = client.post("/v1/chat/completions", headers={"Authorization": "Bearer " + key}, json={"model": "glm-5.2", "messages": [], "stream": True})
         assert response.status_code == 200
-        assert '"id":"ok"' in response.text
+        assert '"id":"ok"' not in response.text
+        assert '"model":"glm-5.2"' in response.text
+        assert "upstream" not in response.text
         assert len(calls) == 2 and calls[0] != calls[1]
 
 
@@ -137,8 +144,9 @@ def test_stream_interruption_after_output_never_replays(tmp_path):
             return httpx.Response(200, stream=BrokenStream())
         relay.transport = httpx.MockTransport(handle)
         response = client.post("/v1/chat/completions", headers={"Authorization": "Bearer " + key}, json={"model": "glm-5.2", "messages": [], "stream": True})
-        assert '"id":"partial"' in response.text
-        assert "provider_unreachable" in response.text
+        assert '"id":"partial"' not in response.text
+        assert '"code": "model_service_unavailable"' in response.text
+        assert '"request_id": "req_' in response.text
         assert len(calls) == 1
 
 
@@ -212,7 +220,8 @@ def test_audio_generation_connect_failure_switches_channel(tmp_path):
             assert connection.execute("SELECT COUNT(*) FROM inference_usage WHERE status='succeeded'").fetchone()[0] == 1
 
 
-def test_asr_connect_failure_retries_same_logical_task_and_pins_selected_channel(tmp_path):
+def test_asr_connect_failure_retries_same_logical_task_and_pins_selected_channel(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.provider_relay.measure_remote_duration", lambda *_args, **_kwargs: 2.0)
     with relay_client(tmp_path) as client:
         key, relay, _, _ = two_channels(client, "volcengine_speech", "doubao-seedasr-2.0")
         calls = []
@@ -268,9 +277,9 @@ def test_image_connection_failure_retries_one_logical_task(tmp_path):
 
 def test_video_connection_failure_retries_one_logical_task(tmp_path):
     with relay_client(tmp_path) as client:
-        _, key, first = provision(client, provider="modeltop", alias="dreamina-seedance-2.0", upstream_model="ignored")
+        _, key, first = provision(client, provider="byteplus_modelark", alias="dreamina-seedance-2.0", upstream_model="ignored")
         relay = client.app.state.provider_relay
-        second = relay.create_channel(project_name="relay_project", name="second", provider="modeltop", config={}, secret="second-secret", actor_id="admin")
+        second = relay.create_channel(project_name="relay_project", name="second", provider="byteplus_modelark", config={}, secret="second-secret", actor_id="admin")
         group = next(item for item in relay.project_models("relay_project") if item["model"] == "dreamina-seedance-2.0")
         relay.set_model_channel_group("relay_project", "dreamina-seedance-2.0", [{"channelId": first["id"], "weight": 1}, {"channelId": second["id"], "weight": 1}], True, group["version"], "admin")
         relay.routing_random = lambda: 0
@@ -300,9 +309,9 @@ def test_video_connection_failure_retries_one_logical_task(tmp_path):
 
 def test_concurrent_video_key_does_not_duplicate_safe_fallback_submission(tmp_path):
     with relay_client(tmp_path) as client:
-        _, key, first = provision(client, provider="modeltop", alias="dreamina-seedance-2.0", upstream_model="ignored")
+        _, key, first = provision(client, provider="byteplus_modelark", alias="dreamina-seedance-2.0", upstream_model="ignored")
         relay = client.app.state.provider_relay
-        second = relay.create_channel(project_name="relay_project", name="second", provider="modeltop", config={}, secret="second-secret", actor_id="admin")
+        second = relay.create_channel(project_name="relay_project", name="second", provider="byteplus_modelark", config={}, secret="second-secret", actor_id="admin")
         group = next(item for item in relay.project_models("relay_project") if item["model"] == "dreamina-seedance-2.0")
         relay.set_model_channel_group("relay_project", "dreamina-seedance-2.0", [{"channelId": first["id"], "weight": 1}, {"channelId": second["id"], "weight": 1}], True, group["version"], "admin")
         calls = []
@@ -325,9 +334,9 @@ def test_concurrent_video_key_does_not_duplicate_safe_fallback_submission(tmp_pa
 
 def test_video_ambiguous_read_timeout_does_not_switch_channels(tmp_path):
     with relay_client(tmp_path) as client:
-        _, key, first = provision(client, provider="modeltop", alias="dreamina-seedance-2.0", upstream_model="ignored")
+        _, key, first = provision(client, provider="byteplus_modelark", alias="dreamina-seedance-2.0", upstream_model="ignored")
         relay = client.app.state.provider_relay
-        second = relay.create_channel(project_name="relay_project", name="second", provider="modeltop", config={}, secret="second-secret", actor_id="admin")
+        second = relay.create_channel(project_name="relay_project", name="second", provider="byteplus_modelark", config={}, secret="second-secret", actor_id="admin")
         group = next(item for item in relay.project_models("relay_project") if item["model"] == "dreamina-seedance-2.0")
         relay.set_model_channel_group("relay_project", "dreamina-seedance-2.0", [{"channelId": first["id"], "weight": 1}, {"channelId": second["id"], "weight": 1}], True, group["version"], "admin")
         calls = []
@@ -430,7 +439,7 @@ def test_retry_connect_timeout_uses_remaining_budget(tmp_path, monkeypatch):
 
 def test_missing_video_task_id_is_not_treated_as_successful_probe(tmp_path):
     with relay_client(tmp_path, model_channel_failure_threshold=1) as client:
-        _, key, channel = provision(client, provider="modeltop", alias="dreamina-seedance-2.0", upstream_model="ignored")
+        _, key, channel = provision(client, provider="byteplus_modelark", alias="dreamina-seedance-2.0", upstream_model="ignored")
         relay = client.app.state.provider_relay
         relay.transport = httpx.MockTransport(lambda request: httpx.Response(200, json={}))
         response = client.post("/api/v3/contents/generations/tasks", headers={"Authorization": "Bearer " + key, "Idempotency-Key": "invalid-video"}, json={"model": "dreamina-seedance-2.0", "content": [{"type": "text", "text": "sea"}], "duration": 4})

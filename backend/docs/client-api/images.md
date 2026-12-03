@@ -4,7 +4,7 @@
 
 ## 创建图片
 
-TokenHub Vega-Image另提供 `POST /v1/images/tasks` 和 `GET /v1/images/tasks/{taskId}` 异步入口；同步入口同样必须传幂等键。提示词最多8192字符、只接受HTTP(S)参考图URL、单次仅生成一张；参数见 [Vega-Image TokenHub说明](vega-image-vl.md)。输出URL有效期12小时。
+TokenHub Vega-Image另提供 `POST /v1/images/tasks` 和 `GET /v1/images/tasks/{taskId}` 异步入口；同步入口同样必须传幂等键。提示词最多8192字符、只接受HTTP(S)参考图URL、单次仅生成一张；参数见 [Vega-Image TokenHub说明](vega-image-vl.md)。返回的 `url` 直接使用供应商 HTTPS 地址，有效期由供应商决定。
 
 `POST /v1/images/generations`
 
@@ -39,7 +39,7 @@ curl "$BASE_URL/v1/images/generations" \
   "created": 1788336000,
   "model": "doubao-seedream-5.0-lite",
   "data": [
-    {"url": "https://provider.example.com/result.png"}
+    {"url": "https://media.example.com/generated/image.png"}
   ],
   "usage": {
     "generated_images": 1
@@ -47,7 +47,7 @@ curl "$BASE_URL/v1/images/generations" \
 }
 ```
 
-以实际响应为准：供应商没有返回的 `usage` 字段不会被补零。使用 `url` 时应及时下载结果；使用 `b64_json` 时，响应体可能明显增大。
+平台计量生效后，`usage` 由本地规则根据有效输入素材数和成功输出图片数生成；供应商用量字段不作为客户账单来源。使用 `url` 时应及时下载结果；使用 `b64_json` 时，响应体可能明显增大。
 
 ## BytePlus Seedream
 
@@ -79,7 +79,7 @@ curl "$BASE_URL/v1/images/generations" \
 
 更换 `model` 为表中另一模型即可；增加 `image` 可使用参考图改图。Pro/Flash 不接受组图参数；Lite 的 `n>1` 自动转换为上游组图参数。只有 Pro 的 `optimize_prompt_options.mode` 接受 `fast`，三款均接受 `standard`。当前接入范围为非流式生图和参考图改图，暂未开放分层分解、透明背景、联网搜索或图片流式输出；这些模型不接受 OpenAI 的 `quality`、`style`、`background` 等专有参数。结果图片 URL 有效期通常为 24 小时，请及时下载。
 
-Pro 的单图价按输出图实际像素分两档，Flash 和 Lite 按成功输出张数计价；维度含义见[海外模型计价维度](models.md#海外模型计价维度)，单价可用 `/v1/pricing` 核对。
+平台按成功生成的图片数量计量；具体计费单位及生效规则见[平台计量与价目生效](models.md#平台计量与价目生效)，单价可用 `/v1/pricing` 核对。
 
 ## GPT Image 与渠道差异
 

@@ -173,25 +173,18 @@ def configure_test_bindings(relay, project_name, bindings, actor_id):
         relay.set_model_channel_group(project_name, item["model"],
             [{"channelId": item["channelId"], "weight": 1}], item.get("enabled", True), current["version"], actor_id)
 
-def test_default_disabled_isolated_from_existing_api(tmp_path: Path) -> None:
+def test_default_relay_keeps_existing_api_and_project_model_isolation(tmp_path: Path) -> None:
     app = create_app(build_settings(tmp_path / "disabled.db"))
     with TestClient(app) as client:
         create_project(client)
         _, secret = create_key(client)
 
         existing = client.get("/api/auth/me", headers={"Authorization": f"Bearer {secret}"})
-        disabled = client.get("/v1/models", headers={"Authorization": f"Bearer {secret}"})
+        models = client.get("/v1/models", headers={"Authorization": f"Bearer {secret}"})
 
     assert existing.status_code == 200
-    assert disabled.status_code == 503
-    assert disabled.json()["error"] == {
-        "message": "多供应商模型中转尚未启用",
-        "type": "upstream_error",
-        "param": None,
-        "code": "multi_provider_disabled",
-    }
-    assert disabled.json()["request_id"].startswith("req_")
-    assert disabled.headers["x-request-id"] == disabled.json()["request_id"]
+    assert models.status_code == 200
+    assert models.json()["data"] == []
 
 
 def test_credentials_are_encrypted_masked_and_cross_project_binding_is_rejected(tmp_path: Path) -> None:
@@ -288,6 +281,7 @@ def test_public_pricing_is_project_scoped_discounted_and_filterable(tmp_path: Pa
         assert body["discount_bps"] == 8000
         assert [item["id"] for item in body["data"]] == ["glm-5.2"]
         assert body["data"][0]["display_name"] == "GLM 5.2"
+        assert "provider" not in body["data"][0]
         assert body["data"][0]["configured"] is True
         prices = {
             row["metric"]: (row["list_price_yuan"], row["effective_price_yuan"])
@@ -353,14 +347,17 @@ def test_chat_and_responses_rewrite_model_and_record_only_real_usage(tmp_path: P
 
         assert chat.status_code == response.status_code == 200
         assert chat.json()["model"] == response.json()["model"] == "deepseek-v4.1-flash"
+        assert chat.json()["id"] != "chatcmpl-upstream" and response.json()["id"] != "resp-upstream"
+        assert chat.headers["x-request-id"].startswith("req_")
+        assert response.headers["x-request-id"].startswith("req_")
         assert all(json.loads(item.content)["model"] == "deepseek-v4-1-flash-261017" for item in requests)
         with client.app.state.database.connect() as connection:
             usage = connection.execute(
                 "SELECT request_id,input_tokens,output_tokens,total_tokens FROM inference_usage ORDER BY created_at"
             ).fetchall()
         assert [dict(item) for item in usage] == [
-            {"request_id": "ark-chat-request", "input_tokens": 12, "output_tokens": 7, "total_tokens": 19},
-            {"request_id": "ark-response-request", "input_tokens": None, "output_tokens": None, "total_tokens": None},
+            {"request_id": chat.headers["x-request-id"], "input_tokens": 12, "output_tokens": 7, "total_tokens": 19},
+            {"request_id": response.headers["x-request-id"], "input_tokens": None, "output_tokens": None, "total_tokens": None},
         ]
 
 
@@ -390,7 +387,7 @@ def test_sse_rewrites_alias_and_does_not_invent_usage(tmp_path: Path) -> None:
 
     assert result.status_code == 200
     assert '"model":"glm-5.2"' in result.text
-    assert usage["status"] == "unknown"
+    assert usage["status"] == "succeeded"
     assert usage["input_tokens"] is usage["output_tokens"] is usage["total_tokens"] is None
 
 
@@ -445,7 +442,7 @@ def test_embedding_vision_rewrites_model_and_records_real_tokens(tmp_path: Path)
             json={"model": "doubao-embedding-vision", "input": ["one"]},
         )
         assert invalid_response.status_code == 502
-        assert invalid_response.json()["error"]["code"] == "provider_response_invalid"
+        assert invalid_response.json()["error"]["code"] == "model_service_unavailable"
         with client.app.state.database.connect() as connection:
             usage = connection.execute("SELECT input_tokens,total_tokens FROM inference_usage").fetchone()
         assert tuple(usage) == (9, 9)
@@ -479,7 +476,11 @@ def test_speech_tts_uses_separate_key_and_returns_audio(tmp_path: Path) -> None:
         assert usage == 2
 
 
-def test_seed_audio_and_async_asr_protocols(tmp_path: Path) -> None:
+def test_seed_audio_and_async_asr_protocols(tmp_path: Path, monkeypatch) -> None:
+    from decimal import Decimal
+    from app import provider_relay as provider_relay_module
+
+    monkeypatch.setattr(provider_relay_module, "measure_remote_duration", lambda *args, **kwargs: Decimal("1.250"))
     calls: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -510,7 +511,8 @@ def test_seed_audio_and_async_asr_protocols(tmp_path: Path) -> None:
         headers = {"Authorization": f"Bearer {secret}"}
         generated = client.post("/v1/audio/generations", headers=headers, json={"model": "doubao-seed-audio-1.0", "prompt": "轻柔雨声"})
         assert generated.status_code == 200
-        assert generated.json()["data"][0]["url"].endswith("audio.mp3")
+        assert generated.json()["data"][0]["url"] == "https://cdn.example/audio.mp3"
+        assert "platform_media_status" not in generated.json()
         submitted = client.post(
             "/v1/audio/transcriptions", headers={**headers, "Idempotency-Key": "asr-one"},
             json={"model": "doubao-seedasr-2.0", "url": "https://cdn.example/input.mp3"},
@@ -521,10 +523,42 @@ def test_seed_audio_and_async_asr_protocols(tmp_path: Path) -> None:
         completed = client.get(f"/v1/audio/transcriptions/{task_id}", headers=headers)
         assert completed.status_code == 200
         assert completed.json()["text"] == "识别完成"
+        assert completed.json()["duration"] == 1.25
+        assert completed.json()["usage"]["input_audio_seconds"] == 1.25
         with client.app.state.database.connect() as connection:
             seconds = [row[0] for row in connection.execute("SELECT audio_seconds FROM inference_usage ORDER BY created_at")]
         assert seconds == [12.0, 2.5]
     assert calls == ["/api/v3/tts/create", "/api/v3/auc/bigmodel/submit", "/api/v3/auc/bigmodel/query"]
+
+
+def test_asr_rejects_unmeasurable_input_before_supplier_submission(tmp_path: Path, monkeypatch) -> None:
+    from app import provider_relay as provider_relay_module
+    from app.platform_media_meter import MediaMeasurementError
+
+    calls: list[str] = []
+    monkeypatch.setattr(provider_relay_module, "measure_remote_duration",
+                        lambda *args, **kwargs: (_ for _ in ()).throw(MediaMeasurementError("bad media")))
+    with relay_client(tmp_path) as client:
+        create_project(client, "speech-measurement")
+        _, secret = create_key(client, "speech-measurement", "key")
+        relay = client.app.state.provider_relay
+        channel = relay.create_channel(
+            project_name="speech-measurement", name="speech", provider="volcengine_speech", config={},
+            secret="secret-volcengine_speech-abcdefgh", actor_id="super-admin",
+        )
+        configure_test_bindings(relay, "speech-measurement", [
+            {"model": "doubao-seedasr-2.0", "channelId": channel["id"], "enabled": True},
+        ], "admin")
+        relay.transport = httpx.MockTransport(lambda request: calls.append(request.url.path) or httpx.Response(200, json={}))
+        response = client.post("/v1/audio/transcriptions",
+                               headers={"Authorization": f"Bearer {secret}", "Idempotency-Key": "asr-unmeasurable"},
+                               json={"model": "doubao-seedasr-2.0", "url": "https://cdn.example.test/input.wav"})
+
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "audio_measurement_failed"
+        assert calls == []
+        with client.app.state.database.connect() as connection:
+            assert connection.execute("SELECT COUNT(*) FROM inference_tasks WHERE operation='transcription'").fetchone()[0] == 0
 
 
 def test_speech_validation_guards_and_manual_channel_test(tmp_path: Path) -> None:
@@ -693,7 +727,11 @@ def test_speech_tts_failure_responses_are_safely_mapped(tmp_path: Path) -> None:
         assert client.post("/v1/audio/speech", headers=headers, json=body).status_code == 502
 
 
-def test_audio_generation_unknown_duration_and_asr_submit_failure(tmp_path: Path) -> None:
+def test_audio_generation_unknown_duration_and_asr_submit_failure(tmp_path: Path, monkeypatch) -> None:
+    from decimal import Decimal
+    from app import provider_relay as provider_relay_module
+
+    monkeypatch.setattr(provider_relay_module, "measure_remote_duration", lambda *args, **kwargs: Decimal("1.000"))
     with relay_client(tmp_path) as client:
         create_project(client, "speech-errors")
         key_id, secret = create_key(client, "speech-errors", "key")
@@ -1006,7 +1044,7 @@ def test_all_volcengine_video_models_submit_and_refresh(
                 "id": "cgt-test",
                 "model": upstream_model,
                 "status": "succeeded",
-                "content": {"video_url": "https://video.example.com/seedance.mp4"},
+                "content": {"video_url": "https://video-result.tos-cn-beijing.volces.com/seedance.mp4"},
                 "duration": "5",
                 "resolution": "720p",
                 "ratio": "16:9",
@@ -1044,7 +1082,8 @@ def test_all_volcengine_video_models_submit_and_refresh(
     assert finished.status_code == 200
     assert finished.json()["status"] == "succeeded"
     assert finished.json()["model"] == alias
-    assert finished.json()["content"]["video_url"] == "https://video.example.com/seedance.mp4"
+    assert finished.json()["content"]["video_url"] == "https://video-result.tos-cn-beijing.volces.com/seedance.mp4"
+    assert "video-result.tos-cn-beijing.volces.com" in finished.text
     assert [request.url.path for request in requests] == [
         "/api/v3/contents/generations/tasks",
         "/api/v3/contents/generations/tasks/cgt-test",
@@ -1147,7 +1186,12 @@ def test_volcengine_video_advanced_payloads_are_filtered_and_forwarded(tmp_path:
     ]
 
 
-def test_ark_native_video_contract_is_owned_idempotent_and_cancellable(tmp_path: Path) -> None:
+def test_ark_native_video_contract_is_owned_idempotent_and_cancellable(tmp_path: Path, monkeypatch) -> None:
+    from decimal import Decimal
+    from app import provider_relay as provider_relay_module
+
+    monkeypatch.setattr(provider_relay_module, "measure_remote_duration", lambda *args, **kwargs: Decimal("2.000"))
+    monkeypatch.setattr(provider_relay_module, "measure_base64_duration", lambda *args, **kwargs: Decimal("1.000"))
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1165,7 +1209,7 @@ def test_ark_native_video_contract_is_owned_idempotent_and_cancellable(tmp_path:
                 },
                 {
                     "type": "video_url",
-                    "video_url": {"url": "asset://asset-video"},
+                    "video_url": {"url": "https://input.example.test/video.mp4"},
                     "role": "reference_video",
                 },
                 {
@@ -1204,7 +1248,7 @@ def test_ark_native_video_contract_is_owned_idempotent_and_cancellable(tmp_path:
                 },
                 {
                     "type": "video_url",
-                    "video_url": {"url": "asset://asset-video"},
+                    "video_url": {"url": "https://input.example.test/video.mp4"},
                     "role": "reference_video",
                 },
                 {
@@ -1328,7 +1372,7 @@ def test_aliyun_video_is_restored_on_ark_compatible_contract(tmp_path: Path) -> 
             json={
                 "output": {
                     "task_status": "SUCCEEDED",
-                    "video_url": "https://video.example.com/ali.mp4",
+                    "video_url": "https://video-result.aliyuncs.com/ali.mp4",
                     "video_duration": 8,
                 },
                 "usage": {"duration": 8},
@@ -1384,7 +1428,8 @@ def test_aliyun_video_is_restored_on_ark_compatible_contract(tmp_path: Path) -> 
     assert created.status_code == 200
     assert finished.status_code == 200
     assert finished.json()["status"] == "succeeded"
-    assert finished.json()["content"]["video_url"] == "https://video.example.com/ali.mp4"
+    assert finished.json()["content"]["video_url"] == "https://video-result.aliyuncs.com/ali.mp4"
+    assert "video-result.aliyuncs.com" in finished.text
     assert unsupported_cancel.status_code == 422
     assert unsupported_cancel.json()["error"]["code"] == "video_cancel_unsupported"
     assert usage_seconds == 8
@@ -1499,6 +1544,9 @@ def test_minimax_video_is_restored_on_ark_compatible_contract(tmp_path: Path) ->
     assert finished.json()["model"] == "minimax-h3"
     assert finished.json()["status"] == "succeeded"
     assert finished.json()["content"]["video_url"] == "https://video.example.com/minimax.mp4"
+    assert "platform_media_status" not in finished.json()
+    assert finished.json()["platform_usage_status"] == "pending"
+    assert "video.example.com" in finished.text
     assert [request.url.path for request in requests] == [
         "/v2/video_generation",
         "/v2/query/video_generation/mini-task-1",
@@ -1620,8 +1668,6 @@ def test_schema_migration_is_idempotent_and_catalog_has_no_default_bindings(tmp_
         "doubao-seedance-2.5", "doubao-seedance-2.0", "doubao-seedance-2.0-fast", "doubao-seedance-2.0-mini",
         "doubao-seedance-1.0-pro", "doubao-seedance-1.0-pro-fast",
         "dreamina-seedance-2.5", "dreamina-seedance-2.0", "dreamina-seedance-2.0-fast", "dreamina-seedance-2.0-mini",
-        "dreamina-seedance-2.5-filter-off", "dreamina-seedance-2.0-filter-off",
-        "dreamina-seedance-2.0-fast-filter-off", "dreamina-seedance-2.0-mini-filter-off",
         "gpt-image-2.5-flare", "gpt-image-2.5-sunburst",
         "dola-seedream-5.0-pro", "dola-seedream-5.0-lite", "dola-seedream-5.0-flash",
         "wan3.0-video", "doubao-embedding-vision", "doubao-seed-tts-2.0",
@@ -1672,10 +1718,6 @@ def test_schema_migration_is_idempotent_and_catalog_has_no_default_bindings(tmp_
         "dreamina-seedance-2.0": "dreamina-seedance-2-0-260128",
         "dreamina-seedance-2.0-fast": "dreamina-seedance-2-0-fast-260128",
         "dreamina-seedance-2.0-mini": "dreamina-seedance-2-0-mini-260615",
-        "dreamina-seedance-2.5-filter-off": "dreamina-seedance-2-5-filter-off",
-        "dreamina-seedance-2.0-filter-off": "dreamina-seedance-2-0-filter-off",
-        "dreamina-seedance-2.0-fast-filter-off": "dreamina-seedance-2-0-fast-filter-off",
-        "dreamina-seedance-2.0-mini-filter-off": "dreamina-seedance-2-0-mini-filter-off",
         "gpt-image-2.5-flare": "gpt-image-2.5-flare",
         "gpt-image-2.5-sunburst": "gpt-image-2.5-sunburst",
         "dola-seedream-5.0-pro": "dola-seedream-5-0-pro-260628",
@@ -1839,7 +1881,7 @@ def test_catalog_separates_model_manufacturer_from_channel_adapter(tmp_path: Pat
         assert catalog["deepseek-v4.1-flash"]["provider"] == "volcengine_ark"
         assert catalog["glm-5.2"]["manufacturer"] == "zhipu"
         assert catalog["dreamina-seedance-2.5"]["manufacturer"] == "bytedance"
-        assert catalog["dreamina-seedance-2.5"]["providers"] == ["byteplus_modelark", "modeltop"]
+        assert catalog["dreamina-seedance-2.5"]["providers"] == ["byteplus_modelark"]
         assert catalog["gpt-image-2"]["manufacturer"] == "openai"
         assert catalog["vega-1.0-lite"]["manufacturer"] == "tencent"
         assert catalog["glm-5.2"]["upstreamModel"] == "glm-5-2-260617"
@@ -1983,7 +2025,7 @@ def test_available_group_member_controls_discovery_and_routing(tmp_path: Path) -
     with relay_client(tmp_path) as client:
         key_id, key, first = provision(client, provider='byteplus_modelark', alias='dreamina-seedance-2.5', upstream_model='ignored')
         relay = client.app.state.provider_relay
-        second = relay.create_channel(project_name='relay_project', name='modeltop', provider='modeltop', config={}, secret='secret-modeltop-abcdefgh', actor_id='owner')
+        second = relay.create_channel(project_name='relay_project', name='second-byteplus', provider='byteplus_modelark', config={}, secret='secret-byteplus_modelark-abcdefgh', actor_id='owner')
         relay.set_model_channel_group('relay_project', 'dreamina-seedance-2.5', [{'channelId': first['id'], 'weight': 3}, {'channelId': second['id'], 'weight': 1}], True, 1, 'admin')
         principal = ApiPrincipal(key_id, 'relay_project')
         relay.routing_random = lambda: 0.0

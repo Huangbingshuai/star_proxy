@@ -162,6 +162,16 @@ class BillingRateUpdate(ApiModel):
     current_password: str = Field(min_length=1, max_length=128)
 
 
+class PlatformMeterCutover(ApiModel):
+    effective_month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    current_password: str = Field(min_length=1, max_length=128)
+
+
+class PlatformMeterOperationControl(ApiModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    reason: str = Field(min_length=1, max_length=256)
+
+
 class ProjectBillingUpdate(ApiModel):
     effective_month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     enabled: bool
@@ -250,6 +260,7 @@ class ProjectModelChannel(ApiModel):
 class ProjectModelChannelsUpdate(ApiModel):
     version: int = Field(ge=0, strict=True)
     enabled: bool = Field(strict=True)
+    routing_mode: Literal['manual', 'automatic'] | None = None
     channels: list[ProjectModelChannel] = Field(min_length=1, max_length=100)
 
 

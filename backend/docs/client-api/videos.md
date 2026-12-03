@@ -102,7 +102,7 @@ curl "$BASE_URL/api/v3/contents/generations/tasks" \
   }"
 ```
 
-成片返回新的本站任务 ID，使用相同查询接口查询这个新 ID。成片结果包含 `draft=false` 和 `draft_task_id`；后者是原本站样片 ID。结果链接与普通视频一样是供应商临时链接，请及时保存。
+成片返回新的本站任务 ID，使用相同查询接口查询这个新 ID。成片结果包含 `draft=false` 和 `draft_task_id`；后者是原本站样片 ID。成功结果直接返回供应商 HTTPS URL，有效期由供应商决定，请及时下载。
 
 参数规则：
 
@@ -112,7 +112,7 @@ curl "$BASE_URL/api/v3/contents/generations/tasks" \
 - 样片和成片使用不同的 `Idempotency-Key`；同一步不确定是否成功时，保持同一幂等键和原请求体重放，不能更换键反复付费提交。已创建成片的同键重放不会因其父样片随后过期而重复创建。
 - 样片必须属于同一项目和业务 Key，使用同一渠道和真实模型。切换渠道后须恢复原绑定或重新做样片，禁用渠道后不能新建成片。沿用样片原凭证版本；原凭证失效时需人工核对，不自动切换供应商账号。
 
-计费规则：两次任务独立结算，按实际返回的 `usage.completion_tokens` 匹配 480p/1080p 全局价目。成片“有/无输入视频”条件继承样片最初的参考素材，不把 Draft 自身额外算成参考视频；缺失真实 Token 标记待计价，不按零处理。普通 480p 与 Draft 480p 的计价方式相同，不设置固定的“省73%”或“五分之一”折扣。
+计量规则：两次任务分别按平台本地测得的实际输出视频秒数计入客户用量，并按 480p/1080p 对应价目结算。成片“有/无输入视频”条件继承样片最初的参考素材，不把 Draft 自身额外算成参考视频；媒体无法安全读取或计量时保留成功结果并标记待核算，不按请求时长代替实际输出。普通 480p 与 Draft 480p 使用相同的平台计量规则。
 
 常见错误：`404 video_draft_not_found`（不存在或非本 Key）、`409 video_draft_not_ready` / `video_draft_unverified`、`409 video_draft_route_changed`、`410 video_draft_expired`、`422 video_draft_resolution_invalid` / `video_draft_reference_invalid` / `video_draft_parameter_conflict`。这些本地校验不会创建供应商任务。
 
@@ -131,7 +131,7 @@ curl "$BASE_URL/api/v3/contents/generations/tasks" \
 
 公共字段不代表所有模型都支持。比如给 `wan3.0-video` 传 `seed`，或给 `minimax-h3` 传 `generate_audio`，会返回 `422 video_parameter_unsupported`，不会把未知参数直接传给供应商。
 
-BytePlus 渠道的海外视频不接受 `seed`、`camera_fixed`、`frames`、`draft` 或 `service_tier=flex`；BytePlus 2.0 系列和 2.5 支持 `return_last_frame`。4k 仅适用于 BytePlus 的 2.5 与 2.0 基础版，不适用于 2.0 Fast/Mini；ModelTop 的差异见[ModelTop 视频](#modeltop-视频)。2.5 全能参考最多 30 张图片、10 个视频、10 段音频；2.0 系列最多 9 张图片、3 个视频、3 段音频；首末帧不能与全能参考混用。仅填写末帧而缺少首帧会返回 `422`。国内素材库的 `asset://` ID 不能直接用于海外模型，请传海外服务可访问的 HTTP(S) 素材地址、合法的图片/音频 Data URL，或海外同一账号可用的素材 ID。
+BytePlus 渠道的海外视频不接受 `seed`、`camera_fixed`、`frames`、`draft` 或 `service_tier=flex`；BytePlus 2.0 系列和 2.5 支持 `return_last_frame`。4k 仅适用于 BytePlus 的 2.5 与 2.0 基础版，不适用于 2.0 Fast/Mini。2.5 全能参考最多 30 张图片、10 个视频、10 段音频；2.0 系列最多 9 张图片、3 个视频、3 段音频；首末帧不能与全能参考混用。仅填写末帧而缺少首帧会返回 `422`。国内素材库的 `asset://` ID 不能直接用于海外模型，请传海外服务可访问的 HTTP(S) 素材地址、合法的图片/音频 Data URL，或海外同一账号可用的素材 ID。
 
 海外视频示例（更换 `model` 即可使用另外三款，参数需在对应能力范围内）：
 
@@ -218,7 +218,7 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   "ratio": "16:9",
   "duration": 5,
   "content": {
-    "video_url": "https://provider.example.com/result.mp4"
+    "video_url": "https://media.example.com/generated/video.mp4"
   },
   "usage": {
     "completion_tokens": 1200,
@@ -227,11 +227,11 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
 }
 ```
 
-状态为 `queued`、`running`、`succeeded`、`failed` 或 `cancelled`。只有创建任务的同一枚业务 Key 可以查询；同项目的另一枚 Key 也不能读取该任务。供应商结果 URL 可能过期，中转站不会自动归档，请及时下载。
+状态为 `queued`、`running`、`succeeded`、`failed` 或 `cancelled`。只有创建任务的同一枚业务 Key 可以查询；同项目的另一枚 Key 也不能读取该任务。成功结果的 `content.video_url` 直接使用供应商 HTTPS URL，不自动归档到 TOS；域名及签名参数可能可见，有效期由供应商决定，请及时下载到自己的媒体存储。
 
 所有渠道都使用星辰平台返回的任务 ID 和上述统一响应结构查询，不应使用该 ID 直接访问供应商。
 
-`succeeded` 任务如返回 `usage.completion_tokens`，其值为上游真实输出 Token，不能由客户端按时长伪造。Seedance 按输出 Token 和对应维度计价；其他供应商以 `/v1/pricing` 的 `metric` 为准。同一响应中的 `resolution` 用于确定适用维度。供应商可能额外返回本系统未承诺的字段，调用方应只解析本文档列出的字段并忽略其余内容。
+`succeeded` 任务的 `usage` 由平台本地规则生成，Seedance 视频输出按安全读取到的实际媒体时长计量；其他模型按 `/v1/pricing` 公布的指标与维度计价。同一响应中的 `resolution` 用于确定适用价目维度。供应商可能额外返回本系统未承诺的字段，调用方应只解析本文档列出的字段并忽略其余内容。
 
 ## 取消任务
 
@@ -243,20 +243,6 @@ curl -X DELETE "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
 ```
 
 国内 Seedance 和海外 BytePlus 渠道任务取消成功返回 `204 No Content`。中转站会向原任务固定渠道发送取消请求，不会因渠道凭证后续轮换而改用其他渠道。阿里百炼和 MiniMax 当前未开放经过本系统验证的取消适配，调用取消接口会返回 `422 video_cancel_unsupported`，且不会把仍可能在上游执行的任务伪装为已取消。海外上游仅允许取消排队中的任务，运行中任务可能被上游拒绝取消。
-
-## ModelTop 视频
-
-标准的 `dreamina-seedance-2.5`、`dreamina-seedance-2.0`、`dreamina-seedance-2.0-fast`、`dreamina-seedance-2.0-mini`，以及各自的 `-filter-off` 别名均使用相同的创建和查询接口。标准别名可能绑定 BytePlus 或 ModelTop；以下差异仅适用于 ModelTop 渠道。
-
-对上述八个视频模型，调用 `POST /api/v3/contents/generations/tasks`，分别替换以下 `model`：
-
-```json
-{"model":"dreamina-seedance-2.5","content":[{"type":"text","text":"一艘红色纸船缓缓漂过池塘"}],"duration":4,"resolution":"480p","ratio":"16:9","generate_audio":false}
-```
-
-用同一业务 Key 查询 `GET /api/v3/contents/generations/tasks/{taskId}`，`succeeded` 才表示成功。2.5 支持4～30秒，其他4～15秒，均支持 `duration=-1`。2.5支持480p/720p/1080p；2.0另支持 `4k`；Fast/Mini仅480p/720p。参考素材使用 `content` 的 `image_url/video_url/audio_url` 及对应 role；2.5最多30图/10视频/10音频，其他9图/3视频/3音频。首末帧不能与全能参考混用，2.0系列的音频须搭配图或视频。当前不开放取消、草稿、回调或联网工具；素材ID不能保证跨供应商复用，结果URL可能过期。
-
-ModelTop 渠道接受 `seed` 和 `return_last_frame`；BytePlus 渠道不接受 `seed`，且 2.0 系列不支持 `return_last_frame=true`。两者都不接受 `camera_fixed`、`frames`、`draft` 或 `service_tier=flex`。以当前项目 `/v1/models` 返回的 `seed`、`returnLastFrame`、`resolutions`、`cancelSupported` 等能力为准，不要将一个渠道的限制套用到另一个渠道。
 
 ## 参数与轮询注意事项
 

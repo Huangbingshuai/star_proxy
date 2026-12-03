@@ -304,10 +304,10 @@ def update_model_channels(
         raise RequestValidationError(error.errors()) from error
     model = request.app.state.provider_relay.set_model_channel_group(
         project_name, model_alias, [item.model_dump(by_alias=True) for item in payload.channels],
-        payload.enabled, payload.version, principal.id,
+        payload.enabled, payload.version, principal.id, payload.routing_mode,
     )
     _audit(request, principal, "project.model.channels.update", "project", project_name,
-           after={"model": model_alias, "enabled": model["enabled"], "channels": model["channels"]})
+           after={"model": model_alias, "enabled": model["enabled"], "routingMode": model["routingMode"], "channels": model["channels"]})
     return {"projectName": project_name, "model": _with_metering(request, [model])[0]}
 
 

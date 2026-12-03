@@ -30,7 +30,7 @@ curl "$BASE_URL/api/v3/contents/generations/tasks" \
 
 创建成功返回本站任务 ID。使用 `GET /api/v3/contents/generations/tasks/{taskId}` 轮询，不要使用 TokenHub 上游任务 ID。上游状态会映射为 queued、running、succeeded、failed。选中的渠道失败时不会自动改投其他渠道。
 
-成功结果中的 video_url 是临时 URL，有效期为 12 小时，请及时下载转存；本站不会自动保存到 TOS。TokenHub 查询文档未定义可计费视频秒数，本站不以请求时长估算，相关视频用量保持待核算。已有客户销售价保留；TokenHub 供应商成本不沿用云点播价格。
+成功结果中的 `content.video_url` 和 `last_frame_url` 直接使用供应商 HTTPS 地址，不自动保存到 TOS；地址中的域名和签名参数可能可见，有效期由供应商决定。视频输出时长由本站本地测量成功媒体后计入平台 usage 与客户账单；无法读取时保留结果 URL 并待核算，不以请求时长替代。已有客户销售价保留；TokenHub 供应商成本不沿用云点播价格。
 
 ## 已退役的云点播接口
 

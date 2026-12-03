@@ -68,7 +68,10 @@ def test_deepseek_official_chat_and_responses_stream_use_official_model_and_usag
         assert requests == [('https://api.deepseek.com/chat/completions', 'deepseek-v4-pro', 'Bearer secret-deepseek-abcdefgh'), ('https://api.deepseek.com/responses', 'deepseek-v4-pro', 'Bearer secret-deepseek-abcdefgh')]
         with client.app.state.database.connect() as connection:
             usage = connection.execute('SELECT request_id,status,input_tokens,cached_input_tokens,output_tokens FROM inference_usage ORDER BY input_tokens').fetchall()
-        assert [tuple(row) for row in usage] == [('chat-id', 'succeeded', 9, 2, 3), ('stream-id', 'succeeded', 12, 4, 3)]
+        assert [tuple(row)[1:] for row in usage] == [('succeeded', 9, 2, 3), ('succeeded', 12, 4, 3)]
+        assert all(row['request_id'].startswith('req_') for row in usage)
+        assert 'chat-id' not in {row['request_id'] for row in usage}
+        assert 'stream-id' not in {row['request_id'] for row in usage}
 
 
 def test_v41_flash_official_mapping_uses_builtin_catalog_and_mock_transport(tmp_path):
@@ -134,6 +137,9 @@ def test_tokenhub_text_channel_is_opt_in_and_uses_official_api(tmp_path, alias):
         relay.transport = httpx.MockTransport(handler)
         response = client.post('/v1/chat/completions', headers={'Authorization':'Bearer '+key}, json={'model':alias,'messages':[{'role':'user','content':'hi'}]})
         assert response.status_code == 200
+        assert response.json()["model"] == alias
         with client.app.state.database.connect() as connection:
-            usage = connection.execute("SELECT channel_id,total_tokens FROM inference_usage WHERE request_id='tokenhub-call'").fetchone()
-            assert tuple(usage) == (channel['id'],3)
+            usage = connection.execute("SELECT request_id,channel_id,total_tokens FROM inference_usage").fetchone()
+            assert usage['channel_id'] == channel['id'] and usage['total_tokens'] == 3
+            assert usage['request_id'] == response.headers['x-request-id']
+            assert usage['request_id'] != 'tokenhub-call'

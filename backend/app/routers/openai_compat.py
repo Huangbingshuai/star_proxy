@@ -3,12 +3,45 @@ import json
 
 from fastapi import APIRouter, Body, Header, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from ..errors import ApiError
 from ..security import PrincipalDependency, ModelPrincipalDependency, acquire_model_quota
+from ..platform_media_fetch import MediaFetchError, open_media_stream
 
 
 router = APIRouter(prefix="/v1", tags=["OpenAI兼容模型中转"])
+
+
+@router.get("/media/{token}", name="platform_media")
+async def platform_media(token: str, request: Request):
+    """Serve only an encrypted, short-lived media resource registered by a successful model result."""
+    resource = request.app.state.provider_relay.media_resources.resolve(token)
+    try:
+        stream = await run_in_threadpool(
+            open_media_stream,
+            resource["url"],
+            allowed_hosts=resource["allowed_hosts"],
+            timeout_seconds=180,
+        )
+    except MediaFetchError as error:
+        raise ApiError("生成媒体暂时不可用", 502, "platform_media_unavailable") from error
+    headers = {
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": "inline",
+        "Accept-Ranges": "none",
+    }
+    if stream.content_length is not None:
+        headers["Content-Length"] = str(stream.content_length)
+
+    def chunks():
+        try:
+            yield from stream.iter_chunks()
+        finally:
+            stream.close()
+
+    return StreamingResponse(chunks(), media_type=stream.content_type, headers=headers)
 
 FORBIDDEN_ROUTE_FIELDS = {
     "provider", "channel", "channel_id", "base_url", "api_key", "project", "project_name"
@@ -123,14 +156,14 @@ async def _text(
         async def events():
             try:
                 async for chunk in request.app.state.provider_relay.text_stream(principal, alias, operation, payload,
-                    user_session_id=request.headers.get("Tx-User-Session-Id"), route=route):
+                    user_session_id=request.headers.get("Tx-User-Session-Id"), route=route,
+                    request_id=getattr(request.state, "request_id", None)):
                     yield chunk
             except ApiError as error:
                 # Headers are already sent; return a structured SSE error,
                 # never a misleading successful EOF or a second HTTP response.
-                data = {"error": {"code": error.code, "message": error.message,
-                                  "details": error.details},
-                        "request_id": getattr(request.state, "request_id", None)}
+                from ..platform_errors import public_model_error
+                _, data, _ = public_model_error(error, getattr(request.state, "request_id", None))
                 yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8")
 
         return StreamingResponse(
@@ -139,7 +172,8 @@ async def _text(
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
     data, request_id = await request.app.state.provider_relay.text_json(
-        principal, alias, operation, payload, user_session_id=request.headers.get("Tx-User-Session-Id")
+        principal, alias, operation, payload, user_session_id=request.headers.get("Tx-User-Session-Id"),
+        request_id=getattr(request.state, "request_id", None),
     )
     headers = {"X-Request-Id": request_id} if request_id else None
     return JSONResponse(content=data, headers=headers)
@@ -227,7 +261,8 @@ async def _embedding(
     alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference', request_state=request.scope['state'])
     await acquire_model_quota(request, principal)
     data, request_id = await request.app.state.provider_relay.embeddings(
-        principal, alias, payload, multimodal=multimodal
+        principal, alias, payload, multimodal=multimodal,
+        request_id=getattr(request.state, "request_id", None),
     )
     return JSONResponse(content=data, headers={"X-Request-Id": request_id})
 
@@ -263,10 +298,10 @@ async def audio_speech(
     request.app.state.provider_relay.require_enabled()
     alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference', request_state=request.scope['state'])
     await acquire_model_quota(request, principal)
-    content, media_type, request_id = await request.app.state.provider_relay.synthesize_speech(
-        principal, alias, payload
+    content, media_type, headers = await request.app.state.provider_relay.synthesize_speech(
+        principal, alias, payload, request_id=getattr(request.state, "request_id", None)
     )
-    return Response(content=content, media_type=media_type, headers={"X-Request-Id": request_id})
+    return Response(content=content, media_type=media_type, headers=headers)
 
 
 @router.post("/audio/transcriptions")

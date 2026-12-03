@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sqlite3
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -58,9 +59,9 @@ def test_byteplus_image_generation_editing_idempotency_and_billing(tmp_path: Pat
             assert payload["sequential_image_generation_options"] == {"max_images": 2}
         else:
             assert "sequential_image_generation" not in payload
-        data = [{"url": "https://example.com/image1.png", "size": "2048x2048"}]
+        data = [{"url": "https://image-result.tos-cn-beijing.volces.com/image1.png", "size": "2048x2048"}]
         if lite:
-            data.extend([{"url": "https://example.com/image2.png", "size": "2048x2048"}, {"error": {"code": "moderation", "message": "blocked"}}])
+            data.extend([{"url": "https://image-result.tos-cn-beijing.volces.com/image2.png", "size": "2048x2048"}, {"error": {"code": "moderation", "message": "blocked"}}])
         return httpx.Response(200, json={"model": upstream, "data": data}, headers={"x-request-id": "global-image-request"})
 
     with relay_client(tmp_path) as client:
@@ -180,7 +181,8 @@ def test_current_schema_upgrade_preserves_channels_credentials_and_history(tmp_p
 
 
 @pytest.mark.parametrize(("alias", "upstream"), MODELS)
-def test_byteplus_submit_query_rotation_idempotency_and_usage(tmp_path: Path, alias: str, upstream: str) -> None:
+def test_byteplus_submit_query_rotation_idempotency_and_usage(tmp_path: Path, alias: str, upstream: str, monkeypatch) -> None:
+    monkeypatch.setattr("app.provider_relay.measure_remote_duration", lambda *_args, **_kwargs: 5.125)
     calls: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -200,7 +202,7 @@ def test_byteplus_submit_query_rotation_idempotency_and_usage(tmp_path: Path, al
         assert request.url.path == TASKS + "/cgt-byteplus"
         return httpx.Response(200, json={
             "id": "cgt-byteplus", "status": "succeeded", "model": upstream,
-            "content": {"video_url": "https://video.example.com/global.mp4"},
+            "content": {"video_url": "https://video-result.tos-cn-beijing.volces.com/global.mp4"},
             "duration": 5, "resolution": "720p",
             "usage": {"completion_tokens": 1000, "total_tokens": 1000},
         }, headers={"x-request-id": "byteplus-query"})
@@ -231,8 +233,9 @@ def test_byteplus_submit_query_rotation_idempotency_and_usage(tmp_path: Path, al
         finished = client.get(task_url, headers=headers)
         assert finished.status_code == 200, finished.text
         assert finished.json()["model"] == alias
-        assert finished.json()["content"]["video_url"].endswith("global.mp4")
-        assert finished.json()["usage"]["completion_tokens"] == 1000
+        assert finished.json()["content"]["video_url"] == "https://video-result.tos-cn-beijing.volces.com/global.mp4"
+        assert finished.json()["usage"]["output_video_seconds"] == 5.125
+        assert "completion_tokens" not in finished.json()["usage"]
         assert client.get(task_url, headers=headers).json() == finished.json()
         usage = client.get("/api/internal/inference/usage?provider=byteplus_modelark", headers=ADMIN_HEADERS)
         assert usage.status_code == 200
@@ -300,13 +303,17 @@ def test_byteplus_rejects_unsupported_requests_before_upstream(tmp_path: Path, e
         assert response.json()["error"]["code"] == code
 
 
-def test_byteplus_multimodal_mov_and_cancel(tmp_path: Path) -> None:
+def test_byteplus_multimodal_mov_and_cancel(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.provider_relay.measure_remote_duration",
+        lambda _url, kind, **_kwargs: Decimal("5.125") if kind == "video" else Decimal("2.5"),
+    )
     calls: list[httpx.Request] = []
     content = [
         {"type": "text", "text": "Ocean at sunrise"},
         {"type": "image_url", "image_url": {"url": "https://example.com/image.png"}, "role": "reference_image"},
-        {"type": "video_url", "video_url": {"url": "https://example.com/video.mp4"}, "role": "reference_video"},
-        {"type": "audio_url", "audio_url": {"url": "https://example.com/audio.mp3"}, "role": "reference_audio"},
+        {"type": "video_url", "video_url": {"url": "https://video-input.example/video.mp4"}, "role": "reference_video"},
+        {"type": "audio_url", "audio_url": {"url": "https://audio-input.example/audio.mp3"}, "role": "reference_audio"},
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -318,7 +325,8 @@ def test_byteplus_multimodal_mov_and_cancel(tmp_path: Path) -> None:
             return httpx.Response(204)
         return httpx.Response(200, json={
             "status": "succeeded", "duration": 5, "resolution": "1080p", "output_format": "mov",
-            "content": {"video_url": "https://example.com/out.mov", "last_frame_url": "https://example.com/last.jpg"},
+            "content": {"video_url": "https://video-result.tos-cn-beijing.volces.com/out.mov",
+                        "last_frame_url": "https://image-result.tos-cn-beijing.volces.com/last.jpg"},
         })
 
     with relay_client(tmp_path) as client:
@@ -331,7 +339,8 @@ def test_byteplus_multimodal_mov_and_cancel(tmp_path: Path) -> None:
         task_url = f"{TASKS}/{created.json()['id']}"
         finished = client.get(task_url, headers=headers).json()
         assert finished["output_format"] == "mov"
-        assert finished["content"]["last_frame_url"].endswith("last.jpg")
+        assert finished["content"]["last_frame_url"] == "https://image-result.tos-cn-beijing.volces.com/last.jpg"
+        assert finished["content"]["video_url"] == "https://video-result.tos-cn-beijing.volces.com/out.mov"
         with client.app.state.database.connect() as connection:
             usage = connection.execute("SELECT output_tokens,video_seconds FROM inference_usage").fetchone()
             assert tuple(usage) == (None, 5.0)
@@ -413,6 +422,9 @@ def test_byteplus_token_billing_has_independent_prices_and_pending_unknown_usage
         # the genuinely unconfigured state this scenario is about.
         with client.app.state.database.connect() as connection:
             connection.execute("DELETE FROM billing_model_rates WHERE model_alias=?", (MODELS[0][0],))
+            connection.execute("DELETE FROM billing_sales_rates WHERE model_alias=?", (MODELS[0][0],))
+            connection.execute("INSERT OR IGNORE INTO billing_sales_card_resets(model_alias,effective_month) VALUES (?,?)",
+                               (MODELS[0][0], month))
         rate = billing.get_rate(MODELS[0][0], month)
         assert not rate["configured"] and rate["officialSource"] == {
             "version": BYTEPLUS_RATE_VERSION,

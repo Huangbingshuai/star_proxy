@@ -10,9 +10,13 @@ import os
 import random
 import re
 import ssl
+import statistics
+import threading
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, Awaitable, Callable
@@ -25,6 +29,26 @@ from .channel_health import ChannelHealth, classify_failure
 from .database import Database
 from .errors import ApiError
 from .modeltop import MODELTOP_MODELS
+from .platform_text_meter import ChatStreamMeter, ResponsesStreamMeter, TEXT_METER_VERSION, measure_text, normalized_input
+from .platform_tokenizer import TOKENIZER_VERSION, count_segmented_tokens
+from .platform_media_meter import (
+    MediaMeasurementError,
+    count_input_images,
+    count_output_images,
+    measure_base64_duration,
+    measure_remote_duration,
+    input_media_sources,
+)
+from .platform_media_fetch import MediaFetchError, _target
+from .platform_media_proxy import PlatformMediaResources, allowed_output_hosts
+from .platform_usage import platform_meter_is_active, record_platform_measurement
+from .platform_responses import (
+    serialize_chat_completion,
+    serialize_chat_chunk,
+    serialize_image_generation,
+    serialize_response,
+    serialize_response_event,
+)
 from .security import ApiPrincipal
 from .token_usage import token_count, token_summary
 from . import vega
@@ -62,6 +86,121 @@ ALIYUN_REGIONS = {
     "eu-central-1": "eu-central-1",
     "us-east-1": "us-east-1",
 }
+VIDEO_OUTPUT_HOSTS = {
+    # Server-side duration measurement reads only provider domains documented
+    # and approved for that provider; result URLs themselves are passed through.
+    provider: allowed_output_hosts(provider, "video")
+    for provider in ("vega", "volcengine_ark", "byteplus_modelark", "aliyun_bailian")
+    if allowed_output_hosts(provider, "video")
+}
+
+
+def _public_platform_usage(operation: str, metrics: dict[str, Any]) -> dict[str, Any]:
+    def number(value: Any) -> int | float | None:
+        if isinstance(value, bool):
+            return None
+        try:
+            parsed = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+        if not parsed.is_finite() or parsed < 0:
+            return None
+        if parsed == parsed.to_integral_value():
+            return int(parsed)
+        return float(parsed)
+
+    def duration(base_key: str) -> int | float | None:
+        dimensioned = [number(value) for key, value in metrics.items() if key.startswith(base_key + ":")]
+        dimensioned = [value for value in dimensioned if value is not None]
+        if dimensioned:
+            return _usage_decimal_number(sum((Decimal(str(value)) for value in dimensioned), Decimal(0)))
+        return number(metrics.get(base_key))
+
+    input_tokens = metrics.get("input_tokens")
+    output_tokens = metrics.get("output_tokens", 0)
+    total_tokens = input_tokens + output_tokens if (
+        isinstance(input_tokens, int) and not isinstance(input_tokens, bool)
+        and isinstance(output_tokens, int) and not isinstance(output_tokens, bool)
+    ) else None
+    if operation == "chat":
+        usage: dict[str, Any] = {"prompt_tokens": input_tokens, "completion_tokens": output_tokens,
+                                 "total_tokens": total_tokens}
+    elif operation == "responses":
+        # Cache and reasoning breakdowns are not measured by the platform.
+        usage = {"input_tokens": input_tokens, "output_tokens": output_tokens, "total_tokens": total_tokens}
+    elif operation == "embeddings":
+        usage = {"prompt_tokens": input_tokens, "total_tokens": input_tokens,
+                 "input_tokens": input_tokens, "output_tokens": 0}
+    else:
+        usage = {}
+        if isinstance(input_tokens, int):
+            usage["input_tokens"] = input_tokens
+        if isinstance(output_tokens, int) and "output_tokens" in metrics:
+            usage["output_tokens"] = output_tokens
+        if isinstance(total_tokens, int):
+            usage["total_tokens"] = total_tokens
+    for metric, key in (("image:input", "input_images"), ("image:output", "output_images"),
+                        ("video_second:input", "input_video_seconds"),
+                        ("audio_second:input", "input_audio_seconds"), ("characters", "characters")):
+        if metric in metrics:
+            parsed = number(metrics[metric])
+            if parsed is not None:
+                usage[key] = parsed
+    for metric, key in (("video_second:output", "output_video_seconds"),
+                        ("audio_second:output", "output_audio_seconds")):
+        parsed = duration(metric)
+        if parsed is not None:
+            usage[key] = parsed
+    return usage
+
+
+def _usage_decimal_number(value: Decimal) -> int | float:
+    return int(value) if value == value.to_integral_value() else float(value)
+
+
+def _embedding_public_usage(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    usage: dict[str, Any] = {}
+    for key in ("prompt_tokens", "input_tokens", "output_tokens", "total_tokens"):
+        metric = value.get(key)
+        if isinstance(metric, int) and not isinstance(metric, bool) and metric >= 0:
+            usage[key] = metric
+    for key in ("prompt_tokens_details", "input_tokens_details"):
+        detail = value.get(key)
+        if isinstance(detail, dict) and isinstance(detail.get("cached_tokens"), int) and not isinstance(detail["cached_tokens"], bool):
+            usage[key] = {"cached_tokens": max(0, detail["cached_tokens"])}
+    return usage or None
+
+
+def _serialize_embeddings(data: dict[str, Any], alias: str, usage: dict[str, Any] | None) -> dict[str, Any]:
+    rows = data.get("data")
+    if isinstance(rows, dict):
+        rows = [rows]
+    if not isinstance(rows, list):
+        raise ApiError("模型供应商返回了无效向量", 502, "provider_response_invalid")
+    normalized_rows = []
+    for position, item in enumerate(rows):
+        if not isinstance(item, dict):
+            raise ApiError("模型供应商返回了无效向量", 502, "provider_response_invalid")
+        vector = item.get("embedding")
+        if not isinstance(vector, (list, str)):
+            raise ApiError("模型供应商返回了无效向量", 502, "provider_response_invalid")
+        index = item.get("index", position)
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            index = position
+        row: dict[str, Any] = {"object": "embedding", "index": index, "embedding": vector}
+        sparse = item.get("sparse_embedding")
+        if isinstance(sparse, dict):
+            indices, values = sparse.get("indices"), sparse.get("values")
+            if isinstance(indices, list) and isinstance(values, list):
+                row["sparse_embedding"] = {"indices": indices, "values": values}
+        normalized_rows.append(row)
+    result: dict[str, Any] = {"object": "list", "data": normalized_rows, "model": alias}
+    public_usage = _embedding_public_usage(usage)
+    if public_usage:
+        result["usage"] = public_usage
+    return result
 ARK_IMAGE_FIELDS = {
     "prompt",
     "image",
@@ -334,6 +473,18 @@ class CredentialVault:
             raise ApiError("供应商凭证长度无效", 422, "provider_secret_invalid")
         return self._fernet().encrypt(value.encode("utf-8")).decode("ascii")
 
+    def encrypt_media_value(self, value: str) -> str:
+        """Encrypt short-lived media URLs and capability tokens at rest."""
+        if not isinstance(value, str) or not value or len(value) > 8192:
+            raise ApiError("媒体资源数据无效", 422, "platform_media_invalid")
+        return self._fernet().encrypt(value.encode("utf-8")).decode("ascii")
+
+    def decrypt_media_value(self, ciphertext: str) -> str:
+        try:
+            return self._fernet().decrypt(ciphertext.encode("ascii")).decode("utf-8")
+        except (InvalidToken, UnicodeError, ValueError) as error:
+            raise ApiError("媒体资源暂时不可用", 410, "platform_media_expired") from error
+
     def decrypt(self, ciphertext: str) -> str:
         try:
             return self._fernet().decrypt(ciphertext.encode("ascii")).decode("utf-8")
@@ -388,12 +539,94 @@ class ProviderRelay:
         self.settings = settings
         self.routing_random = routing_random or random.random
         self.database = database
+        self.billing = None
         self.model_rate = ModelRateService(database)
         self.channel_health = ChannelHealth(database, threshold=settings.model_channel_failure_threshold,
                                             cooldown_seconds=settings.model_channel_cooldown_seconds)
         self.vault = CredentialVault(settings, database.path)
+        self.media_resources = PlatformMediaResources(database, self.vault)
         self.transport: httpx.AsyncBaseTransport | None = None
         self._image_jobs: set[asyncio.Task] = set()
+        self._weight_cache: dict[tuple[str, str, tuple[str, ...]], tuple[float, dict[str, Any]]] = {}
+        self._weight_lock = threading.Lock()
+        self._weight_clock = time.monotonic
+
+    @staticmethod
+    def _platform_meter_operation(operation: str, *, multimodal: bool = False) -> str:
+        if operation == "asr":
+            return "transcription"
+        if operation == "embeddings" and multimodal:
+            return "embeddings_multimodal"
+        return operation
+
+    def _platform_meter_active_now(self) -> bool:
+        return platform_meter_is_active(self.database, _now_epoch())
+
+    def _platform_operation_ready(self, alias: str, operation: str, *, multimodal: bool = False) -> bool:
+        from .billing import BillingManager, current_month
+        from .platform_meter_readiness import platform_operation_paused, platform_operation_ready
+
+        operation = self._platform_meter_operation(operation, multimodal=multimodal)
+        if platform_operation_paused(self.database, alias, operation):
+            return False
+        billing = self.billing or BillingManager(self.database)
+        return platform_operation_ready(billing, alias, operation, current_month(), source="live")
+
+    def _require_platform_operation_ready(self, alias: str, operation: str, *, multimodal: bool = False) -> None:
+        if not self._platform_meter_active_now():
+            return
+        from .platform_meter_readiness import platform_operation_paused
+
+        meter_operation = self._platform_meter_operation(operation, multimodal=multimodal)
+        if platform_operation_paused(self.database, alias, meter_operation):
+            raise ApiError("该模型操作已临时停用，请稍后重试", 503, "model_operation_paused")
+        if not self._platform_operation_ready(alias, operation, multimodal=multimodal):
+            raise ApiError("该模型操作的平台计量规则或有效价目尚未就绪", 503, "model_meter_not_ready")
+
+    def _dynamic_weights(self, project: str, alias: str) -> dict[str, Any]:
+        """Return a bounded, on-demand snapshot for the complete configured group."""
+        try:
+            with self.database.connect() as connection:
+                ids = tuple(row[0] for row in connection.execute(
+                    "SELECT channel_id FROM project_model_channels WHERE project_name=? AND model_alias=? ORDER BY channel_id",
+                    (project, alias),
+                ))
+                key = (project, alias, ids)
+                with self._weight_lock:
+                    now = self._weight_clock()
+                    cached = self._weight_cache.get(key)
+                    if cached and now - cached[0] < 60:
+                        return cached[1]
+                    cutoff = datetime.fromtimestamp(time.time() - 3600, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                    rows = connection.execute(
+                        "SELECT channel_id, COUNT(*) AS n, SUM(status='succeeded') AS successes, AVG(duration_ms) AS latency "
+                        "FROM provider_request_metrics WHERE project_name=? AND model_alias=? "
+                        "AND created_at>=? AND created_at<=CURRENT_TIMESTAMP AND status IN ('succeeded','failed') "
+                        "GROUP BY channel_id", (project, alias, cutoff),
+                    ).fetchall()
+                    data = {cid: {"sampleCount": 0, "successRate": None, "averageResponseMs": None, "factor": 1.0, "status": "insufficient"} for cid in ids}
+                    for row in rows:
+                        if row["channel_id"] in data:
+                            n = row["n"]
+                            data[row["channel_id"]].update(sampleCount=n, successRate=row["successes"] / n,
+                                averageResponseMs=row["latency"], status="ready" if n >= 20 else "insufficient")
+                    eligible = [item for item in data.values() if item["sampleCount"] >= 20]
+                    if len(eligible) >= 2:
+                        reference = statistics.median(item["averageResponseMs"] for item in eligible)
+                        scores = [((item["successRate"] * item["sampleCount"] + 1) / (item["sampleCount"] + 2)) * max(reference, 1) / max(item["averageResponseMs"], 1) for item in eligible]
+                        middle = statistics.median(scores)
+                        for item, score in zip(eligible, scores):
+                            item["factor"] = max(0.5, min(2.0, score / middle))
+                    else:
+                        for item in eligible:
+                            item["status"] = "comparison_insufficient"
+                    snapshot = {"channels": data, "updatedAt": datetime.now(timezone.utc).isoformat()}
+                    self._weight_cache = {k: v for k, v in self._weight_cache.items() if k[:2] != key[:2] and now - v[0] < 60}
+                    self._weight_cache[key] = (now, snapshot)
+                    return snapshot
+        except Exception:
+            logger.warning("Could not calculate dynamic channel weights", exc_info=True)
+            return {"channels": {}, "updatedAt": None, "error": True}
 
     def _model_timeout(self, *, generation: bool = False, stream: bool = False,
                        connect_budget: float | None = None) -> httpx.Timeout:
@@ -475,8 +708,6 @@ class ProviderRelay:
             job.exception()  # Retrieve errors even if the original client disconnected.
 
     def require_enabled(self) -> None:
-        if not self.settings.multi_provider_enabled:
-            raise ApiError("多供应商模型中转尚未启用", 503, "multi_provider_disabled")
         self.vault._fernet()
 
     @staticmethod
@@ -753,7 +984,7 @@ class ProviderRelay:
             raise ApiError("项目不存在", 404, "project_not_found")
         with self.database.connect() as connection:
             rows = connection.execute(
-                "SELECT m.*,b.enabled AS binding_enabled,b.version FROM model_catalog m "
+                "SELECT m.*,b.enabled AS binding_enabled,b.version,b.routing_mode FROM model_catalog m "
                 "LEFT JOIN project_model_bindings b ON b.model_alias=m.alias AND b.project_name=? "
                 "WHERE m.enabled=1 ORDER BY m.modality,m.alias", (canonical,),
             ).fetchall()
@@ -764,7 +995,8 @@ class ProviderRelay:
                 "FROM project_model_channels g JOIN provider_channels c ON c.id=g.channel_id "
                 "JOIN model_catalog m ON m.alias=g.model_alias "
                 "LEFT JOIN channel_health h ON h.project_name=g.project_name AND h.model_alias=g.model_alias AND h.channel_id=g.channel_id "
-                "WHERE g.project_name=? AND c.deleted_at IS NULL AND c.provider!='maxmodel' ORDER BY c.name,c.id", (canonical,),
+                "WHERE g.project_name=? AND c.deleted_at IS NULL AND c.provider!='maxmodel' "
+                "AND NOT (c.provider='modeltop' AND m.modality='video') ORDER BY c.name,c.id", (canonical,),
             ).fetchall()
         grouped: dict[str, list[dict[str, Any]]] = {}
         for member in members:
@@ -777,7 +1009,7 @@ class ProviderRelay:
                 "capabilities": _channel_model(member["model_alias"], member["provider"],
                                                 member["upstream_model"], member["capabilities_json"])[1],
             })
-        return [{
+        result = [{
             "model": row["alias"], "displayName": row["display_name"], "provider": row["provider"],
             "manufacturer": _model_manufacturer(row["alias"]),
             "providers": _model_providers(row["alias"], row["provider"]),
@@ -788,9 +1020,22 @@ class ProviderRelay:
             "upstreamModels": {provider: _channel_model(row["alias"], provider, row["upstream_model"], row["capabilities_json"])[0]
                                for provider in _model_providers(row["alias"], row["provider"])},
             "modality": row["modality"], "version": row["version"] or 0,
+            "routingMode": row["routing_mode"] or "manual",
             "channels": grouped.get(row["alias"], []),
             "enabled": bool(row["binding_enabled"]) if row["binding_enabled"] is not None else False,
         } for row in rows]
+        for model in result:
+            if model["routingMode"] != "automatic" or not model["channels"]:
+                continue
+            snapshot = self._dynamic_weights(canonical, model["model"])
+            model["weightUpdatedAt"] = snapshot["updatedAt"]
+            model["weightError"] = bool(snapshot.get("error"))
+            for channel in model["channels"]:
+                channel["dynamicWeight"] = dict(snapshot["channels"].get(channel["channelId"], {"factor": 1.0, "status": "error", "sampleCount": None}))
+            total = sum(c["weight"] * c["dynamicWeight"]["factor"] for c in model["channels"])
+            for channel in model["channels"]:
+                channel["dynamicWeight"]["effectivePercent"] = channel["weight"] * channel["dynamicWeight"]["factor"] * 100 / total
+        return result
 
     def set_project_models(
         self, project_name: str, bindings: list[dict[str, Any]], actor_id: str
@@ -799,7 +1044,7 @@ class ProviderRelay:
 
     def set_model_channel_group(
         self, project_name: str, alias: str, channels: list[dict[str, Any]],
-        enabled: bool, version: int, actor_id: str,
+        enabled: bool, version: int, actor_id: str, routing_mode: str | None = None,
     ) -> dict[str, Any]:
         canonical = self.database.resolve_project_name(project_name)
         if canonical is None:
@@ -807,11 +1052,14 @@ class ProviderRelay:
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             binding = connection.execute(
-                "SELECT version,enabled FROM project_model_bindings WHERE project_name=? AND model_alias=?",
+                "SELECT version,enabled,routing_mode FROM project_model_bindings WHERE project_name=? AND model_alias=?",
                 (canonical, alias),
             ).fetchone()
             if version != (binding["version"] if binding else 0):
                 raise ApiError("配置已更新，请刷新后重试", 409, "model_binding_conflict")
+            if routing_mode not in (None, "manual", "automatic"):
+                raise ApiError("选路模式无效", 422, "model_binding_invalid")
+            mode = routing_mode or (binding["routing_mode"] if binding else "manual")
             model = connection.execute(
                 "SELECT provider,upstream_model FROM model_catalog WHERE alias=? AND enabled=1", (alias,)
             ).fetchone()
@@ -842,11 +1090,11 @@ class ProviderRelay:
                     raise ApiError("模型目录中的上游模型ID无效", 500, "model_catalog_invalid")
                 normalized.append((channel_id, weight))
             connection.execute(
-                "INSERT INTO project_model_bindings(project_name,model_alias,enabled,updated_by,version) "
-                "VALUES (?,?,?, ?,1) ON CONFLICT(project_name,model_alias) DO UPDATE SET "
-                "enabled=excluded.enabled,updated_by=excluded.updated_by,"
+                "INSERT INTO project_model_bindings(project_name,model_alias,enabled,updated_by,version,routing_mode) "
+                "VALUES (?,?,?, ?,1,?) ON CONFLICT(project_name,model_alias) DO UPDATE SET "
+                "enabled=excluded.enabled,updated_by=excluded.updated_by,routing_mode=excluded.routing_mode,"
                 "updated_at=CURRENT_TIMESTAMP,version=version+1",
-                (canonical, alias, int(enabled), actor_id),
+                (canonical, alias, int(enabled), actor_id, mode),
             )
             if binding is not None and bool(binding["enabled"]) != bool(enabled):
                 # Results from requests admitted under the previous binding
@@ -881,11 +1129,13 @@ class ProviderRelay:
         excluded_channels: set[str] | None = None,
     ) -> ModelRoute:
         self.require_enabled()
+        if operation:
+            self._require_platform_operation_ready(alias, operation, multimodal=multimodal)
         with self.database.connect() as connection:
             rows = connection.execute(
                 """
                   SELECT m.alias,m.display_name,m.provider AS model_provider,m.modality,m.protocol,m.capabilities_json,
-                       m.upstream_model,g.weight,c.provider,c.id AS channel_id,c.name AS channel_name,c.config_json,
+                       m.upstream_model,g.weight,b.routing_mode,c.provider,c.id AS channel_id,c.name AS channel_name,c.config_json,
                          pc.id AS credential_id,pc.secret_ciphertext,h.state AS health_state,
                          h.cooldown_until,h.probe_expires_at,
                          (SELECT COUNT(*) FROM project_model_channels members
@@ -895,6 +1145,7 @@ class ProviderRelay:
                 JOIN project_model_channels g ON g.project_name=b.project_name AND g.model_alias=b.model_alias
                 JOIN provider_channels c ON c.id=g.channel_id AND c.project_name=b.project_name
                   AND c.status='active' AND c.deleted_at IS NULL AND c.provider!='maxmodel'
+                  AND NOT (c.provider='modeltop' AND m.modality='video')
                 JOIN provider_credentials pc ON pc.channel_id=c.id AND pc.status='active'
                 LEFT JOIN channel_health h ON h.project_name=g.project_name AND h.model_alias=g.model_alias AND h.channel_id=g.channel_id
                 WHERE m.alias=? AND m.enabled=1
@@ -970,6 +1221,9 @@ class ProviderRelay:
                     raise compatibility_errors[0]
                 raise ApiError("没有渠道确认支持此请求的操作或参数", 422, "model_operation_unsupported")
             raise ApiError("当前项目模型没有有效渠道凭证", 403, "model_not_allowed")
+        if rows[0]["routing_mode"] == "automatic":
+            snapshot = self._dynamic_weights(principal.project_name, alias)
+            candidates = [(weight * snapshot["channels"].get(route.channel_id, {}).get("factor", 1.0), route) for weight, route in candidates]
         total_weight = sum(weight for weight, _ in candidates)
         target = self.routing_random() * total_weight
         if not 0 <= target < total_weight:
@@ -982,10 +1236,11 @@ class ProviderRelay:
 
     def available_models(self, principal: ApiPrincipal) -> list[dict[str, Any]]:
         self.require_enabled()
+        meter_active = self._platform_meter_active_now()
         with self.database.connect() as connection:
             rows = connection.execute(
                 """
-                SELECT m.alias,m.display_name,m.modality,m.capabilities_json,m.upstream_model,m.provider AS model_provider,
+                SELECT m.alias,m.display_name,m.modality,m.protocol,m.capabilities_json,m.upstream_model,m.provider AS model_provider,
                        c.provider,c.id AS channel_id,pc.secret_ciphertext
                 FROM model_catalog m
                 JOIN project_model_bindings b ON b.model_alias=m.alias AND b.project_name=? AND b.enabled=1
@@ -1008,7 +1263,6 @@ class ProviderRelay:
         result = []
         for candidates in grouped.values():
             row = candidates[0][0]
-            provider_set = sorted({candidate[0]["provider"] for candidate in candidates})
             keys = set.intersection(*(set(capabilities) for _, capabilities in candidates))
             capabilities: dict[str, Any] = {}
             for key in keys:
@@ -1019,10 +1273,40 @@ class ProviderRelay:
                     capabilities[key] = [item for item in values[0] if all(item in value for value in values[1:])]
                 elif all(value == values[0] for value in values):
                     capabilities[key] = values[0]
+            if meter_active:
+                from .platform_meter_readiness import catalog_operations
+
+                model = {"alias": row["alias"], "modality": row["modality"],
+                         "protocol": row["protocol"], "capabilities": capabilities}
+                ready = {operation for operation in catalog_operations(model)
+                         if self._platform_operation_ready(row["alias"], operation,
+                                                           multimodal=operation == "embeddings_multimodal")}
+                if row["modality"] == "text":
+                    for operation in ("chat", "responses"):
+                        if operation in capabilities and operation not in ready:
+                            capabilities[operation] = False
+                    if not ({"chat", "responses"} & ready):
+                        continue
+                elif row["modality"] == "image":
+                    if "image" not in ready:
+                        continue
+                    if "image_task" not in ready:
+                        capabilities["asyncTasks"] = False
+                elif row["modality"] == "video":
+                    if "video" not in ready:
+                        continue
+                elif row["modality"] == "embedding":
+                    if "embeddings" not in ready:
+                        continue
+                    capabilities["multimodal"] = "embeddings_multimodal" in ready
+                elif row["modality"] == "audio":
+                    operation = {"speech_tts": "tts", "speech_asr": "transcription",
+                                 "speech_audio_generation": "audio_generation"}.get(row["protocol"])
+                    if operation not in ready:
+                        continue
             result.append({
                 "id": row["alias"], "object": "model", "created": 0, "owned_by": "richbest",
                 "display_name": row["display_name"], "modality": row["modality"],
-                "provider": row["model_provider"], "providers": provider_set,
                 "manufacturer": _model_manufacturer(row["alias"]), "capabilities": capabilities,
             })
         return result
@@ -1150,6 +1434,8 @@ class ProviderRelay:
         if route.provider == "vega" and route.modality == "text" and route.alias in TOKENHUB_TEXT_MODELS:
             return "https://tokenhub.tencentmaas.com/v1"
         if route.provider == "modeltop":
+            # New ModelTop video routes are excluded; retain this URL for polling
+            # tasks pinned to ModelTop before video support was retired.
             return "https://modeltop.ai/api/v3" if route.modality == "video" else "https://modeltop.ai/v1"
         if route.provider == "openai":
             return "https://api.openai.com/v1"
@@ -1389,8 +1675,21 @@ class ProviderRelay:
         input_characters: int | None = None,
         audio_seconds: float | None = None,
         usage_dimension: str | None = None,
+        shadow_measurement: dict[str, Any] | None = None,
+        operation: str | None = None,
+        meter_policy_started_at: int | None = None,
     ) -> None:
         usage = usage or {}
+        platform_policy_active = bool(
+            shadow_measurement is not None and meter_policy_started_at is not None
+            and platform_meter_is_active(self.database, meter_policy_started_at)
+        )
+        measurement_method = (shadow_measurement or {}).get("measurement_method", "shadow_tokenizer")
+        if platform_policy_active:
+            measurement_method = {
+                "shadow_tokenizer": "platform_tokenizer",
+                "shadow_media": "platform_media",
+            }.get(measurement_method, measurement_method)
         input_tokens = token_count(usage.get("prompt_tokens", usage.get("input_tokens")))
         output_tokens = token_count(usage.get("completion_tokens", usage.get("output_tokens")))
         total_tokens = token_count(usage.get("total_tokens"))
@@ -1408,8 +1707,8 @@ class ProviderRelay:
                 (id,request_id,task_id,api_key_id,project_name,model_alias,channel_id,
                  provider_request_id,status,input_tokens,cached_input_tokens,output_tokens,total_tokens,usage_dimension,
                  generated_images,video_seconds,video_width,video_height,input_characters,
-                 audio_seconds,settled_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+                 audio_seconds,meter_policy_started_at,settled_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
                 """,
                 (
                     f"ius_{uuid.uuid4().hex}", request_id, task_id, principal.id,
@@ -1417,9 +1716,66 @@ class ProviderRelay:
                     provider_request_id, status,
                     input_tokens, cached_input_tokens, output_tokens, total_tokens,
                     usage_dimension, generated_images, video_seconds, width, height,
-                    input_characters, audio_seconds,
+                    input_characters, audio_seconds, meter_policy_started_at,
                 ),
             )
+            if shadow_measurement is not None and operation is not None and status == "succeeded":
+                savepoint = False
+                try:
+                    connection.execute("SAVEPOINT platform_shadow_usage")
+                    savepoint = True
+                    parent = connection.execute(
+                        "SELECT id FROM inference_usage WHERE request_id=? AND api_key_id=? "
+                        "AND project_name=? AND model_alias=? AND channel_id=? AND status='succeeded'",
+                        (request_id, principal.id, principal.project_name, route.alias, route.channel_id),
+                    ).fetchone()
+                    if parent is None:
+                        raise ValueError("平台影子计量缺少关联用量")
+                    record_platform_measurement(
+                        connection, usage_id=parent["id"], model_alias=route.alias,
+                        channel_id=route.channel_id, operation=operation,
+                        metrics=shadow_measurement.get("metrics") if "metrics" in shadow_measurement else {
+                            key: shadow_measurement[key] for key in ("input_tokens", "output_tokens", "total_tokens")
+                        },
+                        meter_version=shadow_measurement["meter_version"],
+                        tokenizer_version=shadow_measurement["tokenizer_version"],
+                        measurement_method=measurement_method,
+                        pending_reason=shadow_measurement.get("pending_reason"),
+                    )
+                    connection.execute("RELEASE SAVEPOINT platform_shadow_usage")
+                    savepoint = False
+                except Exception as error:
+                    if savepoint:
+                        connection.execute("ROLLBACK TO SAVEPOINT platform_shadow_usage")
+                        connection.execute("RELEASE SAVEPOINT platform_shadow_usage")
+                    logger.warning("平台影子计量记录失败（%s）", type(error).__name__)
+
+    @staticmethod
+    def _shadow_text_measurement(operation: str, payload: dict[str, Any], response: dict[str, Any]) -> dict[str, Any] | None:
+        try:
+            return measure_text(operation, payload, response)
+        except Exception:
+            # Diagnostics deliberately omit prompts, outputs, and exception text.
+            logger.warning("平台影子文本计量失败")
+            return None
+
+    @staticmethod
+    def _attach_text_media_metrics(
+        measurement: dict[str, Any] | None, payload: dict[str, Any], route: ModelRoute
+    ) -> dict[str, Any] | None:
+        if measurement is None:
+            return None
+        result = dict(measurement)
+        metrics = {key: result[key] for key in ("input_tokens", "output_tokens", "total_tokens") if key in result}
+        if route.capabilities.get("imageInput"):
+            try:
+                metrics["image:input"] = count_input_images(payload)
+            except Exception:
+                result["metrics"] = {}
+                result["pending_reason"] = "text_image_measurement_unknown"
+                return result
+        result["metrics"] = metrics
+        return result
 
     @staticmethod
     def _channel_request_status(error: BaseException) -> str:
@@ -1638,16 +1994,43 @@ class ProviderRelay:
                 kinds.add("text")
 
         visit(payload.get("input"))
-        return next(iter(kinds)) if len(kinds) == 1 else None
+        return next(iter(kinds)) if len(kinds) == 1 else "mixed" if kinds else None
 
     async def embeddings(
-        self, principal: ApiPrincipal, alias: str, payload: dict[str, Any], *, multimodal: bool
+        self, principal: ApiPrincipal, alias: str, payload: dict[str, Any], *, multimodal: bool,
+        request_id: str | None = None,
     ) -> tuple[dict[str, Any], str]:
+        request_id = request_id or f"req_{uuid.uuid4().hex}"
+        meter_policy_started_at = _now_epoch()
         route = self.resolve(principal, alias, operation="embeddings", multimodal=multimodal, resilient=True)
         if route.modality != "embedding" or not route.capabilities.get("embeddings"):
             raise ApiError("该模型不支持向量化接口", 422, "model_modality_mismatch")
         if multimodal and not route.capabilities.get("multimodal"):
             raise ApiError("该模型不支持多模态向量化", 422, "model_operation_unsupported")
+        input_value = payload.get("input")
+        has_video = multimodal and self._contains_embedding_video(input_value)
+        video_input_seconds: Decimal | None = None
+        if has_video:
+            try:
+                sources = input_media_sources({"input": input_value}, "video")
+                if not sources:
+                    raise MediaMeasurementError("视频输入未提供可测量地址")
+                durations: list[Decimal] = []
+                for source in sources:
+                    if source.startswith("data:"):
+                        duration = measure_base64_duration(
+                            source, "video", ffprobe_path=self.settings.ffprobe_path,
+                        )
+                    else:
+                        duration = measure_remote_duration(
+                            source, "video", ffprobe_path=self.settings.ffprobe_path,
+                        )
+                    durations.append(duration)
+                video_input_seconds = sum(durations, Decimal(0))
+            except Exception as error:
+                logger.info("多模态向量化输入视频无法通过平台时长校验")
+                raise ApiError("输入视频无法安全读取或测量，请检查素材后重试", 422,
+                               "embedding_video_measurement_failed") from error
         async def send(candidate: ModelRoute, connect_budget: float | None):
             upstream = dict(payload)
             upstream["model"] = candidate.upstream_model
@@ -1692,22 +2075,66 @@ class ProviderRelay:
                 candidate, "embeddings", multimodal=multimodal,
             ),
         )
-        request_id = _provider_request_id(response.headers, data) or f"req_{uuid.uuid4().hex}"
+        provider_request_id = _provider_request_id(response.headers, data)
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        shadow = await asyncio.to_thread(self._shadow_text_measurement, "embeddings", payload, data)
+        if shadow is not None:
+            shadow["metrics"] = {
+                key: shadow[key] for key in ("input_tokens", "output_tokens", "total_tokens") if key in shadow
+            }
+        dimension = "text" if adapt_vision_text else self._embedding_usage_dimension(payload)
+        if shadow is not None:
+            try:
+                shadow["metrics"]["image:input"] = count_input_images(payload)
+                if has_video:
+                    if video_input_seconds is None:
+                        raise MediaMeasurementError("视频输入时长缺失")
+                    shadow["metrics"]["video_second:input"] = video_input_seconds
+                    shadow["measurement_method"] = "shadow_media"
+                else:
+                    shadow["metrics"]["video_second:input"] = 0
+            except Exception:
+                shadow = None
+        if shadow is None:
+            shadow = {
+                "metrics": {}, "meter_version": "embedding-v1", "tokenizer_version": TOKENIZER_VERSION,
+                "measurement_method": "shadow_tokenizer", "pending_reason": "embedding_measurement_unknown",
+            }
+        data = _serialize_embeddings(data, route.alias, usage)
+        if shadow.get("pending_reason") is None:
+            data["usage"] = _public_platform_usage("embeddings", shadow["metrics"])
+        else:
+            data.pop("usage", None)
+            data["platform_usage_status"] = "pending"
         self._record_usage(
             request_id=request_id,
             principal=principal,
             route=route,
             status="succeeded",
-            provider_request_id=_provider_request_id(response.headers, data),
+            provider_request_id=provider_request_id,
             usage=usage,
-            usage_dimension="text" if adapt_vision_text else self._embedding_usage_dimension(payload),
+            usage_dimension=dimension,
+            shadow_measurement=shadow,
+            operation="embeddings",
+            meter_policy_started_at=meter_policy_started_at,
         )
         return data, request_id
 
+    @staticmethod
+    def _contains_embedding_video(value: Any) -> bool:
+        if isinstance(value, list):
+            return any(ProviderRelay._contains_embedding_video(item) for item in value)
+        if isinstance(value, dict):
+            if value.get("type") in {"video", "video_url", "input_video"}:
+                return True
+            return any(ProviderRelay._contains_embedding_video(item) for item in value.values())
+        return False
+
     async def synthesize_speech(
-        self, principal: ApiPrincipal, alias: str, payload: dict[str, Any]
-    ) -> tuple[bytes, str, str]:
+        self, principal: ApiPrincipal, alias: str, payload: dict[str, Any], *, request_id: str | None = None
+    ) -> tuple[bytes, str, dict[str, str]]:
+        request_id = request_id or f"req_{uuid.uuid4().hex}"
+        meter_policy_started_at = _now_epoch()
         route = self.resolve(principal, alias, operation="tts", resilient=True)
         if route.modality != "audio" or route.protocol != "speech_tts":
             raise ApiError("该模型不支持语音合成接口", 422, "model_modality_mismatch")
@@ -1726,7 +2153,7 @@ class ProviderRelay:
             raise ApiError("sample_rate不受支持", 422, "audio_sample_rate_invalid")
         if not isinstance(speed, int) or isinstance(speed, bool) or not -50 <= speed <= 100:
             raise ApiError("speed必须是-50到100的整数", 422, "audio_speed_invalid")
-        request_id = str(uuid.uuid4())
+        upstream_request_id = str(uuid.uuid4())
         body = {
             "user": {"uid": principal.id},
             "req_params": {
@@ -1749,7 +2176,7 @@ class ProviderRelay:
                     response = await client.post(
                         f"{self._base_url(candidate)}/api/v3/tts/unidirectional/sse",
                         headers=self._speech_headers(candidate, resource_id=candidate.upstream_model,
-                                                     request_id=request_id, require_usage=True),
+                                                     request_id=upstream_request_id, require_usage=True),
                         json=body,
                     )
             except httpx.RequestError as error:
@@ -1758,7 +2185,7 @@ class ProviderRelay:
                 raise ApiError(response.headers.get("x-api-message") or "豆包语音服务拒绝了请求",
                                response.status_code, "provider_request_failed")
             chunks: list[bytes] = []
-            provider_request_id = response.headers.get("x-tt-logid") or request_id
+            provider_request_id = response.headers.get("x-tt-logid") or upstream_request_id
             for line in response.text.splitlines():
                 if not line.startswith("data:"):
                     continue
@@ -1782,13 +2209,35 @@ class ProviderRelay:
             return b"".join(chunks), provider_request_id
 
         route, (audio, provider_request_id) = await self._call_resilient(principal, route, "tts", send)
+        try:
+            text_tokens = await asyncio.to_thread(count_segmented_tokens, text)
+            shadow = {"metrics": {"characters": len(text), "input_tokens": text_tokens},
+                      "meter_version": "tts-v1", "tokenizer_version": TOKENIZER_VERSION,
+                      "measurement_method": "shadow_media"}
+        except Exception:
+            logger.warning("语音影子计量失败")
+            shadow = {"metrics": {}, "meter_version": "tts-v1", "tokenizer_version": TOKENIZER_VERSION,
+                      "measurement_method": "shadow_media", "pending_reason": "tts_measurement_unknown"}
         self._record_usage(
-            request_id=f"aud_{uuid.uuid4().hex}", principal=principal, route=route,
+            request_id=request_id, principal=principal, route=route,
             status="succeeded", provider_request_id=provider_request_id,
             input_characters=len(text),
+            shadow_measurement=shadow, operation="tts", meter_policy_started_at=meter_policy_started_at,
         )
         media_types = {"mp3": "audio/mpeg", "pcm": "audio/L16", "ogg_opus": "audio/ogg"}
-        return audio, media_types[output_format], provider_request_id
+        headers = {
+            "X-Request-Id": request_id,
+            "X-Platform-Request-Id": request_id,
+            "X-Platform-Usage-Status": "pending" if shadow.get("pending_reason") else "complete",
+            "X-Platform-Meter-Version": "tts-v1",
+        }
+        if not shadow.get("pending_reason"):
+            public_usage = _public_platform_usage("tts", shadow["metrics"])
+            for key in ("characters", "input_tokens", "output_tokens", "total_tokens"):
+                if key in public_usage:
+                    header_key = "X-Platform-Usage-" + "-".join(part.title() for part in key.split("_"))
+                    headers[header_key] = str(public_usage[key])
+        return audio, media_types[output_format], headers
 
     async def generate_audio(
         self, principal: ApiPrincipal, alias: str, payload: dict[str, Any]
@@ -1799,7 +2248,8 @@ class ProviderRelay:
         prompt = str(payload.get("prompt") or "").strip()
         if not prompt or len(prompt) > 4000:
             raise ApiError("prompt不能为空或过长", 422, "audio_prompt_invalid")
-        request_id = str(uuid.uuid4())
+        request_id = f"req_{uuid.uuid4().hex}"
+        meter_policy_started_at = _now_epoch()
         async def send(candidate: ModelRoute, connect_budget: float | None):
             upstream = {key: value for key, value in payload.items() if key in {
                 "speaker", "audio_url", "audio_data", "image_url", "image_data", "duration", "format"
@@ -1813,19 +2263,69 @@ class ProviderRelay:
         content = data.get("data") if isinstance(data.get("data"), dict) else data
         duration = content.get("original_duration") if isinstance(content, dict) else None
         try:
-            seconds = float(duration) if duration is not None else None
+            provider_seconds = float(duration) if duration is not None else None
         except (TypeError, ValueError):
-            seconds = None
+            provider_seconds = None
         provider_id = response.headers.get("x-tt-logid") or request_id
+        try:
+            input_tokens = await asyncio.to_thread(count_segmented_tokens, prompt)
+            measured_seconds = None
+            audio_data = content.get("audio") if isinstance(content, dict) else None
+            audio_url = content.get("url") if isinstance(content, dict) else None
+            if isinstance(audio_data, str) and audio_data:
+                measured_seconds = await asyncio.to_thread(
+                    measure_base64_duration, audio_data, "audio", ffprobe_path=self.settings.ffprobe_path
+                )
+            elif isinstance(audio_url, str) and audio_url:
+                output_hosts = allowed_output_hosts(route.provider, "audio")
+                if output_hosts:
+                    measured_seconds = await asyncio.to_thread(
+                        measure_remote_duration, audio_url, "audio",
+                        ffprobe_path=self.settings.ffprobe_path, allowed_hosts=output_hosts,
+                    )
+            shadow = {
+                "metrics": {"input_tokens": input_tokens, **(
+                    {"audio_second:output": measured_seconds} if measured_seconds is not None else {}
+                )},
+                "meter_version": "audio-v1", "tokenizer_version": TOKENIZER_VERSION,
+                "measurement_method": "shadow_media",
+                **({} if measured_seconds is not None else {"pending_reason": "audio_output_measurement_unknown"}),
+            }
+        except Exception:
+            logger.warning("音频生成平台计量失败")
+            measured_seconds = None
+            shadow = {"metrics": {}, "meter_version": "audio-v1", "tokenizer_version": TOKENIZER_VERSION,
+                      "measurement_method": "shadow_media", "pending_reason": "audio_output_measurement_unknown"}
         self._record_usage(
-            request_id=f"aud_{uuid.uuid4().hex}", principal=principal, route=route,
-            status="succeeded", provider_request_id=provider_id, audio_seconds=seconds,
+            request_id=request_id, principal=principal, route=route,
+            status="succeeded", provider_request_id=provider_id, audio_seconds=provider_seconds,
+            usage=data.get("usage") if isinstance(data.get("usage"), dict) else {},
+            shadow_measurement=shadow, operation="audio_generation", meter_policy_started_at=meter_policy_started_at,
         )
         item = content if isinstance(content, dict) else {}
-        return {
-            "created": _now_epoch(), "model": route.alias,
-            "data": [{key: item[key] for key in ("url", "audio", "duration", "original_duration", "subtitle") if item.get(key) is not None}],
-        }, provider_id
+        public_item = {key: item[key] for key in ("url", "audio", "subtitle") if item.get(key) is not None}
+        media_unavailable = False
+        if isinstance(public_item.get("url"), str):
+            public_url = self._issue_public_media(
+                owner_id=request_id, media_kind="audio", position=0,
+                api_key_id=principal.id, project_name=principal.project_name,
+                model_alias=route.alias, provider=route.provider, source_url=public_item["url"],
+            )
+            if public_url:
+                public_item["url"] = public_url
+            else:
+                public_item.pop("url", None)
+                media_unavailable = not (isinstance(public_item.get("audio"), str) and public_item["audio"])
+        if measured_seconds is not None:
+            public_item["duration"] = float(measured_seconds)
+        result = {"id": request_id, "created": _now_epoch(), "model": route.alias, "data": [public_item]}
+        if media_unavailable:
+            result["platform_media_status"] = "unavailable"
+        if measured_seconds is not None:
+            result["usage"] = _public_platform_usage("audio_generation", shadow["metrics"])
+        else:
+            result["platform_usage_status"] = "pending"
+        return result, request_id
 
     async def create_transcription(
         self,
@@ -1860,11 +2360,25 @@ class ProviderRelay:
         if acquire_quota is not None:
             await acquire_quota()
         route = self.resolve(principal, alias, operation="asr", resilient=True)
+        try:
+            input_seconds = await asyncio.to_thread(
+                measure_remote_duration, audio_url, "audio", ffprobe_path=self.settings.ffprobe_path
+            )
+        except Exception as error:
+            logger.info("输入音频无法通过平台时长校验")
+            raise ApiError("无法读取并测量音频，请提供可访问且有效的音频文件", 422,
+                           "audio_measurement_failed") from error
+        platform_input_metrics = {"audio_second:input": str(input_seconds)}
         task, created = self._create_task(
             principal, route, "transcription", normalized, idempotency_key
         )
         if not created:
             return self._transcription_public(task)
+        with self.database.connect() as connection:
+            connection.execute(
+                "UPDATE inference_tasks SET metadata_json=? WHERE id=?",
+                (_json({"platformInputMetrics": platform_input_metrics, "meterVersion": "asr-v1"}), task["id"]),
+            )
         upstream_id = str(uuid.uuid4())
         request_body: dict[str, Any] = {
             "user": {"uid": principal.id},
@@ -1906,8 +2420,8 @@ class ProviderRelay:
         with self.database.connect() as connection:
             connection.execute(
                 "UPDATE inference_tasks SET upstream_task_id=?,status='queued',provider_request_id=?,"
-                "metadata_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
-                (upstream_id, provider_id, _json({"audio_url": audio_url}), task["id"]),
+                "updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (upstream_id, provider_id, task["id"]),
             )
         return self._transcription_public(self.get_local_task(principal, task["id"]))
 
@@ -1925,8 +2439,13 @@ class ProviderRelay:
             result["text"] = metadata["text"]
         if isinstance(metadata.get("duration"), (int, float)):
             result["duration"] = metadata["duration"]
+        platform_metrics = metadata.get("platformInputMetrics")
+        if task.get("status") == "succeeded" and isinstance(platform_metrics, dict):
+            result["usage"] = _public_platform_usage("transcription", platform_metrics)
+        elif task.get("status") == "succeeded":
+            result["platform_usage_status"] = "pending"
         if task.get("error_message"):
-            result["error"] = {"code": task.get("error_code"), "message": task["error_message"]}
+            result["error"] = {"code": "audio_transcription_failed", "message": "录音识别失败"}
         return result
 
     async def refresh_transcription(
@@ -1950,15 +2469,23 @@ class ProviderRelay:
         audio_info = data.get("audio_info") if isinstance(data.get("audio_info"), dict) else {}
         duration_ms = audio_info.get("duration")
         try:
-            seconds = float(duration_ms) / 1000 if duration_ms is not None else None
+            provider_seconds = float(duration_ms) / 1000 if duration_ms is not None else None
         except (TypeError, ValueError):
-            seconds = None
+            provider_seconds = None
         header_status = response.headers.get("x-api-status-code")
         message = response.headers.get("x-api-message") or ""
         complete = bool(text is not None or result) and header_status == "20000000"
         running = header_status in {"20000001", "20000002"} or "processing" in message.lower()
         status = "succeeded" if complete else "running" if running or header_status == "20000000" else "failed"
-        metadata = {"text": text, "duration": seconds}
+        old_metadata = _loaded(task.get("metadata_json"), {})
+        platform_metrics = old_metadata.get("platformInputMetrics") if isinstance(old_metadata, dict) else None
+        seconds_value = platform_metrics.get("audio_second:input") if isinstance(platform_metrics, dict) else None
+        try:
+            public_seconds = float(seconds_value) if seconds_value is not None else None
+        except (TypeError, ValueError):
+            public_seconds = None
+        metadata = {"text": text, "duration": public_seconds, "platformInputMetrics": platform_metrics,
+                    "meterVersion": "asr-v1"}
         provider_id = response.headers.get("x-tt-logid") or task.get("provider_request_id")
         with self.database.connect() as connection:
             connection.execute(
@@ -1975,14 +2502,23 @@ class ProviderRelay:
         if status == "succeeded":
             self._record_usage(
                 request_id=task_id, task_id=task_id, principal=principal, route=route,
-                status="succeeded", provider_request_id=provider_id, audio_seconds=seconds,
+                status="succeeded", provider_request_id=provider_id, audio_seconds=provider_seconds,
+                shadow_measurement={
+                    "metrics": platform_metrics if isinstance(platform_metrics, dict) else {},
+                    "meter_version": "asr-v1", "tokenizer_version": None,
+                    "measurement_method": "shadow_media",
+                    **({} if isinstance(platform_metrics, dict) else {"pending_reason": "audio_input_measurement_unknown"}),
+                },
+                operation="transcription", meter_policy_started_at=task.get("created_at"),
             )
         return self._transcription_public(self.get_local_task(principal, task_id))
 
     async def text_json(
         self, principal: ApiPrincipal, alias: str, operation: str, payload: dict[str, Any],
-        *, user_session_id: str | None = None, route: ModelRoute | None = None,
+        *, user_session_id: str | None = None, route: ModelRoute | None = None, request_id: str | None = None,
     ) -> tuple[dict[str, Any], str | None]:
+        request_id = request_id or f"req_{uuid.uuid4().hex}"
+        meter_policy_started_at = _now_epoch()
         if {"thinking_enabled", "reasoning_split"} & set(payload):
             raise ApiError("该模型不支持Vega-VL推理参数", 422, "text_parameter_unsupported")
         path = "/chat/completions" if operation == "chat" else "/responses"
@@ -2039,23 +2575,39 @@ class ProviderRelay:
             if last_error is not None:
                 raise last_error
             raise ApiError("当前模型没有可用的健康渠道，请稍后重试", 503, "model_channels_unavailable")
-        data["model"] = route.alias
-        request_id = _provider_request_id(response.headers, data) or f"req_{uuid.uuid4().hex}"
-        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        provider_id = _provider_request_id(response.headers, data)
+        provider_usage = data.get("usage") if isinstance(data.get("usage"), dict) else None
+        shadow = await asyncio.to_thread(self._shadow_text_measurement, operation, payload, data)
+        shadow = self._attach_text_media_metrics(shadow, payload, route)
+        usage = (_public_platform_usage(operation, shadow)
+                 if shadow is not None and not shadow.get("pending_reason") else None)
+        usage_pending = usage is None
+        response_id = f"chatcmpl-{uuid.uuid4().hex}" if operation == "chat" else f"resp_{uuid.uuid4().hex}"
+        try:
+            data = (serialize_chat_completion if operation == "chat" else serialize_response)(
+                data, alias=route.alias, response_id=response_id, usage=usage, usage_pending=usage_pending,
+            )
+        except ValueError as error:
+            raise ApiError("模型服务暂时不可用", 502, "provider_response_invalid") from error
         self._record_usage(
             request_id=request_id,
             principal=principal,
             route=route,
             status="succeeded",
-            provider_request_id=_provider_request_id(response.headers, data),
-            usage=usage,
+            provider_request_id=provider_id,
+            usage=provider_usage or {},
+            shadow_measurement=shadow,
+            operation=operation,
+            meter_policy_started_at=meter_policy_started_at,
         )
         return data, request_id
 
     async def text_stream(
         self, principal: ApiPrincipal, alias: str, operation: str, payload: dict[str, Any],
-        *, user_session_id: str | None = None, route: ModelRoute | None = None,
+        *, user_session_id: str | None = None, route: ModelRoute | None = None, request_id: str | None = None,
     ) -> AsyncIterator[bytes]:
+        request_id = request_id or f"req_{uuid.uuid4().hex}"
+        meter_policy_started_at = _now_epoch()
         attempted: set[str] = set()
         deadline = time.monotonic() + self.settings.model_connect_timeout_seconds
         last_error: ApiError | None = None
@@ -2085,6 +2637,8 @@ class ProviderRelay:
                         principal, alias, operation, payload, user_session_id=user_session_id,
                         route=candidate, connect_budget=max(0.001, remaining) if last_error else None,
                         health_result=stream_result,
+                        meter_policy_started_at=meter_policy_started_at,
+                        request_id=request_id,
                     ):
                         emitted = True
                         yield chunk
@@ -2108,6 +2662,8 @@ class ProviderRelay:
         *, user_session_id: str | None = None, route: ModelRoute | None = None,
         connect_budget: float | None = None,
         health_result: dict[str, bool] | None = None,
+        meter_policy_started_at: int | None = None,
+        request_id: str | None = None,
     ) -> AsyncIterator[bytes]:
         route = route or self.validate_text_operation(principal, alias, operation, stream=True, payload=payload)
         self.validate_deepseek_text_payload(route, operation, payload)
@@ -2128,9 +2684,17 @@ class ProviderRelay:
             raise self._ssl_error(submitted=False) from error
         provider_request_id: str | None = None
         usage: dict[str, Any] = {}
-        request_id = f"req_{uuid.uuid4().hex}"
+        request_id = request_id or f"req_{uuid.uuid4().hex}"
+        meter_policy_started_at = meter_policy_started_at or _now_epoch()
+        platform_active = platform_meter_is_active(self.database, meter_policy_started_at)
+        response_id = f"chatcmpl-{uuid.uuid4().hex}" if operation == "chat" else f"resp_{uuid.uuid4().hex}"
+        tool_call_ids: dict[tuple[int, int], str] = {}
+        item_ids: dict[str, str] = {}
+        call_ids: dict[str, str] = {}
         stream_completed = False
         stream_error = False
+        stream_meter = ChatStreamMeter() if operation == "chat" else ResponsesStreamMeter()
+        response_shadow: dict[str, Any] | None = None
         known_unsent = False
         metric_started = time.monotonic()
         metric_status = "unknown"
@@ -2159,33 +2723,109 @@ class ProviderRelay:
                         yield b"\n"
                         continue
                     if line.startswith("data:") and line[5:].strip() == "[DONE]":
-                        stream_completed = True
+                        if operation == "chat":
+                            stream_completed = True
+                            try:
+                                if stream_meter is None:
+                                    raise ValueError("stream meter unavailable")
+                                input_count = await asyncio.to_thread(
+                                    lambda: count_segmented_tokens(normalized_input(operation, payload))
+                                )
+                                output_count = await asyncio.to_thread(stream_meter.finish)
+                                response_shadow = {
+                                    "input_tokens": input_count, "output_tokens": output_count,
+                                    "total_tokens": input_count + output_count, "meter_version": TEXT_METER_VERSION,
+                                    "tokenizer_version": TOKENIZER_VERSION,
+                                }
+                            except Exception:
+                                logger.warning("平台影子流式计量结束失败")
+                                response_shadow = {
+                                    "metrics": {}, "meter_version": TEXT_METER_VERSION,
+                                    "tokenizer_version": TOKENIZER_VERSION, "pending_reason": "text_stream_measurement_unknown",
+                                }
+                            response_shadow = self._attach_text_media_metrics(response_shadow, payload, route)
+                            terminal_usage = (_public_platform_usage(operation, response_shadow)
+                                              if not stream_error and not response_shadow.get("pending_reason") else None)
+                            terminal = serialize_chat_chunk(
+                                {}, alias=alias, response_id=response_id, usage=terminal_usage,
+                                tool_call_ids=tool_call_ids,
+                                usage_pending=not stream_error and bool(response_shadow.get("pending_reason")),
+                            )
+                            if terminal_usage is not None or platform_active:
+                                yield f"data: {_json(terminal)}\n\n".encode("utf-8")
                         yield b"data: [DONE]\n"
                     elif line.startswith("data:"):
                         try:
                             event = json.loads(line[5:].strip())
                         except ValueError:
                             stream_error = True
-                            yield f"{line}\n".encode("utf-8")
-                            continue
+                            safe_error = {"error": {"code": "model_service_unavailable",
+                                                     "message": "模型服务返回了无效的流式数据"},
+                                          "request_id": request_id}
+                            yield f"data: {_json(safe_error)}\n\n".encode("utf-8")
+                            break
                         if isinstance(event, dict):
                             if event.get("error"):
                                 stream_error = True
-                            if "model" in event:
-                                event["model"] = route.alias
+                            elif stream_meter is not None:
+                                try:
+                                    await asyncio.to_thread(stream_meter.feed, event)
+                                except Exception:
+                                    logger.warning("平台影子流式计量失败")
+                                    stream_meter = None
                             if isinstance(event.get("usage"), dict):
                                 usage = event["usage"]
                             nested = event.get("response")
-                            if route.provider in {"deepseek", "vega"} and operation == "responses" and isinstance(nested, dict):
-                                if "model" in nested:
-                                    nested["model"] = route.alias
-                                if event.get("type") == "response.completed" and isinstance(nested.get("usage"), dict):
+                            if operation == "responses" and event.get("type") == "response.completed" and isinstance(nested, dict):
+                                stream_completed = True
+                                if isinstance(nested.get("output"), list):
+                                    response_shadow = await asyncio.to_thread(self._shadow_text_measurement, operation, payload, nested)
+                                    response_shadow = self._attach_text_media_metrics(response_shadow, payload, route)
+                                if isinstance(nested.get("usage"), dict):
                                     usage = nested["usage"]
-                                    stream_completed = True
-                            request_id = str(event.get("id") or (nested.get("id") if isinstance(nested, dict) else None) or request_id)
+                                if response_shadow is None and isinstance(stream_meter, ResponsesStreamMeter) and stream_meter.has_items:
+                                    try:
+                                        input_count = await asyncio.to_thread(
+                                            lambda: count_segmented_tokens(normalized_input(operation, payload))
+                                        )
+                                        output_count = await asyncio.to_thread(stream_meter.finish)
+                                        response_shadow = {
+                                            "input_tokens": input_count, "output_tokens": output_count,
+                                            "total_tokens": input_count + output_count, "meter_version": TEXT_METER_VERSION,
+                                            "tokenizer_version": TOKENIZER_VERSION,
+                                        }
+                                        response_shadow = self._attach_text_media_metrics(response_shadow, payload, route)
+                                    except Exception:
+                                        logger.warning("平台影子流式计量结束失败")
+                                if response_shadow is None:
+                                    response_shadow = {
+                                        "metrics": {}, "meter_version": TEXT_METER_VERSION,
+                                        "tokenizer_version": TOKENIZER_VERSION,
+                                        "pending_reason": "text_stream_measurement_unknown",
+                                    }
+                                event_usage = (_public_platform_usage(operation, response_shadow)
+                                               if not stream_error and not response_shadow.get("pending_reason") else None)
+                                event = serialize_response_event(
+                                    event, alias=alias, response_id=response_id, usage=event_usage,
+                                    item_ids=item_ids, call_ids=call_ids,
+                                    usage_pending=not stream_error and bool(response_shadow.get("pending_reason")),
+                                )
+                            elif operation == "chat":
+                                event = serialize_chat_chunk(
+                                    event, alias=alias, response_id=response_id, usage=None,
+                                    tool_call_ids=tool_call_ids,
+                                )
+                            else:
+                                event = serialize_response_event(
+                                    event, alias=alias, response_id=response_id, usage=None,
+                                    item_ids=item_ids, call_ids=call_ids,
+                                )
                         yield f"data: {_json(event)}\n".encode("utf-8")
                     else:
-                        yield f"{line}\n".encode("utf-8")
+                        if line.startswith("event: ") and operation == "responses":
+                            event_name = line[7:].strip()
+                            if event_name.startswith("response.") and len(event_name) <= 128:
+                                yield f"event: {event_name}\n".encode("utf-8")
         except httpx.RequestError as error:
             failure = self._transport_error(error, submitted=True)
             known_unsent = classify_failure(failure).safe_to_retry
@@ -2212,13 +2852,28 @@ class ProviderRelay:
                     status=metric_status,
                     duration_ms=round((time.monotonic() - metric_started) * 1000),
                 )
+                shadow = response_shadow
+                if (stream_completed and not stream_error and stream_meter is not None and response_shadow is None
+                        and (operation == "chat" or stream_meter.has_items)):
+                    try:
+                        input_count = await asyncio.to_thread(lambda: count_segmented_tokens(normalized_input(operation, payload)))
+                        output_count = await asyncio.to_thread(stream_meter.finish)
+                        shadow = {"input_tokens": input_count, "output_tokens": output_count,
+                                  "total_tokens": input_count + output_count, "meter_version": TEXT_METER_VERSION,
+                                  "tokenizer_version": TOKENIZER_VERSION}
+                    except Exception:
+                        logger.warning("平台影子流式计量结束失败")
+                shadow = self._attach_text_media_metrics(shadow, payload, route)
                 self._record_usage(
                     request_id=request_id,
                     principal=principal,
                     route=route,
-                    status="succeeded" if usage and (route.provider != "vega" or stream_completed and not stream_error) else "unknown",
+                    status="succeeded" if stream_completed and not stream_error else "unknown",
                     provider_request_id=provider_request_id,
                     usage=usage,
+                    shadow_measurement=shadow if stream_completed and not stream_error else None,
+                    operation=operation,
+                    meter_policy_started_at=meter_policy_started_at,
                 )
 
     def _find_idempotent_task(
@@ -2571,7 +3226,9 @@ class ProviderRelay:
             from .vega_image import MODELS as VEGA_IMAGE_MODELS
             if alias in VEGA_IMAGE_MODELS:
                 from .vega_image_relay import VegaImages
-                return await VegaImages(self).generate(principal, alias, payload, idempotency_key)
+                result = await VegaImages(self).generate(principal, alias, payload, idempotency_key)
+                task = self._find_idempotent_task(principal, "image", idempotency_key, _request_hash("image", payload)) if idempotency_key else None
+                return self._platformize_task_response(task["id"], result, "image") if task else result
             existing = self._find_idempotent_task(principal, "image", idempotency_key, _request_hash("image", payload)) if idempotency_key else None
             if not existing:
                 route = self.resolve(
@@ -2591,7 +3248,7 @@ class ProviderRelay:
         if not created:
             metadata = _loaded(task.get("metadata_json"), {})
             if task["status"] == "succeeded" and isinstance(metadata.get("response"), dict):
-                return metadata["response"]
+                return self._platformize_task_response(task["id"], metadata["response"], "image")
             if task["status"] in ACTIVE_TASK_STATUSES:
                 raise ApiError("上次生图仍在处理中；稍后使用相同幂等键查询，不会重新生成", 409,
                                "idempotency_request_in_progress", details={"taskId": task["id"], "automaticRetry": False})
@@ -2606,7 +3263,103 @@ class ProviderRelay:
         job.add_done_callback(self._image_job_done)
         # A closed browser connection must not abort an already submitted paid
         # generation. The same idempotency key can retrieve the cached response.
-        return await asyncio.shield(job)
+        result = await asyncio.shield(job)
+        return self._platformize_task_response(task["id"], result, "image")
+
+    def _platformize_task_response(self, task_id: str, response: dict[str, Any], operation: str) -> dict[str, Any]:
+        with self.database.connect() as connection:
+            row = connection.execute(
+                "SELECT t.model_alias,t.created_at,t.api_key_id,t.project_name,t.channel_id,c.provider,"
+                "t.metadata_json,p.status,p.metrics_json FROM inference_tasks t "
+                "JOIN provider_channels c ON c.id=t.channel_id "
+                "LEFT JOIN inference_usage u ON u.task_id=t.id LEFT JOIN platform_usage_measurements p ON p.usage_id=u.id "
+                "WHERE t.id=? ORDER BY u.created_at DESC LIMIT 1", (task_id,),
+            ).fetchone()
+        if row is None:
+            raise ApiError("图片任务计量记录不存在", 503, "platform_usage_unavailable")
+        usage = None
+        usage_pending = True
+        if row["status"] == "complete":
+            metrics = json.loads(row["metrics_json"])
+            usage = _public_platform_usage(operation, metrics)
+            usage_pending = False
+        if operation == "image":
+            public_response = dict(response)
+            raw_items = response.get("data")
+            media_unavailable = response.get("platform_media_status") == "unavailable"
+            if isinstance(raw_items, list):
+                items = []
+                for position, raw_item in enumerate(raw_items):
+                    if not isinstance(raw_item, dict):
+                        items.append(raw_item)
+                        continue
+                    item = dict(raw_item)
+                    source_url = item.get("url")
+                    if isinstance(source_url, str) and not source_url.startswith("/v1/media/"):
+                        public_url = self._issue_public_media(
+                            owner_id=task_id, media_kind="image", position=position,
+                            api_key_id=row["api_key_id"], project_name=row["project_name"],
+                            model_alias=row["model_alias"], provider=row["provider"], source_url=source_url,
+                        )
+                        if public_url:
+                            item["url"] = public_url
+                        else:
+                            item.pop("url", None)
+                            media_unavailable = True
+                    items.append(item)
+                public_response["data"] = items
+                # Replace the cached supplier URLs after creating encrypted media mappings.
+                metadata = _loaded(row["metadata_json"], {})
+                if isinstance(metadata, dict) and metadata.get("response") != public_response:
+                    metadata["response"] = public_response
+                    with self.database.connect() as connection:
+                        connection.execute(
+                            "UPDATE inference_tasks SET metadata_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                            (_json(metadata), task_id),
+                        )
+            public_result = serialize_image_generation(
+                public_response,
+                alias=row["model_alias"],
+                response_id=f"img_{task_id}",
+                usage=usage,
+                usage_pending=usage_pending,
+                created_fallback=int(row["created_at"]),
+            )
+            if media_unavailable:
+                public_result["platform_media_status"] = "unavailable"
+            return public_result
+        result = dict(response)
+        if usage is not None:
+            result["usage"] = usage
+            result.pop("platform_usage_status", None)
+        else:
+            result.pop("usage", None)
+            result["platform_usage_status"] = "pending"
+        return result
+
+    def _issue_public_media(
+        self, *, owner_id: str, media_kind: str, position: int, api_key_id: str,
+        project_name: str, model_alias: str, provider: str, source_url: str,
+    ) -> str | None:
+        """Return a provider's HTTPS result URL without proxying or fetching it.
+
+        Metering has its own provider allowlist. A result must remain available
+        to the customer even when its host is not eligible for server-side reads.
+        """
+        try:
+            _target(source_url)
+            return source_url
+        except MediaFetchError:
+            logger.info("A generated media result did not contain a valid HTTPS URL")
+            return None
+
+    def _provider_for_task(self, task: dict[str, Any]) -> str:
+        provider = task.get("provider")
+        if isinstance(provider, str) and provider:
+            return provider
+        with self.database.connect() as connection:
+            row = connection.execute("SELECT provider FROM provider_channels WHERE id=?", (task.get("channel_id"),)).fetchone()
+        return str(row["provider"]) if row else ""
 
     async def _submit_resilient_task(
         self, principal: ApiPrincipal, initial: ModelRoute, task: dict[str, Any], operation: str,
@@ -2795,15 +3548,50 @@ class ProviderRelay:
                         "completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?", (task["id"],),
                     )
                 raise ApiError("模型供应商未返回成功生成的图片", 502, "provider_response_invalid")
+        data["data"] = images
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         if route.provider == "vega" and route.alias in TOKENHUB_SEEDREAM_MODELS and isinstance(data.get("tokenhub_usage"), dict):
             usage = {"total_tokens": data["tokenhub_usage"].get("total_tokens")}
+        try:
+            output_image_count = count_output_images(data)
+        except Exception:
+            output_image_count = None
+        media_unavailable = False
+        for position, raw_item in enumerate(images):
+            if not isinstance(raw_item, dict):
+                continue
+            source_url = raw_item.get("url")
+            if not isinstance(source_url, str) or source_url.startswith("/v1/media/"):
+                continue
+            public_url = self._issue_public_media(
+                owner_id=task["id"], media_kind="image", position=position,
+                api_key_id=principal.id, project_name=principal.project_name,
+                model_alias=route.alias, provider=route.provider, source_url=source_url,
+            )
+            if public_url:
+                raw_item["url"] = public_url
+            else:
+                raw_item.pop("url", None)
+                media_unavailable = True
+        if media_unavailable:
+            data["platform_media_status"] = "unavailable"
         with self.database.connect() as connection:
             connection.execute(
                 "UPDATE inference_tasks SET status='succeeded',progress=100,provider_request_id=?,"
                 "metadata_json=?,completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
                 (provider_id, _json({"response": data}), task["id"]),
             )
+        try:
+            input_tokens = await asyncio.to_thread(count_segmented_tokens, str(payload.get("prompt") or ""))
+            shadow = {"metrics": {"input_tokens": input_tokens, "image:input": count_input_images(payload),
+                                   **({"image:output": output_image_count} if output_image_count is not None else {})},
+                      "meter_version": "image-v1", "tokenizer_version": TOKENIZER_VERSION,
+                      "measurement_method": "shadow_media",
+                      **({} if output_image_count is not None else {"pending_reason": "image_measurement_unknown"})}
+        except Exception:
+            logger.warning("图片影子计量失败")
+            shadow = {"metrics": {}, "meter_version": "image-v1", "tokenizer_version": TOKENIZER_VERSION,
+                      "measurement_method": "shadow_media", "pending_reason": "image_measurement_unknown"}
         self._record_usage(
             request_id=task["id"],
             task_id=task["id"],
@@ -2812,12 +3600,12 @@ class ProviderRelay:
             status="succeeded",
             provider_request_id=provider_id,
             usage=usage,
-            generated_images=(sum(1 for item in images if isinstance(item, dict) and (item.get("url") or item.get("b64_json")) and not item.get("error")) or None),
+            generated_images=output_image_count,
+            shadow_measurement=shadow, operation="image", meter_policy_started_at=task.get("created_at"),
         )
         return data
 
-    @staticmethod
-    def _video_public(task: dict[str, Any]) -> dict[str, Any]:
+    def _video_public(self, task: dict[str, Any]) -> dict[str, Any]:
         result: dict[str, Any] = {
             "id": task["id"],
             "object": "video",
@@ -2828,19 +3616,93 @@ class ProviderRelay:
         }
         if task.get("completed_at"):
             result["completed_at"] = task["completed_at"]
-        if task.get("result_url"):
-            result["url"] = task["result_url"]
+        media_changed = False
+        result_url_changed = False
+        media_unavailable = False
+        if task.get("result_url") and task.get("status") == "succeeded":
+            result_url = task["result_url"]
+            if not (isinstance(result_url, str) and result_url.startswith("/v1/media/")):
+                provider = self._provider_for_task(task)
+                result_url = self._issue_public_media(
+                    owner_id=task["id"], media_kind="video", position=0,
+                    api_key_id=task["api_key_id"], project_name=task["project_name"],
+                    model_alias=task["model_alias"], provider=provider, source_url=str(result_url),
+                )
+                if result_url:
+                    result_url_changed = True
+                else:
+                    result_url = None
+                    result_url_changed = True
+                    media_unavailable = True
+            if result_url:
+                result["url"] = result_url
         if task.get("result_format"):
             result["format"] = task["result_format"]
         if task.get("error_code") or task.get("error_message"):
             result["error"] = {
-                "code": task.get("error_code") or "provider_error",
-                "message": task.get("error_message") or "视频生成失败",
+                "code": "video_generation_failed",
+                "message": "视频生成失败",
             }
         metadata = _loaded(task.get("metadata_json"), {})
         metadata = seedance_draft.public_metadata(task, metadata if isinstance(metadata, dict) else {})
-        if metadata:
-            result["metadata"] = {key: value for key, value in metadata.items() if key != "response"}
+        if task.get("status") == "succeeded" and isinstance(metadata.get("last_frame_url"), str):
+            frame_url = metadata["last_frame_url"]
+            if not frame_url.startswith("/v1/media/"):
+                frame_url = self._issue_public_media(
+                    owner_id=task["id"], media_kind="image", position=0,
+                    api_key_id=task["api_key_id"], project_name=task["project_name"],
+                    model_alias=task["model_alias"], provider=self._provider_for_task(task), source_url=frame_url,
+                )
+                if frame_url:
+                    metadata["last_frame_url"] = frame_url
+                    media_changed = True
+                else:
+                    metadata.pop("last_frame_url", None)
+                    media_unavailable = True
+                    media_changed = True
+            else:
+                metadata["last_frame_url"] = frame_url
+        if media_changed or result_url_changed:
+            # Lazily migrate previously completed tasks without retaining source URLs in public metadata.
+            stored = _loaded(task.get("metadata_json"), {})
+            if isinstance(stored, dict) and isinstance(stored.get("last_frame_url"), str):
+                frame_url = metadata.get("last_frame_url")
+                if isinstance(frame_url, str):
+                    stored["last_frame_url"] = frame_url
+                else:
+                    stored.pop("last_frame_url", None)
+            if isinstance(stored, dict):
+                if media_unavailable:
+                    stored["platformMediaStatus"] = "unavailable"
+                else:
+                    stored.pop("platformMediaStatus", None)
+            with self.database.connect() as connection:
+                connection.execute(
+                    "UPDATE inference_tasks SET result_url=?,metadata_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                    (result_url if result_url_changed else task.get("result_url"),
+                     _json(stored) if isinstance(stored, dict) else "{}", task["id"]),
+                )
+        if metadata.get("platformOutputDuration") is not None:
+            try:
+                metadata["duration"] = float(metadata["platformOutputDuration"])
+            except (TypeError, ValueError):
+                pass
+        platform_usage = metadata.get("platformUsage")
+        if isinstance(platform_usage, dict) and task.get("status") == "succeeded":
+            result["usage"] = platform_usage
+        elif task.get("status") == "succeeded" and metadata.get("platformUsageStatus") == "pending":
+            result["platform_usage_status"] = "pending"
+        public_metadata = {
+            key: metadata[key] for key in (
+                "resolution", "ratio", "duration", "frames", "framespersecond", "generate_audio",
+                "output_format", "draft", "draft_task_id", "draft_expires_at", "last_frame_url",
+            ) if metadata.get(key) is not None
+        }
+        if public_metadata:
+            result["metadata"] = public_metadata
+        media_unavailable = media_unavailable or metadata.get("platformMediaStatus") == "unavailable"
+        if media_unavailable:
+            result["platform_media_status"] = "unavailable"
         return result
 
     def _video_submit_payload(self, route: ModelRoute, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -2856,6 +3718,49 @@ class ProviderRelay:
         if route.provider == "minimax":
             return self._minimax_video_submit_payload(route, payload)
         raise ApiError("该渠道不支持异步视频", 422, "video_provider_unsupported")
+
+    def _measure_video_input_metrics(
+        self, route: ModelRoute, payload: dict[str, Any], inherited_video_input: bool = False
+    ) -> tuple[dict[str, Any], bool]:
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        texts = [str(payload.get("prompt") or "").strip()]
+        content = metadata.get("content") if isinstance(metadata.get("content"), list) else payload.get("content")
+        if isinstance(content, list):
+            texts.extend(item["text"].strip() for item in content
+                         if isinstance(item, dict) and item.get("type") == "text"
+                         and isinstance(item.get("text"), str))
+        metrics: dict[str, Any] = {"input_tokens": count_segmented_tokens("\n".join(text for text in texts if text))}
+        capabilities = route.capabilities
+        if capabilities.get("image"):
+            metrics["image:input"] = count_input_images(payload)
+        has_video_input = inherited_video_input
+        for kind, enabled, metric in (
+            ("audio", capabilities.get("audio"), "audio_second:input"),
+            ("video", capabilities.get("video"), "video_second:input"),
+        ):
+            if not enabled:
+                continue
+            try:
+                sources = input_media_sources(payload, kind)
+                durations: list[Decimal] = []
+                for source in sources:
+                    if source.startswith("data:"):
+                        duration = measure_base64_duration(
+                            source, kind, ffprobe_path=self.settings.ffprobe_path,
+                        )
+                    else:
+                        duration = measure_remote_duration(
+                            source, kind, ffprobe_path=self.settings.ffprobe_path,
+                        )
+                    durations.append(duration)
+                metrics[metric] = sum(durations, Decimal(0))
+                if kind == "video" and sources:
+                    has_video_input = True
+            except Exception as error:
+                logger.info("输入%s媒体无法通过平台时长校验", "音频" if kind == "audio" else "视频")
+                raise ApiError("输入媒体无法安全读取或测量，请检查素材后重试", 422,
+                               "video_input_measurement_failed") from error
+        return metrics, has_video_input
 
     def _volcengine_video_submit_payload(
         self, route: ModelRoute, payload: dict[str, Any]
@@ -3269,9 +4174,26 @@ class ProviderRelay:
         path, upstream_payload = self._video_submit_payload(route, payload)
         if parent is not None:
             upstream_payload["content"][0]["draft_task"]["id"] = parent["upstream_task_id"]
+        inherited_video_input = bool((billing_context or {}).get("containsVideoInput"))
+        try:
+            platform_input_metrics, has_video_input = await asyncio.to_thread(
+                self._measure_video_input_metrics, route, payload, inherited_video_input,
+            )
+        except ApiError:
+            raise
+        billing_context = {**(billing_context or {}), "containsVideoInput": has_video_input}
         task, created = self._create_task(principal, route, "video", payload, idempotency_key, billing_context=billing_context)
         if not created:
             return self._video_public(task)
+        stored_input_metrics = {
+            key: str(value) if isinstance(value, Decimal) else value
+            for key, value in platform_input_metrics.items()
+        }
+        with self.database.connect() as connection:
+            connection.execute(
+                "UPDATE inference_tasks SET metadata_json=? WHERE id=?",
+                (_json({"platformInputMetrics": stored_input_metrics, "meterVersion": "video-v1"}), task["id"]),
+            )
         try:
             def prepare_video(candidate: ModelRoute) -> tuple[str, dict[str, Any]]:
                 candidate_path, candidate_payload = self._video_submit_payload(candidate, payload)
@@ -3371,7 +4293,13 @@ class ProviderRelay:
             "status": status,
             "created_at": task.get("created_at"),
         }
+        if isinstance(task.get("usage"), dict):
+            result["usage"] = task["usage"]
+        elif task.get("platform_usage_status") == "pending":
+            result["platform_usage_status"] = "pending"
         metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+        if task.get("platform_media_status") == "unavailable" or metadata.get("platformMediaStatus") == "unavailable":
+            result["platform_media_status"] = "unavailable"
         for key in ("resolution", "ratio", "duration", "frames", "framespersecond", "generate_audio", "output_format", "draft", "draft_task_id", "draft_expires_at"):
             if metadata.get(key) is not None:
                 result[key] = metadata[key]
@@ -3383,8 +4311,6 @@ class ProviderRelay:
             content["last_frame_url"] = metadata["last_frame_url"]
         if content:
             result["content"] = content
-        if isinstance(metadata.get("usage"), dict):
-            result["usage"] = metadata["usage"]
         if isinstance(task.get("error"), dict):
             result["error"] = task["error"]
         return result
@@ -3562,6 +4488,84 @@ class ProviderRelay:
         provider_id = provider_id or task.get("provider_request_id")
         progress = 100 if status in TERMINAL_TASK_STATUSES else (50 if status == "running" else 0)
         error_code = error_code_value if status == "failed" else None
+        stored_metadata = _loaded(task.get("metadata_json"), {})
+        platform_input_metrics = (stored_metadata.get("platformInputMetrics")
+                                  if isinstance(stored_metadata, dict) else None)
+        platform_measurement: dict[str, Any] | None = None
+        if status == "succeeded":
+            metrics = dict(platform_input_metrics) if isinstance(platform_input_metrics, dict) else {}
+            pending_reason = None
+            output_seconds: Decimal | None = None
+            if not metrics:
+                pending_reason = "video_input_measurement_unknown"
+            elif result_url and route.provider in VIDEO_OUTPUT_HOSTS:
+                try:
+                    output_seconds = await asyncio.to_thread(
+                        measure_remote_duration, result_url, "video",
+                        ffprobe_path=self.settings.ffprobe_path,
+                        allowed_hosts=VIDEO_OUTPUT_HOSTS[route.provider],
+                    )
+                except Exception:
+                    logger.info("成功视频暂时无法通过平台时长测量")
+                    pending_reason = "video_output_measurement_unknown"
+            else:
+                pending_reason = "video_output_measurement_unknown"
+            if output_seconds is not None:
+                billing_metadata = _loaded(task.get("billing_metadata_json"), {})
+                if not isinstance(billing_metadata, dict):
+                    billing_metadata = {}
+                requested_resolution = billing_metadata.get("resolution") if isinstance(billing_metadata, dict) else None
+                resolution_value = metadata.get("resolution") or requested_resolution
+                resolution = str(resolution_value).lower() if resolution_value is not None else None
+                if route.capabilities.get("resolutions"):
+                    supported_resolutions = {str(value).lower() for value in route.capabilities["resolutions"]}
+                    if resolution not in supported_resolutions:
+                        pending_reason = "video_output_resolution_unknown"
+                    else:
+                        variant = "video" if bool((billing_metadata or {}).get("containsVideoInput")) else "no_video"
+                        metrics[f"video_second:output:{resolution}:{variant}"] = output_seconds
+                else:
+                    metrics["video_second:output"] = output_seconds
+                metadata["platformOutputDuration"] = str(output_seconds)
+            if pending_reason is None:
+                metadata["platformUsage"] = _public_platform_usage("video", metrics)
+                metadata["platformUsageStatus"] = "complete"
+            else:
+                metadata.pop("platformUsage", None)
+                metadata["platformUsageStatus"] = "pending"
+            metadata["platformInputMetrics"] = platform_input_metrics
+            metadata["meterVersion"] = "video-v1"
+            platform_measurement = {
+                "metrics": metrics,
+                "meter_version": "video-v1", "tokenizer_version": TOKENIZER_VERSION,
+                "measurement_method": "shadow_media",
+                **({} if pending_reason is None else {"pending_reason": pending_reason}),
+            }
+            if isinstance(result_url, str) and result_url and not result_url.startswith("/v1/media/"):
+                public_url = self._issue_public_media(
+                    owner_id=task_id, media_kind="video", position=0,
+                    api_key_id=task["api_key_id"], project_name=task["project_name"],
+                    model_alias=task["model_alias"], provider=route.provider, source_url=result_url,
+                )
+                if public_url:
+                    result_url = public_url
+                else:
+                    result_url = None
+                    metadata["platformMediaStatus"] = "unavailable"
+            elif not result_url:
+                metadata["platformMediaStatus"] = "unavailable"
+            last_frame_url = metadata.get("last_frame_url")
+            if isinstance(last_frame_url, str) and last_frame_url and not last_frame_url.startswith("/v1/media/"):
+                public_frame_url = self._issue_public_media(
+                    owner_id=task_id, media_kind="image", position=0,
+                    api_key_id=task["api_key_id"], project_name=task["project_name"],
+                    model_alias=task["model_alias"], provider=route.provider, source_url=last_frame_url,
+                )
+                if public_frame_url:
+                    metadata["last_frame_url"] = public_frame_url
+                else:
+                    metadata.pop("last_frame_url", None)
+                    metadata["platformMediaStatus"] = "unavailable"
         with self.database.connect() as connection:
             connection.execute(
                 """
@@ -3588,6 +4592,8 @@ class ProviderRelay:
                 provider_request_id=provider_id,
                 usage=usage,
                 video_seconds=float(seconds) if isinstance(seconds, (int, float)) else None,
+                shadow_measurement=platform_measurement,
+                operation="video", meter_policy_started_at=task.get("created_at"),
             )
         return self._video_public(self.get_local_task(principal, task_id))
 
@@ -3626,8 +4632,12 @@ class ProviderRelay:
         params.append(limit)
         with self.database.connect() as connection:
             rows = connection.execute(
-                "SELECT u.*,c.provider,c.name AS channel_name FROM inference_usage u "
-                "JOIN provider_channels c ON c.id=u.channel_id" + where +
+                "SELECT u.*,c.provider,c.name AS channel_name,p.status AS platform_status,"
+                "p.metrics_json AS platform_metrics_json,p.meter_version AS platform_meter_version,"
+                "p.tokenizer_version AS platform_tokenizer_version,p.measurement_method AS platform_method,"
+                "p.pending_reason AS platform_pending_reason FROM inference_usage u "
+                "JOIN provider_channels c ON c.id=u.channel_id "
+                "LEFT JOIN platform_usage_measurements p ON p.usage_id=u.id" + where +
                 " ORDER BY u.created_at DESC LIMIT ?",
                 params,
             ).fetchall()
@@ -3643,6 +4653,11 @@ class ProviderRelay:
                 "tokenUsageComplete": token_summary(row["input_tokens"], row["output_tokens"], row["total_tokens"])[1],
                 "videoSeconds": row["video_seconds"], "inputCharacters": row["input_characters"],
                 "audioSeconds": row["audio_seconds"], "createdAt": row["created_at"],
+                "platformMeasurement": ({
+                    "status": row["platform_status"], "metrics": _loaded(row["platform_metrics_json"], {}),
+                    "meterVersion": row["platform_meter_version"], "tokenizerVersion": row["platform_tokenizer_version"],
+                    "method": row["platform_method"], "pendingReason": row["platform_pending_reason"],
+                } if row["platform_status"] is not None else None),
             }
             for row in rows
         ]

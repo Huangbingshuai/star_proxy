@@ -77,13 +77,13 @@ curl "$BASE_URL/v1/images/generations" \
   "model": "doubao-seedream-5.0-pro",
   "data": [
     {
-      "url": "https://provider.example.com/result.png"
+      "url": "https://media.example.com/generated/image.png"
     }
   ]
 }
 ```
 
-结果 URL 可能过期，请及时下载。usage 仅包含真实返回值；未返回用量不代表免费。
+URL 输出直接使用供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；usage 由平台本地规则生成，不直接透传供应商 usage。
 
 完整可选字段见[图片参数速查](images.md#请求字段速查)。断线后使用同一 Key、同一幂等键及原始请求恢复，不要换键重发。
 
@@ -121,7 +121,7 @@ TokenHub Seedream 支持文生图和参考图；每次最多生成一张，提�
 | `size` | 否 | 1K、1.5K、2K 或符合限制的像素尺寸 |
 | `response_format` | 否 | url 或 b64_json |
 
-使用同一幂等键和请求体恢复结果；结果 URL 可能过期。TokenHub 返回的总 Token 不拆分为输入和输出用量。
+使用同一幂等键和请求体恢复结果；图片 URL 直接使用供应商 HTTPS 地址，有效期由供应商决定。usage 按平台本地计量规则返回，不读取 TokenHub usage。
 #### 请求示例
 
 ```bash
@@ -221,13 +221,13 @@ curl "$BASE_URL/v1/images/generations" \
   "model": "doubao-seedream-5.0-lite",
   "data": [
     {
-      "url": "https://provider.example.com/result.png"
+      "url": "https://media.example.com/generated/image.png"
     }
   ]
 }
 ```
 
-结果 URL 可能过期，请及时下载。usage 仅包含真实返回值；未返回用量不代表免费。
+URL 输出直接使用供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；usage 由平台本地规则生成，不直接透传供应商 usage。
 
 完整可选字段见[图片参数速查](images.md#请求字段速查)。断线后使用同一 Key、同一幂等键及原始请求恢复，不要换键重发。
 
@@ -313,13 +313,13 @@ curl "$BASE_URL/v1/images/generations" \
   "model": "doubao-seedream-5.0",
   "data": [
     {
-      "url": "https://provider.example.com/result.png"
+      "url": "https://media.example.com/generated/image.png"
     }
   ]
 }
 ```
 
-结果 URL 可能过期，请及时下载。usage 仅包含真实返回值；未返回用量不代表免费。
+URL 输出直接使用供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；usage 由平台本地规则生成，不直接透传供应商 usage。
 
 完整可选字段见[图片参数速查](images.md#请求字段速查)。断线后使用同一 Key、同一幂等键及原始请求恢复，不要换键重发。
 
@@ -406,13 +406,13 @@ curl "$BASE_URL/v1/images/generations" \
   "model": "doubao-seedream-4.5",
   "data": [
     {
-      "url": "https://provider.example.com/result.png"
+      "url": "https://media.example.com/generated/image.png"
     }
   ]
 }
 ```
 
-结果 URL 可能过期，请及时下载。usage 仅包含真实返回值；未返回用量不代表免费。
+URL 输出直接使用供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；usage 由平台本地规则生成，不直接透传供应商 usage。
 
 完整可选字段见[图片参数速查](images.md#请求字段速查)。断线后使用同一 Key、同一幂等键及原始请求恢复，不要换键重发。
 
@@ -499,13 +499,13 @@ curl "$BASE_URL/v1/images/generations" \
   "model": "doubao-seedream-4.0",
   "data": [
     {
-      "url": "https://provider.example.com/result.png"
+      "url": "https://media.example.com/generated/image.png"
     }
   ]
 }
 ```
 
-结果 URL 可能过期，请及时下载。usage 仅包含真实返回值；未返回用量不代表免费。
+URL 输出直接使用供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；usage 由平台本地规则生成，不直接透传供应商 usage。
 
 完整可选字段见[图片参数速查](images.md#请求字段速查)。断线后使用同一 Key、同一幂等键及原始请求恢复，不要换键重发。
 
@@ -1723,7 +1723,7 @@ curl "$BASE_URL/v1/responses" \
 
 #### 返回结果
 
-按 Responses 的 `output` 消息读取 `output_text` 内容，不使用 Chat 的 choices 结构。用量只包含实际返回的 usage。
+按 Responses 的 `output` 消息读取 `output_text` 内容，不使用 Chat 的 choices 结构。成功响应中的 usage 由平台本地规则生成，不直接透传供应商 usage。
 
 #### 查询模型价格
 
@@ -1846,7 +1846,7 @@ curl "$BASE_URL/api/v3/contents/generations/tasks" \
 
 仅能引用当前项目和业务Key下成功且未过期的样片。更换渠道或真实模型后须恢复原绑定或重做样片，渠道禁用时不能新建成片；沿用样片原凭证版本，原凭证已失效时需核对供应商，不自动换渠道重提。
 
-样片与成片分别按供应商实际completion_tokens结算，分别匹配480p和1080p价目；成片是否含输入视频沿用样片最初的参考素材，Draft本身不算额外参考视频。没有固定的五分之一折扣，也不估算Token。完整可复制的分步curl见[样片流程](videos.md#seedance-25-draft样片转成片)。
+样片与成片分别按平台本地测得的实际输出视频秒数计入客户用量，并按对应分辨率价目结算；成片是否包含输入视频沿用样片最初的参考素材，Draft 本身不另算参考视频。供应商 Token 与费用仅作诊断，不影响客户账单。完整可复制的分步curl见[样片流程](videos.md#seedance-25-draft样片转成片)。
 
 #### 创建响应
 
@@ -1876,12 +1876,15 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   "ratio": "16:9",
   "duration": 4,
   "content": {
-    "video_url": "https://provider.example.com/result.mp4"
+    "video_url": "https://media.example.com/generated/video.mp4"
+  },
+  "usage": {
+    "output_video_seconds": 5
   }
 }
 ```
 
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
+usage 由平台本地规则生成，并用于销售账单；计价指标和维度以 /v1/pricing 为准。媒体 URL 有效期由供应商决定，成功后请及时下载。无法安全测量的媒体会保留成功结果并待核算。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 #### 取消任务
 
@@ -1989,12 +1992,15 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   "ratio": "16:9",
   "duration": 4,
   "content": {
-    "video_url": "https://provider.example.com/result.mp4"
+    "video_url": "https://media.example.com/generated/video.mp4"
+  },
+  "usage": {
+    "output_video_seconds": 5
   }
 }
 ```
 
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
+usage 由平台本地规则生成，并用于销售账单；计价指标和维度以 /v1/pricing 为准。媒体 URL 有效期由供应商决定，成功后请及时下载。无法安全测量的媒体会保留成功结果并待核算。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 #### 取消任务
 
@@ -2102,12 +2108,15 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   "ratio": "16:9",
   "duration": 4,
   "content": {
-    "video_url": "https://provider.example.com/result.mp4"
+    "video_url": "https://media.example.com/generated/video.mp4"
+  },
+  "usage": {
+    "output_video_seconds": 5
   }
 }
 ```
 
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
+usage 由平台本地规则生成，并用于销售账单；计价指标和维度以 /v1/pricing 为准。媒体 URL 有效期由供应商决定，成功后请及时下载。无法安全测量的媒体会保留成功结果并待核算。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 #### 取消任务
 
@@ -2215,12 +2224,15 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   "ratio": "16:9",
   "duration": 4,
   "content": {
-    "video_url": "https://provider.example.com/result.mp4"
+    "video_url": "https://media.example.com/generated/video.mp4"
+  },
+  "usage": {
+    "output_video_seconds": 5
   }
 }
 ```
 
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
+usage 由平台本地规则生成，并用于销售账单；计价指标和维度以 /v1/pricing 为准。媒体 URL 有效期由供应商决定，成功后请及时下载。无法安全测量的媒体会保留成功结果并待核算。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 #### 取消任务
 
@@ -2328,12 +2340,15 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   "ratio": "16:9",
   "duration": 4,
   "content": {
-    "video_url": "https://provider.example.com/result.mp4"
+    "video_url": "https://media.example.com/generated/video.mp4"
+  },
+  "usage": {
+    "output_video_seconds": 5
   }
 }
 ```
 
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
+usage 由平台本地规则生成，并用于销售账单；计价指标和维度以 /v1/pricing 为准。媒体 URL 有效期由供应商决定，成功后请及时下载。无法安全测量的媒体会保留成功结果并待核算。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 #### 取消任务
 
@@ -2441,12 +2456,15 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   "ratio": "16:9",
   "duration": 4,
   "content": {
-    "video_url": "https://provider.example.com/result.mp4"
+    "video_url": "https://media.example.com/generated/video.mp4"
+  },
+  "usage": {
+    "output_video_seconds": 5
   }
 }
 ```
 
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
+usage 由平台本地规则生成，并用于销售账单；计价指标和维度以 /v1/pricing 为准。媒体 URL 有效期由供应商决定，成功后请及时下载。无法安全测量的媒体会保留成功结果并待核算。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 #### 取消任务
 
@@ -2563,12 +2581,15 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   "ratio": "16:9",
   "duration": 4,
   "content": {
-    "video_url": "https://provider.example.com/result.mp4"
+    "video_url": "https://media.example.com/generated/video.mp4"
+  },
+  "usage": {
+    "output_video_seconds": 5
   }
 }
 ```
 
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
+usage 由平台本地规则生成，并用于销售账单；计价指标和维度以 /v1/pricing 为准。媒体 URL 有效期由供应商决定，成功后请及时下载。无法安全测量的媒体会保留成功结果并待核算。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 #### 取消任务
 
@@ -2578,117 +2599,6 @@ curl -X DELETE "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
 ```
 
 仅在项目绑定渠道支持取消时执行。成功返回 204，无响应体。
-
-公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
-
-#### 查询模型价格
-
-```bash
-curl "$BASE_URL/v1/pricing?model=dreamina-seedance-2.5" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-价格查询按名称包含匹配，请从 data 中选择 id 完全等于 `dreamina-seedance-2.5` 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。
-
-### `dreamina-seedance-2.5`
-
-异步视频
-
-[鉴权](basics.md) · [错误与安全重试](errors.md)
-
-需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按[示例约定](basics.md#地址与示例约定)设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。
-
-#### 接口
-
-`POST /api/v3/contents/generations/tasks`
-
-`GET /api/v3/contents/generations/tasks/{taskId}`
-
-创建为异步操作。当前模型渠道不支持取消任务；调用 DELETE 会返回 422 video_cancel_unsupported。
-
-
-#### 请求参数
-
-| 参数 | 必填 | 类型与说明 |
-|---|---|---|
-| `model` | 是 | 固定填写 `dreamina-seedance-2.5`，最长 128 个字符 |
-| `content` | 是 | 内容数组，包含文本及模型支持的参考素材 |
-| `duration` | 否 | 4～30 秒；支持 -1 智能时长 |
-| `resolution` | 否 | 480p、720p、1080p |
-| `ratio` | 否 | 画幅比例，例如 16:9；不使用 aspect_ratio |
-| `generate_audio` | 否 | 按模型能力决定是否接受，示例中省略 |
-| `watermark` | 否 | 布尔值，按模型能力决定是否支持 |
-| `seed` | 否 | 随机种子；当前渠道接受，具体范围由服务端校验 |
-| `return_last_frame` | 否 | 布尔值；true 请求返回末帧，结果从 content.last_frame_url 读取 |
-| `service_tier` | 否 | 仅 default |
-| `execution_expires_after` | 否 | 3600～259200 的整数秒 |
-| `task_type` | 否 | t2v 或 i2v |
-
-#### 创建示例
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks" \
-  -H "Authorization: Bearer $API_KEY" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: customer-order-unique-id" \
-  -d '{
-  "model": "dreamina-seedance-2.5",
-  "content": [
-    {
-      "type": "text",
-      "text": "晨光下的海面，镜头缓慢推进"
-    }
-  ],
-  "duration": 4,
-  "resolution": "480p",
-  "ratio": "16:9"
-}'
-```
-
-#### 模型与素材限制
-
-ratio 仅允许 16:9、4:3、1:1、3:4、9:16、21:9、adaptive；duration 必须为整数，不能与 frames 同时设置。execution_expires_after 为 3600～259200 的整数秒。其他可选参数见[视频参数](videos.md#参数与轮询注意事项)。
-
-图片最多 30 张，视频最多 10 个，音频最多 10 段。首末帧不能与全能参考混用；2.0 系列音频需搭配图片或视频。
-
-接受 seed 和 return_last_frame；不接受 camera_fixed、frames、draft、output_format 或 service_tier=flex，不开放取消、回调或联网工具。
-
-素材 ID 不能保证跨渠道复用，优先使用目标模型可访问的 HTTP(S) URL 或允许的 Data URL。
-
-#### 创建响应
-
-```json
-{
-  "id": "vid_example"
-}
-```
-
-#### 查询结果
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-必须使用创建任务的同一枚业务 Key，每 5～10 秒查询一次。queued / running 未完成，succeeded / failed / cancelled 为终态。
-
-#### 成功结果示例
-
-```json
-{
-  "id": "vid_example",
-  "model": "dreamina-seedance-2.5",
-  "status": "succeeded",
-  "resolution": "480p",
-  "ratio": "16:9",
-  "duration": 4,
-  "content": {
-    "video_url": "https://provider.example.com/result.mp4"
-  }
-}
-```
-
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
 
@@ -2796,12 +2706,15 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   "ratio": "16:9",
   "duration": 4,
   "content": {
-    "video_url": "https://provider.example.com/result.mp4"
+    "video_url": "https://media.example.com/generated/video.mp4"
+  },
+  "usage": {
+    "output_video_seconds": 5
   }
 }
 ```
 
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
+usage 由平台本地规则生成，并用于销售账单；计价指标和维度以 /v1/pricing 为准。媒体 URL 有效期由供应商决定，成功后请及时下载。无法安全测量的媒体会保留成功结果并待核算。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 #### 取消任务
 
@@ -2811,117 +2724,6 @@ curl -X DELETE "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
 ```
 
 仅在项目绑定渠道支持取消时执行。成功返回 204，无响应体。
-
-公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
-
-#### 查询模型价格
-
-```bash
-curl "$BASE_URL/v1/pricing?model=dreamina-seedance-2.0" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-价格查询按名称包含匹配，请从 data 中选择 id 完全等于 `dreamina-seedance-2.0` 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。
-
-### `dreamina-seedance-2.0`
-
-异步视频
-
-[鉴权](basics.md) · [错误与安全重试](errors.md)
-
-需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按[示例约定](basics.md#地址与示例约定)设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。
-
-#### 接口
-
-`POST /api/v3/contents/generations/tasks`
-
-`GET /api/v3/contents/generations/tasks/{taskId}`
-
-创建为异步操作。当前模型渠道不支持取消任务；调用 DELETE 会返回 422 video_cancel_unsupported。
-
-
-#### 请求参数
-
-| 参数 | 必填 | 类型与说明 |
-|---|---|---|
-| `model` | 是 | 固定填写 `dreamina-seedance-2.0`，最长 128 个字符 |
-| `content` | 是 | 内容数组，包含文本及模型支持的参考素材 |
-| `duration` | 否 | 4～15 秒；支持 -1 智能时长 |
-| `resolution` | 否 | 480p、720p、1080p、4k |
-| `ratio` | 否 | 画幅比例，例如 16:9；不使用 aspect_ratio |
-| `generate_audio` | 否 | 按模型能力决定是否接受，示例中省略 |
-| `watermark` | 否 | 布尔值，按模型能力决定是否支持 |
-| `seed` | 否 | 随机种子；当前渠道接受，具体范围由服务端校验 |
-| `return_last_frame` | 否 | 布尔值；true 请求返回末帧，结果从 content.last_frame_url 读取 |
-| `service_tier` | 否 | 仅 default |
-| `execution_expires_after` | 否 | 3600～259200 的整数秒 |
-| `task_type` | 否 | t2v 或 i2v |
-
-#### 创建示例
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks" \
-  -H "Authorization: Bearer $API_KEY" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: customer-order-unique-id" \
-  -d '{
-  "model": "dreamina-seedance-2.0",
-  "content": [
-    {
-      "type": "text",
-      "text": "晨光下的海面，镜头缓慢推进"
-    }
-  ],
-  "duration": 4,
-  "resolution": "480p",
-  "ratio": "16:9"
-}'
-```
-
-#### 模型与素材限制
-
-ratio 仅允许 16:9、4:3、1:1、3:4、9:16、21:9、adaptive；duration 必须为整数，不能与 frames 同时设置。execution_expires_after 为 3600～259200 的整数秒。其他可选参数见[视频参数](videos.md#参数与轮询注意事项)。
-
-图片最多 9 张，视频最多 3 个，音频最多 3 段。首末帧不能与全能参考混用；2.0 系列音频需搭配图片或视频。
-
-接受 seed 和 return_last_frame；不接受 camera_fixed、frames、draft、output_format 或 service_tier=flex，不开放取消、回调或联网工具。
-
-素材 ID 不能保证跨渠道复用，优先使用目标模型可访问的 HTTP(S) URL 或允许的 Data URL。
-
-#### 创建响应
-
-```json
-{
-  "id": "vid_example"
-}
-```
-
-#### 查询结果
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-必须使用创建任务的同一枚业务 Key，每 5～10 秒查询一次。queued / running 未完成，succeeded / failed / cancelled 为终态。
-
-#### 成功结果示例
-
-```json
-{
-  "id": "vid_example",
-  "model": "dreamina-seedance-2.0",
-  "status": "succeeded",
-  "resolution": "480p",
-  "ratio": "16:9",
-  "duration": 4,
-  "content": {
-    "video_url": "https://provider.example.com/result.mp4"
-  }
-}
-```
-
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
 
@@ -3029,12 +2831,15 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   "ratio": "16:9",
   "duration": 4,
   "content": {
-    "video_url": "https://provider.example.com/result.mp4"
+    "video_url": "https://media.example.com/generated/video.mp4"
+  },
+  "usage": {
+    "output_video_seconds": 5
   }
 }
 ```
 
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
+usage 由平台本地规则生成，并用于销售账单；计价指标和维度以 /v1/pricing 为准。媒体 URL 有效期由供应商决定，成功后请及时下载。无法安全测量的媒体会保留成功结果并待核算。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 #### 取消任务
 
@@ -3044,117 +2849,6 @@ curl -X DELETE "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
 ```
 
 仅在项目绑定渠道支持取消时执行。成功返回 204，无响应体。
-
-公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
-
-#### 查询模型价格
-
-```bash
-curl "$BASE_URL/v1/pricing?model=dreamina-seedance-2.0-fast" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-价格查询按名称包含匹配，请从 data 中选择 id 完全等于 `dreamina-seedance-2.0-fast` 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。
-
-### `dreamina-seedance-2.0-fast`
-
-异步视频
-
-[鉴权](basics.md) · [错误与安全重试](errors.md)
-
-需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按[示例约定](basics.md#地址与示例约定)设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。
-
-#### 接口
-
-`POST /api/v3/contents/generations/tasks`
-
-`GET /api/v3/contents/generations/tasks/{taskId}`
-
-创建为异步操作。当前模型渠道不支持取消任务；调用 DELETE 会返回 422 video_cancel_unsupported。
-
-
-#### 请求参数
-
-| 参数 | 必填 | 类型与说明 |
-|---|---|---|
-| `model` | 是 | 固定填写 `dreamina-seedance-2.0-fast`，最长 128 个字符 |
-| `content` | 是 | 内容数组，包含文本及模型支持的参考素材 |
-| `duration` | 否 | 4～15 秒；支持 -1 智能时长 |
-| `resolution` | 否 | 480p、720p |
-| `ratio` | 否 | 画幅比例，例如 16:9；不使用 aspect_ratio |
-| `generate_audio` | 否 | 按模型能力决定是否接受，示例中省略 |
-| `watermark` | 否 | 布尔值，按模型能力决定是否支持 |
-| `seed` | 否 | 随机种子；当前渠道接受，具体范围由服务端校验 |
-| `return_last_frame` | 否 | 布尔值；true 请求返回末帧，结果从 content.last_frame_url 读取 |
-| `service_tier` | 否 | 仅 default |
-| `execution_expires_after` | 否 | 3600～259200 的整数秒 |
-| `task_type` | 否 | t2v 或 i2v |
-
-#### 创建示例
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks" \
-  -H "Authorization: Bearer $API_KEY" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: customer-order-unique-id" \
-  -d '{
-  "model": "dreamina-seedance-2.0-fast",
-  "content": [
-    {
-      "type": "text",
-      "text": "晨光下的海面，镜头缓慢推进"
-    }
-  ],
-  "duration": 4,
-  "resolution": "480p",
-  "ratio": "16:9"
-}'
-```
-
-#### 模型与素材限制
-
-ratio 仅允许 16:9、4:3、1:1、3:4、9:16、21:9、adaptive；duration 必须为整数，不能与 frames 同时设置。execution_expires_after 为 3600～259200 的整数秒。其他可选参数见[视频参数](videos.md#参数与轮询注意事项)。
-
-图片最多 9 张，视频最多 3 个，音频最多 3 段。首末帧不能与全能参考混用；2.0 系列音频需搭配图片或视频。
-
-接受 seed 和 return_last_frame；不接受 camera_fixed、frames、draft、output_format 或 service_tier=flex，不开放取消、回调或联网工具。
-
-素材 ID 不能保证跨渠道复用，优先使用目标模型可访问的 HTTP(S) URL 或允许的 Data URL。
-
-#### 创建响应
-
-```json
-{
-  "id": "vid_example"
-}
-```
-
-#### 查询结果
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-必须使用创建任务的同一枚业务 Key，每 5～10 秒查询一次。queued / running 未完成，succeeded / failed / cancelled 为终态。
-
-#### 成功结果示例
-
-```json
-{
-  "id": "vid_example",
-  "model": "dreamina-seedance-2.0-fast",
-  "status": "succeeded",
-  "resolution": "480p",
-  "ratio": "16:9",
-  "duration": 4,
-  "content": {
-    "video_url": "https://provider.example.com/result.mp4"
-  }
-}
-```
-
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
 
@@ -3262,12 +2956,15 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   "ratio": "16:9",
   "duration": 4,
   "content": {
-    "video_url": "https://provider.example.com/result.mp4"
+    "video_url": "https://media.example.com/generated/video.mp4"
+  },
+  "usage": {
+    "output_video_seconds": 5
   }
 }
 ```
 
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
+usage 由平台本地规则生成，并用于销售账单；计价指标和维度以 /v1/pricing 为准。媒体 URL 有效期由供应商决定，成功后请及时下载。无法安全测量的媒体会保留成功结果并待核算。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 #### 取消任务
 
@@ -3277,117 +2974,6 @@ curl -X DELETE "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
 ```
 
 仅在项目绑定渠道支持取消时执行。成功返回 204，无响应体。
-
-公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
-
-#### 查询模型价格
-
-```bash
-curl "$BASE_URL/v1/pricing?model=dreamina-seedance-2.0-mini" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-价格查询按名称包含匹配，请从 data 中选择 id 完全等于 `dreamina-seedance-2.0-mini` 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。
-
-### `dreamina-seedance-2.0-mini`
-
-异步视频
-
-[鉴权](basics.md) · [错误与安全重试](errors.md)
-
-需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按[示例约定](basics.md#地址与示例约定)设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。
-
-#### 接口
-
-`POST /api/v3/contents/generations/tasks`
-
-`GET /api/v3/contents/generations/tasks/{taskId}`
-
-创建为异步操作。当前模型渠道不支持取消任务；调用 DELETE 会返回 422 video_cancel_unsupported。
-
-
-#### 请求参数
-
-| 参数 | 必填 | 类型与说明 |
-|---|---|---|
-| `model` | 是 | 固定填写 `dreamina-seedance-2.0-mini`，最长 128 个字符 |
-| `content` | 是 | 内容数组，包含文本及模型支持的参考素材 |
-| `duration` | 否 | 4～15 秒；支持 -1 智能时长 |
-| `resolution` | 否 | 480p、720p |
-| `ratio` | 否 | 画幅比例，例如 16:9；不使用 aspect_ratio |
-| `generate_audio` | 否 | 按模型能力决定是否接受，示例中省略 |
-| `watermark` | 否 | 布尔值，按模型能力决定是否支持 |
-| `seed` | 否 | 随机种子；当前渠道接受，具体范围由服务端校验 |
-| `return_last_frame` | 否 | 布尔值；true 请求返回末帧，结果从 content.last_frame_url 读取 |
-| `service_tier` | 否 | 仅 default |
-| `execution_expires_after` | 否 | 3600～259200 的整数秒 |
-| `task_type` | 否 | t2v 或 i2v |
-
-#### 创建示例
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks" \
-  -H "Authorization: Bearer $API_KEY" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: customer-order-unique-id" \
-  -d '{
-  "model": "dreamina-seedance-2.0-mini",
-  "content": [
-    {
-      "type": "text",
-      "text": "晨光下的海面，镜头缓慢推进"
-    }
-  ],
-  "duration": 4,
-  "resolution": "480p",
-  "ratio": "16:9"
-}'
-```
-
-#### 模型与素材限制
-
-ratio 仅允许 16:9、4:3、1:1、3:4、9:16、21:9、adaptive；duration 必须为整数，不能与 frames 同时设置。execution_expires_after 为 3600～259200 的整数秒。其他可选参数见[视频参数](videos.md#参数与轮询注意事项)。
-
-图片最多 9 张，视频最多 3 个，音频最多 3 段。首末帧不能与全能参考混用；2.0 系列音频需搭配图片或视频。
-
-接受 seed 和 return_last_frame；不接受 camera_fixed、frames、draft、output_format 或 service_tier=flex，不开放取消、回调或联网工具。
-
-素材 ID 不能保证跨渠道复用，优先使用目标模型可访问的 HTTP(S) URL 或允许的 Data URL。
-
-#### 创建响应
-
-```json
-{
-  "id": "vid_example"
-}
-```
-
-#### 查询结果
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-必须使用创建任务的同一枚业务 Key，每 5～10 秒查询一次。queued / running 未完成，succeeded / failed / cancelled 为终态。
-
-#### 成功结果示例
-
-```json
-{
-  "id": "vid_example",
-  "model": "dreamina-seedance-2.0-mini",
-  "status": "succeeded",
-  "resolution": "480p",
-  "ratio": "16:9",
-  "duration": 4,
-  "content": {
-    "video_url": "https://provider.example.com/result.mp4"
-  }
-}
-```
-
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
 
@@ -3475,13 +3061,13 @@ curl "$BASE_URL/v1/images/generations" \
   "model": "dola-seedream-5.0-pro",
   "data": [
     {
-      "url": "https://provider.example.com/result.png"
+      "url": "https://media.example.com/generated/image.png"
     }
   ]
 }
 ```
 
-结果 URL 可能过期，请及时下载。usage 仅包含真实返回值；未返回用量不代表免费。
+URL 输出直接使用供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；usage 由平台本地规则生成，不直接透传供应商 usage。
 
 完整可选字段见[图片参数速查](images.md#请求字段速查)。断线后使用同一 Key、同一幂等键及原始请求恢复，不要换键重发。
 
@@ -3519,7 +3105,7 @@ TokenHub Seedream 支持文生图和参考图；每次最多生成一张，提�
 | `size` | 否 | 1K、1.5K、2K 或符合限制的像素尺寸 |
 | `response_format` | 否 | url 或 b64_json |
 
-使用同一幂等键和请求体恢复结果；结果 URL 可能过期。TokenHub 返回的总 Token 不拆分为输入和输出用量。
+使用同一幂等键和请求体恢复结果；图片 URL 直接使用供应商 HTTPS 地址，有效期由供应商决定。usage 按平台本地计量规则返回，不读取 TokenHub usage。
 #### 请求示例
 
 ```bash
@@ -3620,13 +3206,13 @@ curl "$BASE_URL/v1/images/generations" \
   "model": "dola-seedream-5.0-flash",
   "data": [
     {
-      "url": "https://provider.example.com/result.png"
+      "url": "https://media.example.com/generated/image.png"
     }
   ]
 }
 ```
 
-结果 URL 可能过期，请及时下载。usage 仅包含真实返回值；未返回用量不代表免费。
+URL 输出直接使用供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；usage 由平台本地规则生成，不直接透传供应商 usage。
 
 完整可选字段见[图片参数速查](images.md#请求字段速查)。断线后使用同一 Key、同一幂等键及原始请求恢复，不要换键重发。
 
@@ -3664,7 +3250,7 @@ TokenHub Seedream 支持文生图和参考图；每次最多生成一张，提�
 | `size` | 否 | 1K、1.5K、2K 或符合限制的像素尺寸 |
 | `response_format` | 否 | url 或 b64_json |
 
-使用同一幂等键和请求体恢复结果；结果 URL 可能过期。TokenHub 返回的总 Token 不拆分为输入和输出用量。
+使用同一幂等键和请求体恢复结果；图片 URL 直接使用供应商 HTTPS 地址，有效期由供应商决定。usage 按平台本地计量规则返回，不读取 TokenHub usage。
 #### 请求示例
 
 ```bash
@@ -3766,13 +3352,13 @@ curl "$BASE_URL/v1/images/generations" \
   "model": "dola-seedream-5.0-lite",
   "data": [
     {
-      "url": "https://provider.example.com/result.png"
+      "url": "https://media.example.com/generated/image.png"
     }
   ]
 }
 ```
 
-结果 URL 可能过期，请及时下载。usage 仅包含真实返回值；未返回用量不代表免费。
+URL 输出直接使用供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；usage 由平台本地规则生成，不直接透传供应商 usage。
 
 完整可选字段见[图片参数速查](images.md#请求字段速查)。断线后使用同一 Key、同一幂等键及原始请求恢复，不要换键重发。
 
@@ -3842,7 +3428,7 @@ curl "$BASE_URL/v1/embeddings/multimodal" \
   }'
 ```
 
-文本路径的成功响应经过 OpenAI 风格归一化，多模态路径保留供应商的多模态 JSON 结构，不应假定与文本路径的 `data[]` 相同。解析时区分所调用的路径；缺失 `usage` 不等于消耗为零。
+文本路径的成功响应经过 OpenAI 风格归一化，多模态路径保留其输入与向量结果结构。解析时区分所调用的路径；平台计量生效后，`usage` 由本地 Token 规则生成，不直接透传供应商用量。
 
 
 #### 查询模型价格
@@ -3946,7 +3532,7 @@ curl "$BASE_URL/v1/audio/transcriptions" \
 
 `GET /v1/audio/transcriptions/{taskId}`
 
-任务状态为 `queued`、`running`、`succeeded` 或 `failed`；成功时响应包含 `text` 和供应商返回的真实 `duration`。不要将创建返回 `202` 当成识别完成。
+任务状态为 `queued`、`running`、`succeeded` 或 `failed`；成功时响应包含 `text`、可用时的 `duration`，以及平台本地测得的 `usage`。`usage.input_audio_seconds` 是平台按提交时的音频文件测得的时长，不依赖供应商 usage；若平台规则无法完成最终计量，返回 `platform_usage_status: "pending"` 并省略不完整的 `usage`。轮询到 `succeeded` 后读取一次最终用量即可，重复查询不会重复记账；失败任务不产生成功用量。不要将创建返回 `202` 当成识别完成。
 
 将创建返回的 `id` 设置为环境变量 `TASK_ID`，使用创建时的同一枚业务 Key 每 5～10 秒查询，直到终态：
 
@@ -4013,7 +3599,9 @@ curl "$BASE_URL/v1/audio/generations" \
   -d '{"model":"doubao-seed-audio-1.0","prompt":"雨夜咖啡馆，轻柔爵士乐与窗外雨声","format":"mp3"}'
 ```
 
-响应可能包含临时 `url` 或音频 Base64。临时 URL 由供应商托管并可能过期，调用方应及时下载；中转站不会自动归档媒体。
+响应可能包含供应商 HTTPS `url` 或音频 Base64。URL 的有效期由供应商决定，域名和签名参数可能可见；请及时下载保存。计量读取失败不会影响结果返回，用量可能待核算。音频 Base64 可按原格式解码。本系统不会自动归档媒体。
+
+成功响应的 `usage` 由平台本地规则生成，不透传供应商 usage 或供应商费用。音频生成在可测得输出时长时返回 `usage.input_tokens` 和 `usage.output_audio_seconds`；无法测量时保留生成结果并返回 `platform_usage_status: "pending"`，不返回不完整用量。语音合成 `/v1/audio/speech` 返回原始音频二进制，平台用量和请求 ID 通过 `X-Platform-Usage-*`、`X-Platform-Usage-Status`、`X-Platform-Meter-Version` 和 `X-Platform-Request-Id` 响应头提供；`Content-Type` 与音频格式保持一致。
 
 #### 查询模型价格
 
@@ -4023,450 +3611,6 @@ curl "$BASE_URL/v1/pricing?model=doubao-seed-audio-1.0" \
 ```
 
 价格查询按名称包含匹配，请从 data 中选择 id 完全等于 `doubao-seed-audio-1.0` 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。
-
-### `dreamina-seedance-2.5-filter-off`
-
-异步视频
-
-[鉴权](basics.md) · [错误与安全重试](errors.md)
-
-需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按[示例约定](basics.md#地址与示例约定)设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。
-
-#### 接口
-
-`POST /api/v3/contents/generations/tasks`
-
-`GET /api/v3/contents/generations/tasks/{taskId}`
-
-创建为异步操作。当前模型渠道不支持取消任务；调用 DELETE 会返回 422 video_cancel_unsupported。
-
-
-#### 请求参数
-
-| 参数 | 必填 | 类型与说明 |
-|---|---|---|
-| `model` | 是 | 固定填写 `dreamina-seedance-2.5-filter-off`，最长 128 个字符 |
-| `content` | 是 | 内容数组，包含文本及模型支持的参考素材 |
-| `duration` | 否 | 4～30 秒；支持 -1 智能时长 |
-| `resolution` | 否 | 480p、720p、1080p |
-| `ratio` | 否 | 画幅比例，例如 16:9；不使用 aspect_ratio |
-| `generate_audio` | 否 | 按模型能力决定是否接受，示例中省略 |
-| `watermark` | 否 | 布尔值，按模型能力决定是否支持 |
-| `seed` | 否 | 随机种子；当前渠道接受，具体范围由服务端校验 |
-| `return_last_frame` | 否 | 布尔值；true 请求返回末帧，结果从 content.last_frame_url 读取 |
-| `service_tier` | 否 | 仅 default |
-| `execution_expires_after` | 否 | 3600～259200 的整数秒 |
-| `task_type` | 否 | t2v 或 i2v |
-
-#### 创建示例
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks" \
-  -H "Authorization: Bearer $API_KEY" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: customer-order-unique-id" \
-  -d '{
-  "model": "dreamina-seedance-2.5-filter-off",
-  "content": [
-    {
-      "type": "text",
-      "text": "晨光下的海面，镜头缓慢推进"
-    }
-  ],
-  "duration": 4,
-  "resolution": "480p",
-  "ratio": "16:9"
-}'
-```
-
-#### 模型与素材限制
-
-ratio 仅允许 16:9、4:3、1:1、3:4、9:16、21:9、adaptive；duration 必须为整数，不能与 frames 同时设置。execution_expires_after 为 3600～259200 的整数秒。其他可选参数见[视频参数](videos.md#参数与轮询注意事项)。
-
-图片最多 30 张，视频最多 10 个，音频最多 10 段。首末帧不能与全能参考混用；2.0 系列音频需搭配图片或视频。
-
-接受 seed 和 return_last_frame；不接受 camera_fixed、frames、draft、output_format 或 service_tier=flex，不开放取消、回调或联网工具。
-
-素材 ID 不能保证跨渠道复用，优先使用目标模型可访问的 HTTP(S) URL 或允许的 Data URL。
-
-#### 创建响应
-
-```json
-{
-  "id": "vid_example"
-}
-```
-
-#### 查询结果
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-必须使用创建任务的同一枚业务 Key，每 5～10 秒查询一次。queued / running 未完成，succeeded / failed / cancelled 为终态。
-
-#### 成功结果示例
-
-```json
-{
-  "id": "vid_example",
-  "model": "dreamina-seedance-2.5-filter-off",
-  "status": "succeeded",
-  "resolution": "480p",
-  "ratio": "16:9",
-  "duration": 4,
-  "content": {
-    "video_url": "https://provider.example.com/result.mp4"
-  }
-}
-```
-
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
-
-公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
-
-#### 查询模型价格
-
-```bash
-curl "$BASE_URL/v1/pricing?model=dreamina-seedance-2.5-filter-off" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-价格查询按名称包含匹配，请从 data 中选择 id 完全等于 `dreamina-seedance-2.5-filter-off` 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。
-
-### `dreamina-seedance-2.0-filter-off`
-
-异步视频
-
-[鉴权](basics.md) · [错误与安全重试](errors.md)
-
-需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按[示例约定](basics.md#地址与示例约定)设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。
-
-#### 接口
-
-`POST /api/v3/contents/generations/tasks`
-
-`GET /api/v3/contents/generations/tasks/{taskId}`
-
-创建为异步操作。当前模型渠道不支持取消任务；调用 DELETE 会返回 422 video_cancel_unsupported。
-
-
-#### 请求参数
-
-| 参数 | 必填 | 类型与说明 |
-|---|---|---|
-| `model` | 是 | 固定填写 `dreamina-seedance-2.0-filter-off`，最长 128 个字符 |
-| `content` | 是 | 内容数组，包含文本及模型支持的参考素材 |
-| `duration` | 否 | 4～15 秒；支持 -1 智能时长 |
-| `resolution` | 否 | 480p、720p、1080p、4k |
-| `ratio` | 否 | 画幅比例，例如 16:9；不使用 aspect_ratio |
-| `generate_audio` | 否 | 按模型能力决定是否接受，示例中省略 |
-| `watermark` | 否 | 布尔值，按模型能力决定是否支持 |
-| `seed` | 否 | 随机种子；当前渠道接受，具体范围由服务端校验 |
-| `return_last_frame` | 否 | 布尔值；true 请求返回末帧，结果从 content.last_frame_url 读取 |
-| `service_tier` | 否 | 仅 default |
-| `execution_expires_after` | 否 | 3600～259200 的整数秒 |
-| `task_type` | 否 | t2v 或 i2v |
-
-#### 创建示例
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks" \
-  -H "Authorization: Bearer $API_KEY" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: customer-order-unique-id" \
-  -d '{
-  "model": "dreamina-seedance-2.0-filter-off",
-  "content": [
-    {
-      "type": "text",
-      "text": "晨光下的海面，镜头缓慢推进"
-    }
-  ],
-  "duration": 4,
-  "resolution": "480p",
-  "ratio": "16:9"
-}'
-```
-
-#### 模型与素材限制
-
-ratio 仅允许 16:9、4:3、1:1、3:4、9:16、21:9、adaptive；duration 必须为整数，不能与 frames 同时设置。execution_expires_after 为 3600～259200 的整数秒。其他可选参数见[视频参数](videos.md#参数与轮询注意事项)。
-
-图片最多 9 张，视频最多 3 个，音频最多 3 段。首末帧不能与全能参考混用；2.0 系列音频需搭配图片或视频。
-
-接受 seed 和 return_last_frame；不接受 camera_fixed、frames、draft、output_format 或 service_tier=flex，不开放取消、回调或联网工具。
-
-素材 ID 不能保证跨渠道复用，优先使用目标模型可访问的 HTTP(S) URL 或允许的 Data URL。
-
-#### 创建响应
-
-```json
-{
-  "id": "vid_example"
-}
-```
-
-#### 查询结果
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-必须使用创建任务的同一枚业务 Key，每 5～10 秒查询一次。queued / running 未完成，succeeded / failed / cancelled 为终态。
-
-#### 成功结果示例
-
-```json
-{
-  "id": "vid_example",
-  "model": "dreamina-seedance-2.0-filter-off",
-  "status": "succeeded",
-  "resolution": "480p",
-  "ratio": "16:9",
-  "duration": 4,
-  "content": {
-    "video_url": "https://provider.example.com/result.mp4"
-  }
-}
-```
-
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
-
-公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
-
-#### 查询模型价格
-
-```bash
-curl "$BASE_URL/v1/pricing?model=dreamina-seedance-2.0-filter-off" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-价格查询按名称包含匹配，请从 data 中选择 id 完全等于 `dreamina-seedance-2.0-filter-off` 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。
-
-### `dreamina-seedance-2.0-fast-filter-off`
-
-异步视频
-
-[鉴权](basics.md) · [错误与安全重试](errors.md)
-
-需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按[示例约定](basics.md#地址与示例约定)设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。
-
-#### 接口
-
-`POST /api/v3/contents/generations/tasks`
-
-`GET /api/v3/contents/generations/tasks/{taskId}`
-
-创建为异步操作。当前模型渠道不支持取消任务；调用 DELETE 会返回 422 video_cancel_unsupported。
-
-
-#### 请求参数
-
-| 参数 | 必填 | 类型与说明 |
-|---|---|---|
-| `model` | 是 | 固定填写 `dreamina-seedance-2.0-fast-filter-off`，最长 128 个字符 |
-| `content` | 是 | 内容数组，包含文本及模型支持的参考素材 |
-| `duration` | 否 | 4～15 秒；支持 -1 智能时长 |
-| `resolution` | 否 | 480p、720p |
-| `ratio` | 否 | 画幅比例，例如 16:9；不使用 aspect_ratio |
-| `generate_audio` | 否 | 按模型能力决定是否接受，示例中省略 |
-| `watermark` | 否 | 布尔值，按模型能力决定是否支持 |
-| `seed` | 否 | 随机种子；当前渠道接受，具体范围由服务端校验 |
-| `return_last_frame` | 否 | 布尔值；true 请求返回末帧，结果从 content.last_frame_url 读取 |
-| `service_tier` | 否 | 仅 default |
-| `execution_expires_after` | 否 | 3600～259200 的整数秒 |
-| `task_type` | 否 | t2v 或 i2v |
-
-#### 创建示例
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks" \
-  -H "Authorization: Bearer $API_KEY" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: customer-order-unique-id" \
-  -d '{
-  "model": "dreamina-seedance-2.0-fast-filter-off",
-  "content": [
-    {
-      "type": "text",
-      "text": "晨光下的海面，镜头缓慢推进"
-    }
-  ],
-  "duration": 4,
-  "resolution": "480p",
-  "ratio": "16:9"
-}'
-```
-
-#### 模型与素材限制
-
-ratio 仅允许 16:9、4:3、1:1、3:4、9:16、21:9、adaptive；duration 必须为整数，不能与 frames 同时设置。execution_expires_after 为 3600～259200 的整数秒。其他可选参数见[视频参数](videos.md#参数与轮询注意事项)。
-
-图片最多 9 张，视频最多 3 个，音频最多 3 段。首末帧不能与全能参考混用；2.0 系列音频需搭配图片或视频。
-
-接受 seed 和 return_last_frame；不接受 camera_fixed、frames、draft、output_format 或 service_tier=flex，不开放取消、回调或联网工具。
-
-素材 ID 不能保证跨渠道复用，优先使用目标模型可访问的 HTTP(S) URL 或允许的 Data URL。
-
-#### 创建响应
-
-```json
-{
-  "id": "vid_example"
-}
-```
-
-#### 查询结果
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-必须使用创建任务的同一枚业务 Key，每 5～10 秒查询一次。queued / running 未完成，succeeded / failed / cancelled 为终态。
-
-#### 成功结果示例
-
-```json
-{
-  "id": "vid_example",
-  "model": "dreamina-seedance-2.0-fast-filter-off",
-  "status": "succeeded",
-  "resolution": "480p",
-  "ratio": "16:9",
-  "duration": 4,
-  "content": {
-    "video_url": "https://provider.example.com/result.mp4"
-  }
-}
-```
-
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
-
-公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
-
-#### 查询模型价格
-
-```bash
-curl "$BASE_URL/v1/pricing?model=dreamina-seedance-2.0-fast-filter-off" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-价格查询按名称包含匹配，请从 data 中选择 id 完全等于 `dreamina-seedance-2.0-fast-filter-off` 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。
-
-### `dreamina-seedance-2.0-mini-filter-off`
-
-异步视频
-
-[鉴权](basics.md) · [错误与安全重试](errors.md)
-
-需要该模型请联系管理员为项目开通。以下示例会产生真实用量；当前是否可用及能力以 /v1/models 为准。先按[示例约定](basics.md#地址与示例约定)设置 BASE_URL 和 API_KEY。示例幂等键须替换为本次操作的唯一业务 ID，断线恢复时保持原值；媒体 URL 和任务 ID 须替换为自己的真实值。
-
-#### 接口
-
-`POST /api/v3/contents/generations/tasks`
-
-`GET /api/v3/contents/generations/tasks/{taskId}`
-
-创建为异步操作。当前模型渠道不支持取消任务；调用 DELETE 会返回 422 video_cancel_unsupported。
-
-
-#### 请求参数
-
-| 参数 | 必填 | 类型与说明 |
-|---|---|---|
-| `model` | 是 | 固定填写 `dreamina-seedance-2.0-mini-filter-off`，最长 128 个字符 |
-| `content` | 是 | 内容数组，包含文本及模型支持的参考素材 |
-| `duration` | 否 | 4～15 秒；支持 -1 智能时长 |
-| `resolution` | 否 | 480p、720p |
-| `ratio` | 否 | 画幅比例，例如 16:9；不使用 aspect_ratio |
-| `generate_audio` | 否 | 按模型能力决定是否接受，示例中省略 |
-| `watermark` | 否 | 布尔值，按模型能力决定是否支持 |
-| `seed` | 否 | 随机种子；当前渠道接受，具体范围由服务端校验 |
-| `return_last_frame` | 否 | 布尔值；true 请求返回末帧，结果从 content.last_frame_url 读取 |
-| `service_tier` | 否 | 仅 default |
-| `execution_expires_after` | 否 | 3600～259200 的整数秒 |
-| `task_type` | 否 | t2v 或 i2v |
-
-#### 创建示例
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks" \
-  -H "Authorization: Bearer $API_KEY" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: customer-order-unique-id" \
-  -d '{
-  "model": "dreamina-seedance-2.0-mini-filter-off",
-  "content": [
-    {
-      "type": "text",
-      "text": "晨光下的海面，镜头缓慢推进"
-    }
-  ],
-  "duration": 4,
-  "resolution": "480p",
-  "ratio": "16:9"
-}'
-```
-
-#### 模型与素材限制
-
-ratio 仅允许 16:9、4:3、1:1、3:4、9:16、21:9、adaptive；duration 必须为整数，不能与 frames 同时设置。execution_expires_after 为 3600～259200 的整数秒。其他可选参数见[视频参数](videos.md#参数与轮询注意事项)。
-
-图片最多 9 张，视频最多 3 个，音频最多 3 段。首末帧不能与全能参考混用；2.0 系列音频需搭配图片或视频。
-
-接受 seed 和 return_last_frame；不接受 camera_fixed、frames、draft、output_format 或 service_tier=flex，不开放取消、回调或联网工具。
-
-素材 ID 不能保证跨渠道复用，优先使用目标模型可访问的 HTTP(S) URL 或允许的 Data URL。
-
-#### 创建响应
-
-```json
-{
-  "id": "vid_example"
-}
-```
-
-#### 查询结果
-
-```bash
-curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-必须使用创建任务的同一枚业务 Key，每 5～10 秒查询一次。queued / running 未完成，succeeded / failed / cancelled 为终态。
-
-#### 成功结果示例
-
-```json
-{
-  "id": "vid_example",
-  "model": "dreamina-seedance-2.0-mini-filter-off",
-  "status": "succeeded",
-  "resolution": "480p",
-  "ratio": "16:9",
-  "duration": 4,
-  "content": {
-    "video_url": "https://provider.example.com/result.mp4"
-  }
-}
-```
-
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
-
-公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
-
-#### 查询模型价格
-
-```bash
-curl "$BASE_URL/v1/pricing?model=dreamina-seedance-2.0-mini-filter-off" \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-价格查询按名称包含匹配，请从 data 中选择 id 完全等于 `dreamina-seedance-2.0-mini-filter-off` 的项目。金额为人民币十进制字符串，未配置价格和未知用量不代表免费。
 
 ## DeepSeek
 
@@ -5556,7 +4700,7 @@ curl "$BASE_URL/v1/images/generations" \
 
 size 可选 auto、1024x1024、1536x1024、1024x1536、2048x2048、2048x1152、3840x2160、2160x3840。不能使用 1K/2K 简写。
 
-不接受 image、watermark、style、seed、tools、moderation 等其他渠道字段。原生返回 Base64，响应中的 usage 保留实际细分 Token，不按固定张价推算。
+不接受 image、watermark、style、seed、tools、moderation 等其他渠道字段。原生返回 Base64，usage 使用平台本地计量，不依赖供应商 Token 细分。
 
 #### 返回结果
 
@@ -5572,7 +4716,7 @@ size 可选 auto、1024x1024、1536x1024、1024x1536、2048x2048、2048x1152、3
 }
 ```
 
-结果 URL 可能过期，请及时下载。usage 仅包含真实返回值；未返回用量不代表免费。
+URL 输出直接使用供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；usage 由平台本地规则生成，不直接透传供应商 usage。
 
 完整可选字段见[图片参数速查](images.md#请求字段速查)。断线后使用同一 Key、同一幂等键及原始请求恢复，不要换键重发。
 
@@ -5637,7 +4781,7 @@ size 可选 auto、1024x1024、1536x1024、1024x1536、2048x2048、2048x1152、3
 
 自定义尺寸边长≤3840，均为16的倍数，宽高比≤3:1，总像素655360～8294400。background 为 auto/opaque/transparent；output_format 为 png/jpeg/webp；仅 JPEG/WebP 可设置整数 output_compression=0..100。
 
-不接受 image、watermark、style、seed、tools、moderation 等其他渠道字段。原生返回 Base64，响应中的 usage 保留实际细分 Token，不按固定张价推算。
+不接受 image、watermark、style、seed、tools、moderation 等其他渠道字段。原生返回 Base64，usage 使用平台本地计量，不依赖供应商 Token 细分。
 
 #### 返回结果
 
@@ -5653,7 +4797,7 @@ size 可选 auto、1024x1024、1536x1024、1024x1536、2048x2048、2048x1152、3
 }
 ```
 
-结果 URL 可能过期，请及时下载。usage 仅包含真实返回值；未返回用量不代表免费。
+URL 输出直接使用供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；usage 由平台本地规则生成，不直接透传供应商 usage。
 
 完整可选字段见[图片参数速查](images.md#请求字段速查)。断线后使用同一 Key、同一幂等键及原始请求恢复，不要换键重发。
 
@@ -5718,7 +4862,7 @@ size 可选 auto、1024x1024、1536x1024、1024x1536、2048x2048、2048x1152、3
 
 自定义尺寸边长≤3840，均为16的倍数，宽高比≤3:1，总像素655360～8294400。background 为 auto/opaque/transparent；output_format 为 png/jpeg/webp；仅 JPEG/WebP 可设置整数 output_compression=0..100。
 
-不接受 image、watermark、style、seed、tools、moderation 等其他渠道字段。原生返回 Base64，响应中的 usage 保留实际细分 Token，不按固定张价推算。
+不接受 image、watermark、style、seed、tools、moderation 等其他渠道字段。原生返回 Base64，usage 使用平台本地计量，不依赖供应商 Token 细分。
 
 #### 返回结果
 
@@ -5734,7 +4878,7 @@ size 可选 auto、1024x1024、1536x1024、1024x1536、2048x2048、2048x1152、3
 }
 ```
 
-结果 URL 可能过期，请及时下载。usage 仅包含真实返回值；未返回用量不代表免费。
+URL 输出直接使用供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；usage 由平台本地规则生成，不直接透传供应商 usage。
 
 完整可选字段见[图片参数速查](images.md#请求字段速查)。断线后使用同一 Key、同一幂等键及原始请求恢复，不要换键重发。
 
@@ -5825,13 +4969,17 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" -H "Authorization: B
   "model": "vega-1.0-lite",
   "status": "succeeded",
   "content": {
-    "video_url": "https://provider.example.com/result.mp4",
-    "last_frame_url": "https://provider.example.com/last-frame.jpg"
+    "video_url": "https://media.example.com/generated/video.mp4",
+    "last_frame_url": "https://media.example.com/generated/frame.png"
+  },
+  "usage": {
+    "input_tokens": 12,
+    "output_video_seconds": 5
   }
 }
 ```
 
-TokenHub查询文档未定义可计费视频秒数；本站不按请求时长估算，视频销售用量保持待核算。结果URL有效期为12小时，请及时下载转存；本站不另存TOS。
+视频输出时长由平台本地读取成功媒体后测量；无法安全读取时任务仍成功，但 usage 标为 pending 并待核算。客户收到供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；媒体不会自动保存到 TOS。
 
 #### 查询模型价格
 
@@ -5906,7 +5054,7 @@ curl "$BASE_URL/v1/images/tasks/$TASK_ID" \
     "task_id": "img_xxx",
     "data": [
       {
-        "url": "https://provider.example.com/result.png"
+        "url": "https://media.example.com/generated/image.png"
       }
     ]
   }
@@ -5935,7 +5083,7 @@ curl "$BASE_URL/v1/images/generations" \
 
 不接受Data URL。参考图格式和大小由TokenHub校验；像素预设会转换为宽x高，实际尺寸以返回结果为准。
 
-输出按真实返回张数计量。TokenHub图片URL有效期为12小时，请及时下载转存。本站保留已配置的客户销售价；TokenHub供应商成本不沿用云点播价格。
+输出张数按平台本地规则计量。客户收到供应商 HTTPS 图片地址；域名和签名参数可能可见，有效期由供应商决定。本站保留已配置的客户销售价；TokenHub供应商成本不沿用云点播价格。
 
 完整流程见[Vega生图与理解](vega-image-vl.md)。
 
@@ -6012,7 +5160,7 @@ curl "$BASE_URL/v1/images/tasks/$TASK_ID" \
     "task_id": "img_xxx",
     "data": [
       {
-        "url": "https://provider.example.com/result.png"
+        "url": "https://media.example.com/generated/image.png"
       }
     ]
   }
@@ -6041,7 +5189,7 @@ curl "$BASE_URL/v1/images/generations" \
 
 不接受Data URL。参考图格式和大小由TokenHub校验；像素预设会转换为宽x高，实际尺寸以返回结果为准。
 
-输出按真实返回张数计量。TokenHub图片URL有效期为12小时，请及时下载转存。本站保留已配置的客户销售价；TokenHub供应商成本不沿用云点播价格。
+输出张数按平台本地规则计量。客户收到供应商 HTTPS 图片地址；域名和签名参数可能可见，有效期由供应商决定。本站保留已配置的客户销售价；TokenHub供应商成本不沿用云点播价格。
 
 完整流程见[Vega生图与理解](vega-image-vl.md)。
 
@@ -6118,7 +5266,7 @@ curl "$BASE_URL/v1/images/tasks/$TASK_ID" \
     "task_id": "img_xxx",
     "data": [
       {
-        "url": "https://provider.example.com/result.png"
+        "url": "https://media.example.com/generated/image.png"
       }
     ]
   }
@@ -6147,7 +5295,7 @@ curl "$BASE_URL/v1/images/generations" \
 
 不接受Data URL。参考图格式和大小由TokenHub校验；像素预设会转换为宽x高，实际尺寸以返回结果为准。
 
-输出按真实返回张数计量。TokenHub图片URL有效期为12小时，请及时下载转存。本站保留已配置的客户销售价；TokenHub供应商成本不沿用云点播价格。
+输出张数按平台本地规则计量。客户收到供应商 HTTPS 图片地址；域名和签名参数可能可见，有效期由供应商决定。本站保留已配置的客户销售价；TokenHub供应商成本不沿用云点播价格。
 
 完整流程见[Vega生图与理解](vega-image-vl.md)。
 
@@ -6244,12 +5392,15 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   "ratio": "16:9",
   "duration": 8,
   "content": {
-    "video_url": "https://provider.example.com/result.mp4"
+    "video_url": "https://media.example.com/generated/video.mp4"
+  },
+  "usage": {
+    "output_video_seconds": 5
   }
 }
 ```
 
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
+usage 由平台本地规则生成，并用于销售账单；计价指标和维度以 /v1/pricing 为准。媒体 URL 有效期由供应商决定，成功后请及时下载。无法安全测量的媒体会保留成功结果并待核算。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
 
@@ -6346,12 +5497,15 @@ curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   "ratio": "16:9",
   "duration": 6,
   "content": {
-    "video_url": "https://provider.example.com/result.mp4"
+    "video_url": "https://media.example.com/generated/video.mp4"
+  },
+  "usage": {
+    "output_video_seconds": 5
   }
 }
 ```
 
-若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
+usage 由平台本地规则生成，并用于销售账单；计价指标和维度以 /v1/pricing 为准。媒体 URL 有效期由供应商决定，成功后请及时下载。无法安全测量的媒体会保留成功结果并待核算。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。
 
 公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。
 

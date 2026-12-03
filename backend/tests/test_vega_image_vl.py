@@ -141,10 +141,10 @@ def test_tokenhub_image_result_maps_intermediate_failure_and_success_states():
     assert incomplete["status"] == "failed" and incomplete["error_code"] == "incomplete"
     success = vega_image.tokenhub_task_result({
         "status": "completed", "usage": {"total_tokens": 3},
-        "data": [{"url": "https://media.example/result.png"}],
+        "data": [{"url": "https://aigc-image.cos.myqcloud.com/result.png"}],
     })
     assert success["status"] == "succeeded" and success["input_count"] is None
-    assert success["data"] == [{"url": "https://media.example/result.png"}]
+    assert success["data"] == [{"url": "https://aigc-image.cos.myqcloud.com/result.png"}]
     for url in ("file:///tmp/result.png", "https://user:pass@media.example/result.png"):
         with pytest.raises(ApiError):
             vega_image.tokenhub_task_result({"status": "completed", "data": [{"url": url}]})
@@ -227,7 +227,7 @@ def test_tokenhub_image_task_create_query_success_and_idempotent_replay(tmp_path
                 return httpx.Response(200, json={"status": "in_progress", "request_id": "query-1"})
             return httpx.Response(200, json={
                 "status": "completed", "request_id": "query-2", "usage": {"total_tokens": 8},
-                "data": [{"url": "https://media.example/result.png"}],
+                    "data": [{"url": "https://aigc-image.cos.myqcloud.com/result.png"}],
             })
 
         relay.transport = httpx.MockTransport(respond)
@@ -250,13 +250,18 @@ def test_tokenhub_image_task_create_query_success_and_idempotent_replay(tmp_path
         assert "error" not in running.json()
         succeeded = client.get(f"/v1/images/tasks/{task_id}", headers=headers)
         assert succeeded.status_code == 200 and succeeded.json()["status"] == "succeeded"
-        assert succeeded.json()["result"]["data"] == [{"url": "https://media.example/result.png"}]
+        media_url = succeeded.json()["result"]["data"][0]["url"]
+        assert media_url.startswith("/v1/media/")
+        assert "media.example" not in media_url
+        assert succeeded.json()["result"]["usage"]["output_images"] == 1
+        assert succeeded.json()["result"]["usage"]["input_tokens"] != 8
         assert len(calls) == 3
         assert calls[1].url.path == f"/v1/wand/vega-images/tasks/image-task-123"
         assert calls[2].url.path == f"/v1/wand/vega-images/tasks/image-task-123"
 
         replay = client.post("/v1/images/tasks", headers=headers, json=payload)
         assert replay.status_code == 200 and replay.json()["status"] == "succeeded"
+        assert replay.json()["result"]["data"][0]["url"] == media_url
         assert len(calls) == 3
         conflict = client.post("/v1/images/tasks", headers=headers, json={**payload, "prompt": "different"})
         assert conflict.status_code == 409
@@ -287,11 +292,11 @@ def test_tokenhub_image_upstream_errors_never_echo_the_api_key(tmp_path):
             "Idempotency-Key": "image-error"}, json={"model": "vega-image-1.0-lite", "prompt": "lake"})
         assert response.status_code == 429
         assert "tokenhub-image-secret-key" not in response.text
-        assert response.json()["error"]["code"] == "tokenhub_request_failed"
+        assert response.json()["error"]["code"] == "model_rate_limited"
 
 
 @pytest.mark.parametrize(("status", "expected_status", "expected_code"), [
-    ("completed", 200, None), ("failed", 502, "provider_task_failed"), ("in_progress", 504, "image_task_pending"),
+    ("completed", 200, None), ("failed", 502, "image_generation_failed"), ("in_progress", 504, "image_task_pending"),
 ])
 def test_tokenhub_sync_image_generation_maps_success_failure_and_pending(tmp_path, status, expected_status, expected_code):
     with _configured_tokenhub_client(tmp_path, "sync_" + status, timeout=0.001) as (client, key, relay):
@@ -302,7 +307,7 @@ def test_tokenhub_sync_image_generation_maps_success_failure_and_pending(tmp_pat
             if request.method == "POST":
                 return httpx.Response(200, json={"task_id": "sync-image-task", "request_id": "create"})
             if status == "completed":
-                return httpx.Response(200, json={"status": status, "data": [{"url": "https://media.example/generated.png"}]})
+                    return httpx.Response(200, json={"status": status, "data": [{"url": "https://aigc-image.cos.myqcloud.com/generated.png"}]})
             if status == "failed":
                 return httpx.Response(200, json={"status": status, "error": {
                     "code": "provider_task_failed", "message": "blocked tokenhub-image-key-123456",
@@ -315,7 +320,9 @@ def test_tokenhub_sync_image_generation_maps_success_failure_and_pending(tmp_pat
         }, json={"model": "vega-image-1.0-lite", "prompt": "lake"})
         assert response.status_code == expected_status, response.text
         if expected_status == 200:
-            assert response.json()["data"] == [{"url": "https://media.example/generated.png"}]
+            media_url = response.json()["data"][0]["url"]
+            assert media_url.startswith("/v1/media/")
+            assert "media.example" not in media_url
         else:
             assert response.json()["error"]["code"] == expected_code
             if status == "failed":

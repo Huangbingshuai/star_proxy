@@ -30,7 +30,7 @@ curl "$BASE_URL/v1/chat/completions" \
   }'
 ```
 
-流式调用把 `stream` 设置为 `true`，响应类型为 `text/event-stream`。每个公开模型别名由服务端固定映射到一个真实上游模型，客户不能在请求中覆盖该 ID；中转层会把响应中的真实模型 ID 改回稳定别名。供应商没有返回 `usage` 时，系统不会伪造 Token 数。
+流式调用把 `stream` 设置为 `true`，响应类型为 `text/event-stream`。每个公开模型别名由服务端固定映射到一个真实上游模型，客户不能在请求中覆盖该 ID；中转层会把响应中的真实模型 ID 改回稳定别名。平台计量切换生效后，Token 用量由固定版本的本地规则计算，不依赖供应商是否返回 `usage`；无法计量时会标记待核算。
 
 流式示例（`-N` 用于关闭 curl 输出缓冲）：
 
@@ -46,7 +46,7 @@ curl -N "$BASE_URL/v1/chat/completions" \
   }'
 ```
 
-服务端逐段透传标准 SSE 数据，并以供应商的结束事件为准。客户端应逐行消费 `data:` 事件，不能等待整个响应完成后再一次性解析。只有在任何流式内容送达前且能确认上游未受理时，服务端才可能安全切换；开始输出后连接中断不会自动重放写请求。供应商没有返回最终 `usage` 时，用量字段保持未知。
+服务端逐段转发标准 SSE 数据，并以正常终止事件为准。客户端应逐行消费 `data:` 事件，不能等待整个响应完成后再一次性解析。只有在任何流式内容送达前且能确认上游未受理时，服务端才可能安全切换；开始输出后连接中断不会自动重放写请求。平台计量生效后，最终事件中的 `usage` 来自本地规则；断流或异常不会记为成功用量。
 
 Chat Completions 当前接受的顶层字段为：
 
@@ -139,7 +139,7 @@ curl "$BASE_URL/v1/chat/completions" \
 
 ## 读取结果
 
-非流式 Chat Completions 从 `choices[].message.content` 读取文本，Token 用量见供应商实际返回的 `usage`。Responses 从 `output` 中的消息及 `output_text` 内容项读取文本，不要按 Chat 的 `choices` 结构解析。
+非流式 Chat Completions 从 `choices[].message.content` 读取文本；Responses 从 `output` 中的消息及 `output_text` 内容项读取文本，不要按 Chat 的 `choices` 结构解析。平台计量生效后，两种协议分别返回稳定的本地 Token 用量字段，供应商用量细分仅作诊断。
 
 Chat 成功响应结构示例（内容和用量仅为示意）：
 

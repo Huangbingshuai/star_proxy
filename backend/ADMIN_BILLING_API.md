@@ -6,7 +6,7 @@
 
 本文档面向内部管理控制台及受信任的运维工具，描述项目计费、模型价目和月度账单接口。这里的接口使用管理员会话，不能使用 `vap_live_*` 业务 API Key 调用；客户查询已开通模型价格应使用公开的 `GET /v1/pricing`。
 
-模型销售价按模型、计量维度和账期统一维护，与接入渠道无关。`referenceRates` 和 `officialSource` 是渠道刊例参考；`migrationConflict` 为待确认的旧价候选，冲突确认前相关用量待核算。销售价修改需密码再认证及审计，历史确认账单不变。真实用量缺失时普通管理员可在草稿账单中补录已核实的数量和依据，接口及权限见 [项目模型渠道组](ADMIN_MODEL_CHANNELS.md)。
+模型销售价按模型、计量维度和账期统一维护，与接入渠道无关。`referenceRates` 和 `officialSource` 是渠道刊例参考；`migrationConflict` 为待确认的旧价候选，冲突确认前相关用量待核算。销售价修改需密码再认证及审计，历史确认账单不变。真实用量缺失时普通管理员可在草稿账单中补录已核实的数量和依据，接口及权限见 [项目模型渠道组](ADMIN_MODEL_CHANNELS.md)。平台计量切换前的旧记录继续按旧规则结算；切换账期及之后的成功请求改用平台本地计量，详情见下文“平台计量切换与新价目”。
 
 ## 1. 权限与鉴权
 
@@ -55,6 +55,8 @@ curl -c admin-cookies.txt "$BASE_URL/api/internal/auth/login" \
 
 ### 2.2 计价指标
 
+下表中的 `cached_input_tokens` 等旧维度仅用于平台计量切换前的历史价目和用量记录。新平台规则不拆分缓存输入 Token；不得将旧价目自动换算成新规则价格。
+
 | `metric` | 含义 | 单位 |
 |---|---|---|
 | `input_tokens` | 输入 Token | 每 100 万 Token |
@@ -65,9 +67,23 @@ curl -c admin-cookies.txt "$BASE_URL/api/internal/auth/login" \
 | `characters` | 文本字符 | 按规则中的 `unitSize` |
 | `audio_second` | 音频时长 | 按分钟或小时 |
 
-火山 Seedance 2.x 按上游返回的 `completion_tokens` 计费，价格维度区分分辨率和是否包含视频输入；其他按时长报价的视频供应商仍可使用 `video_second`。
+旧版火山 Seedance 2.x 价目按供应商 `completion_tokens` 记录，价格维度区分分辨率和是否包含视频输入；这只适用于平台计量切换前的历史用量。切换后的新销售维度以本地平台计量规则为准。
 
-### 2.3 错误响应
+### 2.3 平台计量切换与新价目
+
+切换后，客户响应中的 `usage` 与客户销售账单来自同一条 `platform_usage_measurements` 记录。该记录保存模型操作、平台测量指标、计量方法、`meterVersion`、可选的 `tokenizerVersion` 和成功渠道关联。供应商 usage/费用及旧 `inference_usage` Token 字段仅作历史兼容或内部诊断，不能覆盖平台指标或决定新规则金额。
+
+- 文本和 Embedding 使用本地固定 tokenizer 计数：输入、公开输出及总 Token；缓存 Token 不另行拆价。规则版本和完整模型/操作对应关系见[平台计量盘点](docs/platform-meter-inventory.md)。
+- 图片按输入/成功输出图片项数计量；视频按本地测得的输入/输出实际媒体秒数计量，并按模型规则区分必要的分辨率或输入类型；音频按操作计为输入/输出秒数或规范化字符数。
+- 媒体无法完成本地测量时保留成功结果，但相关账单进入待核算；缺失指标或销售价不表示免费，也不能以供应商费用或请求参数代替。
+- `GET /api/internal/billing/platform-rates/{modelAlias}?month=YYYY-MM` 查询平台价目草稿；`PUT` 到同一路径保存草稿。写入需要管理员会话、CSRF、当前密码和审计。草稿价目使用平台计量指标；`"0"` 是明确免费，未填写是未配置。
+- `GET /api/internal/billing/platform-rates/cutover?month=YYYY-MM` 检查指定账期的全部启用模型/操作是否具备计量规则和完整价目。
+- `POST /api/internal/billing/platform-rates/cutover` 只允许排期到下一个完整账期或更晚；成功排期后切点不可修改或删除。该账期价目会提升为销售价目。
+- `POST /api/internal/billing/platform-rates/operations/{modelAlias}/{operation}/pause` 和 `/resume` 只暂停或恢复指定模型操作，写入原因并审计。暂停用于切换后的局部回滚；不会删除记录、修改全局切点、把模型改走旧规则或重算已确认账单。
+
+切点按请求开始时刻所属的北京时间自然月判定；异步任务按任务创建时刻判定，即使任务在切点后才完成也沿用创建时锁定的计量策略。切点之前的请求和任务继续使用旧账期规则，切点之后使用平台测量指标和对应有效价目。待核算记录保留原始请求/任务关联，不会因切换而重释；已确认或已支付账单保持冻结。
+
+### 2.4 错误响应
 
 业务错误统一返回：
 

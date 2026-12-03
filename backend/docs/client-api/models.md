@@ -9,7 +9,9 @@ curl "$BASE_URL/v1/models" \
   -H "Authorization: Bearer $API_KEY"
 ```
 
-只返回当前项目已启用且至少有一个可用兼容渠道的模型。响应中的 `manufacturer` 表示模型厂商，`provider` 表示模型目录默认接入类型，`providers` 列出当前可用渠道类型；`capabilities` 反映这些渠道的共同能力。同一项目的有效业务 Key 共享模型授权；任务访问仍按创建任务的 Key 隔离。请求中的 `model` 必须原样使用返回的 `id`，不能拼接版本号或真实上游模型 ID。
+只返回当前项目已启用且至少有一个可用兼容渠道的模型。`manufacturer` 表示模型品牌，`capabilities` 表示平台对外开放的能力；目录不返回渠道或供应商信息。同一项目的有效业务 Key 共享模型授权；任务访问仍按创建任务的 Key 隔离。请求中的 `model` 必须原样使用返回的 `id`，不能拼接版本号或真实上游模型 ID。
+
+ModelTop 渠道当前只接入 `gpt-image-2`、`gpt-image-2.5-flare` 和 `gpt-image-2.5-sunburst` 三款图片模型；Seedance 视频型号不再通过 ModelTop 路由。
 
 响应示例：
 
@@ -23,8 +25,6 @@ curl "$BASE_URL/v1/models" \
       "created": 0,
       "owned_by": "richbest",
       "manufacturer": "bytedance",
-      "provider": "volcengine_ark",
-      "providers": ["volcengine_ark"],
       "display_name": "Doubao Seed 2.0 Lite",
       "modality": "text",
       "capabilities": {
@@ -86,13 +86,9 @@ curl "$BASE_URL/v1/models" \
 | `minimax-h3` | 异步视频 | `POST /api/v3/contents/generations/tasks` | `GET /api/v3/contents/generations/tasks/{taskId}` | [查看接口](model-reference.md#minimax-h3) |
 | `gpt-image-2.5-flare` | 文生图；最多 10 张 | `POST /v1/images/generations` | 同步 JSON，优先读取 `data[].b64_json` | [查看接口](model-reference.md#gpt-image-25-flare) |
 | `gpt-image-2.5-sunburst` | 文生图；最多 10 张 | `POST /v1/images/generations` | 同步 JSON，优先读取 `data[].b64_json` | [查看接口](model-reference.md#gpt-image-25-sunburst) |
-| `dreamina-seedance-2.5-filter-off` | 异步视频 | `POST /api/v3/contents/generations/tasks` | `GET /api/v3/contents/generations/tasks/{taskId}` | [查看接口](model-reference.md#dreamina-seedance-25-filter-off) |
-| `dreamina-seedance-2.0-filter-off` | 异步视频 | `POST /api/v3/contents/generations/tasks` | `GET /api/v3/contents/generations/tasks/{taskId}` | [查看接口](model-reference.md#dreamina-seedance-20-filter-off) |
-| `dreamina-seedance-2.0-fast-filter-off` | 异步视频 | `POST /api/v3/contents/generations/tasks` | `GET /api/v3/contents/generations/tasks/{taskId}` | [查看接口](model-reference.md#dreamina-seedance-20-fast-filter-off) |
-| `dreamina-seedance-2.0-mini-filter-off` | 异步视频 | `POST /api/v3/contents/generations/tasks` | `GET /api/v3/contents/generations/tasks/{taskId}` | [查看接口](model-reference.md#dreamina-seedance-20-mini-filter-off) |
 创建和查询视频任务必须使用同一枚业务 API Key；支持取消的供应商同样要求使用创建任务时的业务 Key。
 
-模型是否已经对当前项目开放，以 `/v1/models` 的实时返回结果为准。请求未开通的模型会返回 `403 model_not_allowed`，请联系管理员确认项目授权和供应商渠道状态。
+模型是否已经对当前项目开放，以 `/v1/models` 的实时返回结果为准。请求未开通的模型会返回 `403 model_not_allowed`，请联系管理员确认项目授权和模型可用状态。
 
 | `vega-1.0-lite` | Vega多模态异步视频 | `POST /api/v3/contents/generations/tasks` | `GET /api/v3/contents/generations/tasks/{taskId}` | [查看接口](model-reference.md#vega-10-lite) |
 | `vega-image-1.0-lite` | 文生图、参考图生图；最多3张参考图 | `POST /v1/images/tasks` / `POST /v1/images/generations` | 异步查询或同步JSON，临时URL | [查看接口](model-reference.md#vega-image-10-lite) |
@@ -101,7 +97,23 @@ curl "$BASE_URL/v1/models" \
 
 每个“查看接口”包含该模型的请求、参数、示例与结果；无需先猜测应使用哪类接口。
 
-左侧按模型厂商分组，再选择标注接入类型的模型文档。同名模型的渠道版本可能有不同参数、结果格式和取消能力；请根据 `/v1/models` 返回的 `providers` 和 `capabilities` 判断当前可用接口。销售单价按模型统一设置，项目折扣另行应用。项目模型可配置多个渠道和权重；每个请求只在能力兼容且健康可用的渠道中按相对权重随机选择。确定上游尚未受理的连接故障时，服务端会在同一请求内尝试其他渠道；可能已受理或结果未知时不会重试。
+模型按公开别名提供统一接口。平台会在内部选择能力兼容且可用的执行资源；请求、响应字段、用量规则和销售单价都以公开别名为准，不需要也不能指定渠道。参数不受支持时会返回稳定的平台错误，不会要求客户端因内部路由变化而改写调用。
+
+## 平台用量与计量规则
+
+每个公开模型操作都有固定的平台计量规则版本。平台切换生效前，已存在的账期仍按原规则结算；切换后，客户响应中的 `usage` 和销售账单使用同一份平台计量记录。供应商 usage 与供应商价格只用于后台诊断，不会改变客户用量或销售金额。管理员须先为新计量单位配置价目；缺少规则或有效价目时，该操作不会出现在客户模型目录中，也不能路由。
+
+| 规则版本 | 操作 | 平台计量单位 |
+|---|---|---|
+| `text-v2` | Chat、Responses | 输入与公开输出 Token；支持图片输入的模型另计有效图片项 |
+| `embedding-v1` | Embeddings | 输入 Token；多模态操作另计图片项及输入视频秒数 |
+| `image-v1` | 同步/异步图片 | 成功输出图片数及有效输入图片数；公开提示文本使用平台 Token 规则 |
+| `video-v1` | 视频任务 | 本地测得的输入/输出媒体秒数及有效图片项；文本提示按平台 Token 规则 |
+| `tts-v1` | 语音合成 | 规范化输入字符数 |
+| `asr-v1` | 录音识别 | 本地测得的输入音频秒数 |
+| `audio-v1` | 音频生成 | 本地测得的输出音频秒数及公开文本输入 Token |
+
+每个模型别名、公开操作、usage 字段、销售维度和规则版本的完整对照见[平台用量与计量规则](../platform-meter-inventory.md)。
 
 ## 查询模型价格
 
@@ -134,19 +146,11 @@ curl "$BASE_URL/v1/pricing?model=glm-5.2" \
       "id": "glm-5.2",
       "object": "model_price",
       "display_name": "GLM 5.2",
-      "provider": "volcengine_ark",
       "modality": "text",
       "currency": "CNY",
       "tax_inclusive": false,
       "configured": true,
       "prices": [
-        {
-          "metric": "cached_input_tokens",
-          "dimension": null,
-          "unit_size": 1000000,
-          "list_price_yuan": "2.000000",
-          "effective_price_yuan": "1.600000"
-        },
         {
           "metric": "input_tokens",
           "dimension": null,
@@ -184,10 +188,9 @@ curl "$BASE_URL/v1/pricing?model=glm-5.2" \
 |---|---|---|
 | `id` | string | 请求模型接口时使用的公开模型名称 |
 | `display_name` | string | 用于界面展示的模型名称 |
-| `provider` | string | 模型目录默认接入类型标识；可用渠道见 `providers` |
 | `modality` | string | `text`、`image`、`video`、`embedding` 或 `audio` |
 | `configured` | boolean | 是否已有可用价格；为 `false` 时 `prices` 为空且不代表免费 |
-| `prices[].metric` | string | 计价指标，例如输入、缓存输入、输出、图片、视频时长、字符或音频时长 |
+| `prices[].metric` | string | 生效价目的平台计量指标，例如输入/输出 Token、图片张数、视频/音频秒数或字符数 |
 | `prices[].dimension` | string/null | 上下文档位、图片规格、分辨率和是否包含视频输入等计价维度 |
 | `prices[].unit_size` | integer | 对应单价所覆盖的计量单位数量，例如 `1000000` 表示每百万 Token |
 | `prices[].list_price_yuan` | string | 平台公开税前单价，使用十进制字符串返回 |
@@ -204,31 +207,29 @@ curl "$BASE_URL/v1/pricing?model=glm-5.2" \
 | `422` | `model` 参数为空或长度超过限制 |
 | `503` | 模型中转功能当前未启用 |
 
-## 海外模型计价维度
+## 平台计量与价目生效
 
 `list_price_yuan` 是平台为模型设置的人民币销售单价，`effective_price_yuan` 为应用项目折扣后的单价；官方公示价及汇率只供管理员参考。下表列出可能的计价维度，最终以实际销售价目为准。
 
 | 模型 | `metric` | `unit_size` | `dimension` | 含义 |
 |---|---|---|---|---|
-| `dreamina-seedance-*` | `output_tokens` | `1000000` | `480p:no_video`、`480p:video`、`720p:*`、`1080p:*` | 每百万输出 Token；`no_video` 表示请求中不含视频参考输入，`video` 表示含视频参考输入 |
-| `dola-seedream-5.0-pro` | `image` | `1` | `output:le2610000` | 单张生成结果，输出图不超过 261 万像素 | [查看接口](model-reference.md#dola-seedream-50-pro) |
-| `dola-seedream-5.0-pro` | `image` | `1` | `output:gt2610000` | 单张生成结果，输出图超过 261 万像素 | [查看接口](model-reference.md#dola-seedream-50-pro) |
-| `dola-seedream-5.0-pro` | `image` | `1` | `input:after_first` | 输入参考图的第一张之后的每张图片 | [查看接口](model-reference.md#dola-seedream-50-pro) |
-| `dola-seedream-5.0-flash`、`dola-seedream-5.0-lite` | `image` | `1` | 空值 | 每张成功输出图片 |
+| 文本模型 | `input_tokens`、`output_tokens` | `1000000` | 空值 | 本地固定版本 tokenizer 对规范化输入和公开输出计数 |
+| 图片模型 | `image` | `1` | `input`、`output` | 按实际输入图片项数与成功输出图片数计量 |
+| 视频模型 | `video_second` | `1` | `input`、`output:<resolution>[:video]` | 输入素材和成功输出媒体的本地实测秒数；支持相应模型维度时按分辨率/视频输入区分 |
+| 向量模型 | `input_tokens` | `1000000` | 空值 | 按固定版本 tokenizer 统计输入文本 |
+| 语音模型 | `characters` 或 `audio_second` | `10000` 字符或 `1` 秒 | `input`、`output` | TTS 按请求文本字符数；识别和音频生成按实际媒体时长 |
 
-如果销售规则按输出 Token 计价，则使用上游返回的真实输出 Token；任务查询响应里的 `usage.completion_tokens` 可用于核对：
+公开价格使用平台定义的计量单位。视频输出按平台安全读取并测得的实际时长计量；本地无法测量时任务仍保留成功结果，但用量进入待核算，不会用请求时长或供应商 Token 数替代：
 
 ```json
-{"model": "dreamina-seedance-2.0-mini", "usage": {"completion_tokens": 40594, "total_tokens": 40594}}
+{"model": "dreamina-seedance-2.0-mini", "usage": {"output_video_seconds": 4.125}}
 ```
 
-上例为 4 秒 480p 文生视频。若 `/v1/pricing` 返回该分辨率维度的 `list_price_yuan` 为 `23.467588`，则原价金额约 `40594 × 23.467588 ÷ 1000000 = 0.952643` 元。同一段视频换成 720p、1080p 或加入视频参考输入时，上游 Token 数和适用维度都会变化，请以实际返回的 `usage` 和对应维度单价为准，不要用时长做最终金额。
+`output_video_seconds` 对应 `/v1/pricing` 中 `video_second` 的视频输出时长价目。若单价按秒配置，则 4.125 秒的原价金额为 `4.125 × list_price_yuan`；项目折扣会在有效价中体现。视频输入时长（如适用）使用独立的输入维度计价。当前账期在平台计量切换生效前仍按原账期规则展示；生效后客户响应、用量记录和销售账单统一使用上述平台单位。历史已确认账单不会重算。
 
-Pro 图片落在哪一档由输出图的实际像素决定，`1K`、`1.5K` 档通常不超过 261 万像素，`2K` 及以上可能超过；两条价位都会出现在 `/v1/pricing` 中，最终以实际结算金额为准。平台不对海外模型单独提供优惠券或包月口径，项目价格系数（`discount_bps`）对全部模型统一生效，`/v1/pricing` 与月度账单使用同一份价目。
+客户销售价由平台按模型和账期独立设置，不沿用渠道成本、缓存 Token 口径或供应商价格。项目价格系数（`discount_bps`）对全部模型统一生效，`/v1/pricing` 与月度账单使用同一份生效价目。
 
-## ModelTop 计价维度
-
-ModelTop 渠道的 GPT 生图按文本输入、图片输入、图片输出及缓存 Token 细分计价；视频按输出 Token、分辨率及是否包含视频参考输入计价。具体人民币单价以 `/v1/pricing` 为准。
+供应商用量明细和供应商费用不会作为客户销售账单依据。具体人民币单价以 `/v1/pricing` 为准。
 
 缺失销售价格或缺失的真实细分用量进入待核算，不默认免费。客户价格接口返回人民币销售单价；渠道变化不会自动改变模型单价。
 

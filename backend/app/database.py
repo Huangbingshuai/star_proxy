@@ -8,7 +8,7 @@ from typing import Any, Iterator
 
 from .token_usage import COMPLETE_TOKENS_SQL, KNOWN_TOKENS_SQL
 
-from .modeltop import MODELTOP_MODEL_CATALOG, MODELTOP_RATES, MODELTOP_RATE_VERSION, MODELTOP_RATE_EFFECTIVE_MONTH
+from .modeltop import MODELTOP_MODEL_CATALOG, MODELTOP_RATES, MODELTOP_RATE_VERSION, MODELTOP_RATE_EFFECTIVE_MONTH, MODELTOP_RETIRED_VIDEO_ALIASES
 from .vega import VEGA_MODEL_CATALOG, VEGA_RATES, VEGA_VERSION
 from .vega_image import MODEL_CATALOG as VEGA_IMAGE_CATALOG, RATES as VEGA_IMAGE_RATES
 from .vega_vl import MODEL_CATALOG as VEGA_VL_CATALOG, RATES as VEGA_VL_RATES
@@ -123,6 +123,12 @@ BUILTIN_DISABLED_MODEL_ALIASES = frozenset({
     "wand-vega-vl-1.0-lite",
     "wand-vega-vl-1.0-flash",
     "wand-vega-vl-1.0-pro",
+    # Legacy ModelTop video-only filter-off aliases are retained for history,
+    # but are no longer advertised or routable.
+    "dreamina-seedance-2.5-filter-off",
+    "dreamina-seedance-2.0-filter-off",
+    "dreamina-seedance-2.0-fast-filter-off",
+    "dreamina-seedance-2.0-mini-filter-off",
 })
 
 
@@ -518,6 +524,7 @@ CREATE TABLE IF NOT EXISTS project_model_bindings (
     project_name TEXT NOT NULL,
     model_alias TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
+    routing_mode TEXT NOT NULL DEFAULT 'manual' CHECK(routing_mode IN ('manual','automatic')),
     updated_by TEXT,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     version INTEGER NOT NULL DEFAULT 1,
@@ -613,6 +620,7 @@ CREATE TABLE IF NOT EXISTS inference_usage (
     video_height INTEGER,
     input_characters INTEGER,
     audio_seconds REAL,
+    meter_policy_started_at INTEGER,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     settled_at TEXT,
     FOREIGN KEY(task_id) REFERENCES inference_tasks(id) ON DELETE SET NULL,
@@ -620,6 +628,73 @@ CREATE TABLE IF NOT EXISTS inference_usage (
     FOREIGN KEY(project_name) REFERENCES projects(name) ON DELETE RESTRICT,
     FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT,
     FOREIGN KEY(channel_id) REFERENCES provider_channels(id) ON DELETE RESTRICT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_inference_usage_identity
+    ON inference_usage(id, model_alias, channel_id);
+CREATE TABLE IF NOT EXISTS platform_usage_measurements (
+    usage_id TEXT PRIMARY KEY,
+    model_alias TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('complete','pending')),
+    metrics_json TEXT NOT NULL,
+    meter_version TEXT NOT NULL,
+    tokenizer_version TEXT,
+    measurement_method TEXT NOT NULL,
+    pending_reason TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK((status='complete' AND pending_reason IS NULL) OR (status='pending' AND pending_reason IS NOT NULL)),
+    FOREIGN KEY(usage_id, model_alias, channel_id)
+        REFERENCES inference_usage(id, model_alias, channel_id) ON UPDATE CASCADE ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS platform_media_resources (
+    owner_id TEXT NOT NULL,
+    media_kind TEXT NOT NULL CHECK(media_kind IN ('image','video','audio')),
+    position INTEGER NOT NULL CHECK(position >= 0),
+    api_key_id TEXT NOT NULL,
+    project_name TEXT NOT NULL,
+    model_alias TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
+    source_url_ciphertext TEXT NOT NULL,
+    public_token_hash TEXT NOT NULL UNIQUE,
+    public_token_ciphertext TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(owner_id,media_kind,position)
+);
+CREATE INDEX IF NOT EXISTS idx_platform_media_resources_expiry
+    ON platform_media_resources(expires_at);
+CREATE TABLE IF NOT EXISTS platform_meter_cutovers (
+    id INTEGER PRIMARY KEY DEFAULT 1 CHECK(id=1),
+    effective_month TEXT NOT NULL CHECK(length(effective_month)=7 AND effective_month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]' AND substr(effective_month,1,4) >= '1970' AND substr(effective_month,6,2) BETWEEN '01' AND '12'),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TRIGGER IF NOT EXISTS platform_meter_cutover_no_update BEFORE UPDATE ON platform_meter_cutovers
+BEGIN SELECT RAISE(ABORT, 'platform meter cutover is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS platform_meter_cutover_no_delete BEFORE DELETE ON platform_meter_cutovers
+BEGIN SELECT RAISE(ABORT, 'platform meter cutover is immutable'); END;
+CREATE TABLE IF NOT EXISTS platform_meter_operation_controls (
+    model_alias TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('active','paused')),
+    reason TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(model_alias,operation),
+    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS platform_sales_rate_drafts (
+    model_alias TEXT NOT NULL,
+    effective_month TEXT NOT NULL,
+    metric TEXT NOT NULL,
+    dimension TEXT NOT NULL DEFAULT '',
+    unit_size INTEGER NOT NULL CHECK(unit_size > 0),
+    unit_price_micros INTEGER NOT NULL CHECK(unit_price_micros >= 0),
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(model_alias,effective_month,metric,dimension),
+    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT
 );
 CREATE TABLE IF NOT EXISTS provider_request_metrics (
     id TEXT PRIMARY KEY,
@@ -739,6 +814,7 @@ CREATE TABLE IF NOT EXISTS billing_usage_items (
     project_name TEXT NOT NULL,
     model_alias TEXT NOT NULL,
     usage_month TEXT NOT NULL,
+    rate_policy_month TEXT,
     billing_month TEXT NOT NULL,
     late_from_month TEXT,
     occurred_at TEXT NOT NULL,
@@ -1259,11 +1335,15 @@ class Database:
                 connection.execute("ALTER TABLE inference_usage ADD COLUMN cached_input_tokens INTEGER")
             if inference_usage_columns and "usage_dimension" not in inference_usage_columns:
                 connection.execute("ALTER TABLE inference_usage ADD COLUMN usage_dimension TEXT")
+            if inference_usage_columns and "meter_policy_started_at" not in inference_usage_columns:
+                connection.execute("ALTER TABLE inference_usage ADD COLUMN meter_policy_started_at INTEGER")
             billing_item_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(billing_usage_items)").fetchall()
             }
             if billing_item_columns and "late_from_month" not in billing_item_columns:
                 connection.execute("ALTER TABLE billing_usage_items ADD COLUMN late_from_month TEXT")
+            if billing_item_columns and "rate_policy_month" not in billing_item_columns:
+                connection.execute("ALTER TABLE billing_usage_items ADD COLUMN rate_policy_month TEXT")
             component_columns = {row["name"] for row in connection.execute("PRAGMA table_info(billing_usage_components)")}
             if component_columns and "sales_rate_id" not in component_columns:
                 connection.execute("ALTER TABLE billing_usage_components ADD COLUMN sales_rate_id TEXT REFERENCES billing_sales_rates(id) ON DELETE RESTRICT")
@@ -1330,6 +1410,32 @@ class Database:
                 f"WHERE alias IN ({disabled_placeholders})",
                 tuple(sorted(BUILTIN_DISABLED_MODEL_ALIASES)),
             )
+            # ModelTop now serves only its three GPT Image models. Remove its
+            # retired video channels from persisted project groups, while keeping
+            # the shared Dreamina aliases available through BytePlus. Historical
+            # inference tasks and usage rows keep their pinned channel unchanged.
+            retired_video_placeholders = ",".join("?" for _ in MODELTOP_RETIRED_VIDEO_ALIASES)
+            retired_groups = connection.execute(
+                "SELECT DISTINCT g.project_name,g.model_alias FROM project_model_channels g "
+                "JOIN provider_channels c ON c.id=g.channel_id "
+                f"WHERE g.model_alias IN ({retired_video_placeholders}) AND c.provider='modeltop'",
+                MODELTOP_RETIRED_VIDEO_ALIASES,
+            ).fetchall()
+            if retired_groups:
+                connection.execute(
+                    "DELETE FROM project_model_channels WHERE model_alias IN ("
+                    f"{retired_video_placeholders}) AND channel_id IN ("
+                    "SELECT id FROM provider_channels WHERE provider='modeltop')",
+                    MODELTOP_RETIRED_VIDEO_ALIASES,
+                )
+                for group in retired_groups:
+                    connection.execute(
+                        "UPDATE project_model_bindings SET enabled=CASE WHEN EXISTS ("
+                        "SELECT 1 FROM project_model_channels WHERE project_name=? AND model_alias=?"
+                        ") THEN enabled ELSE 0 END,version=version+1,updated_at=CURRENT_TIMESTAMP "
+                        "WHERE project_name=? AND model_alias=?",
+                        (group["project_name"], group["model_alias"], group["project_name"], group["model_alias"]),
+                    )
             _migrate_deepseek_flash(connection)
             removed_placeholders = ",".join("?" for _ in BUILTIN_REMOVED_MODEL_ALIASES)
             removed_aliases = tuple(sorted(BUILTIN_REMOVED_MODEL_ALIASES))
@@ -1458,6 +1564,9 @@ class Database:
                     "ON project_model_channels(channel_id)"
                 )
                 connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (routing_migration,))
+            binding_columns = {row["name"] for row in connection.execute("PRAGMA table_info(project_model_bindings)")}
+            if "routing_mode" not in binding_columns:
+                connection.execute("ALTER TABLE project_model_bindings ADD COLUMN routing_mode TEXT NOT NULL DEFAULT 'manual' CHECK(routing_mode IN ('manual','automatic'))")
             official_rate_migration = f"official-volcengine-rates-{VOLCENGINE_RATE_VERSION}"
             if not connection.execute(
                 "SELECT 1 FROM app_migrations WHERE id=?", (official_rate_migration,)

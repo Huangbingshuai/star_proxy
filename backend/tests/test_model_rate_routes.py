@@ -119,7 +119,8 @@ def test_video_query_uses_separate_bucket_and_preserves_ownership(tmp_path):
         assert client.get(base + '/missing', headers=headers).status_code == 404
 
 
-def test_transcription_replay_consumes_inference_tokens(tmp_path):
+def test_transcription_replay_consumes_inference_tokens(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.provider_relay.measure_remote_duration", lambda *_args, **_kwargs: 2.5)
     calls = []
     def upstream(request):
         calls.append(request)

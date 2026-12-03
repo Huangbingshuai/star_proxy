@@ -49,6 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.model_rate = ModelRateService(database)
         app.state.billing = BillingManager(database)
         app.state.provider_relay = ProviderRelay(resolved, database)
+        app.state.provider_relay.billing = app.state.billing
         app.state.provider_relay.model_rate = app.state.model_rate
         app.state.provider_relay.recover_interrupted_images()
         VegaResources(app.state.provider_relay).recover_interrupted_creates()
@@ -113,7 +114,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Tx-User-Session-Id",
             "X-CSRF-Token",
         ],
-        expose_headers=["X-Request-Id", "X-Upstream-Service", "Retry-After"],
+        expose_headers=[
+            "X-Request-Id", "X-Platform-Request-Id", "X-Platform-Meter-Version",
+            "X-Platform-Usage-Status", "X-Platform-Usage-Characters",
+            "X-Platform-Usage-Input-Tokens", "X-Platform-Usage-Output-Tokens",
+            "X-Platform-Usage-Total-Tokens", "Retry-After",
+        ],
     )
     app.add_middleware(ApiCallLoggingMiddleware)
     app.add_middleware(ModelQuotaLifetimeMiddleware)

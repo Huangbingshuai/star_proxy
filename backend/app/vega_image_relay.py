@@ -8,6 +8,8 @@ import time
 
 from . import vega_image
 from .errors import ApiError
+from .platform_media_meter import count_input_images, count_output_images
+from .platform_tokenizer import TOKENIZER_VERSION, count_segmented_tokens
 
 
 class VegaImages:
@@ -15,15 +17,18 @@ class VegaImages:
         self.relay = relay
         self.database = relay.database
 
-    @staticmethod
-    def public(task):
+    def public(self, task):
         meta = json.loads(task.get("metadata_json") or "{}")
         result = {"id": task["id"], "object": "image_task", "model": task["model_alias"],
                   "status": task["status"], "progress": int(task.get("progress") or 0)}
         if task["status"] == "succeeded":
-            result["result"] = meta.get("response")
+            response = meta.get("response")
+            if isinstance(response, dict):
+                result["result"] = self.relay._platformize_task_response(task["id"], response, "image")
+            else:
+                result["platform_usage_status"] = "pending"
         if task.get("error_code"):
-            result["error"] = {"code": task["error_code"], "message": task.get("error_message")}
+            result["error"] = {"code": "image_generation_failed", "message": "图片生成失败"}
         return result
 
     def local(self, principal, task_id):
@@ -63,8 +68,14 @@ class VegaImages:
         task, created = self.relay._create_task(principal, route, "image", payload, idempotency_key)
         if not created:
             return self.public(self.local(principal, task["id"]))
+        try:
+            input_metrics = {"input_tokens": await asyncio.to_thread(count_segmented_tokens, str(payload.get("prompt") or "")),
+                             "image:input": count_input_images(payload)}
+            meta = {"vegaAsync": True, "platformInputMetrics": input_metrics}
+        except Exception:
+            meta = {"vegaAsync": True, "platformInputMetrics": None}
         with self.database.connect() as c:
-            c.execute("UPDATE inference_tasks SET metadata_json=? WHERE id=?", (json.dumps({"vegaAsync": True}), task["id"]))
+            c.execute("UPDATE inference_tasks SET metadata_json=? WHERE id=?", (json.dumps(meta), task["id"]))
         try:
             def prepare(candidate):
                 return "/v1/wand/vega-images/generations", vega_image.tokenhub_submit_payload(candidate, payload)
@@ -113,10 +124,28 @@ class VegaImages:
         meta = json.loads(task.get("metadata_json") or "{}")
         response = meta.get("response")
         if isinstance(response, dict) and isinstance(response.get("data"), list) and response["data"]:
+            input_metrics = meta.get("platformInputMetrics")
+            try:
+                metrics = dict(input_metrics) if isinstance(input_metrics, dict) else {}
+                metrics["image:output"] = count_output_images(response)
+                pending_reason = None if isinstance(input_metrics, dict) else "image_input_measurement_unknown"
+                if pending_reason:
+                    metrics = {}
+            except Exception:
+                metrics, pending_reason = {}, "image_output_measurement_unknown"
+            try:
+                successful_count = count_output_images(response)
+            except Exception:
+                successful_count = len(response["data"])
             self.relay._record_usage(request_id=task["id"], task_id=task["id"], principal=principal,
                                      route=self.relay._task_route(task), status="succeeded",
-                                     provider_request_id=task.get("provider_request_id"), generated_images=len(response["data"]),
-                                     usage=meta.get("usage") if isinstance(meta.get("usage"), dict) else None)
+                                     provider_request_id=task.get("provider_request_id"), generated_images=successful_count,
+                                     usage=meta.get("usage") if isinstance(meta.get("usage"), dict) else None,
+                                     shadow_measurement={"metrics": metrics, "meter_version": "image-v1",
+                                                         "tokenizer_version": TOKENIZER_VERSION,
+                                                         "measurement_method": "shadow_media",
+                                                         "pending_reason": pending_reason}, operation="image",
+                                     meter_policy_started_at=task.get("created_at"))
 
     async def refresh(self, principal, task_id):
         task = self.local(principal, task_id)
@@ -132,7 +161,8 @@ class VegaImages:
             return self.public(task)
         _, data = await self.relay._request(route, "GET", f"/v1/wand/vega-images/tasks/{task['upstream_task_id']}")
         result = vega_image.tokenhub_task_result(data)
-        meta = {"vegaAsync": True}
+        old_meta = json.loads(task.get("metadata_json") or "{}")
+        meta = {"vegaAsync": True, "platformInputMetrics": old_meta.get("platformInputMetrics")}
         if result["status"] == "succeeded":
             meta.update({"vegaInputImageCount": result["input_count"], "response": {
                 "created": int(task["created_at"]), "model": route.alias, "task_id": task_id, "data": result["data"]}})
@@ -159,9 +189,8 @@ class VegaImages:
             if result["status"] == "succeeded":
                 return result["result"]
             if result["status"] in ("failed", "canceled"):
-                error = result.get("error") or {}
-                raise ApiError(error.get("message") or "Vega生图失败", 502,
-                               error.get("code") or "provider_task_failed", details={"taskId": created["id"], "automaticRetry": False})
+                raise ApiError("图片生成失败", 502, "image_generation_failed",
+                               details={"taskId": created["id"], "automaticRetry": False})
             if time.monotonic() >= deadline:
                 raise ApiError("生图仍在处理中，请使用返回的taskId查询", 504, "image_task_pending",
                                details={"taskId": created["id"], "outcomeUnknown": False, "automaticRetry": False})

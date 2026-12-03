@@ -107,7 +107,10 @@ def test_client_disconnect_does_not_cancel_paid_image_and_cached_result_is_recov
             await asyncio.gather(*relay._image_jobs)
         asyncio.run(run())
         recovered = client.post("/v1/images/generations",json=IMAGE,headers=headers)
-        assert recovered.status_code == 200 and recovered.json()["data"] == OUTPUT["data"]
+        assert recovered.status_code == 200
+        assert recovered.json()["data"] == []
+        assert recovered.json()["platform_media_status"] == "unavailable"
+        assert recovered.json()["usage"]["output_images"] == 1
         assert len(calls) == 1
         with client.app.state.database.connect() as c:
             assert c.execute("SELECT COUNT(*) FROM inference_usage").fetchone()[0] == 1
@@ -155,7 +158,7 @@ def test_polling_and_stream_have_separate_timeouts_and_stream_errors_are_sse(tmp
         asyncio.run(relay._request(route,"GET","/models"))
         response = client.post("/v1/chat/completions",json={"model":"glm-5.2","messages":[],"stream":True},headers={"Authorization":"Bearer "+key})
         assert response.status_code == 200 and response.headers["content-type"].startswith("text/event-stream")
-        assert "provider_response_timeout" in response.text and "private-key" not in response.text
+        assert "model_request_timeout" in response.text and "private-key" not in response.text
 
 
 def test_timeout_settings_are_bounded(tmp_path):
@@ -218,7 +221,7 @@ def test_raw_ssl_error_after_submission_is_redacted_and_image_is_not_retried(tmp
         client.app.state.provider_relay.transport = httpx.MockTransport(handler)
         first = client.post('/v1/images/generations', json=IMAGE, headers=headers)
         assert first.status_code == 502
-        assert first.json()['error']['code'] == 'provider_tls_error'
+        assert first.json()['error']['code'] == 'model_service_unavailable'
         assert first.json()['error']['details'] == {'phase':'unknown','outcomeUnknown':True,'automaticRetry':False}
         assert 'sensitive test detail' not in first.text
         second = client.post('/v1/images/generations', json=IMAGE, headers=headers)
@@ -240,9 +243,9 @@ def test_raw_ssl_error_in_text_and_stream_is_structured(tmp_path):
         body = {'model':'glm-5.2','messages':[{'role':'user','content':'hi'}]}
         result = client.post('/v1/chat/completions', json=body, headers=headers)
         assert result.status_code == 502
-        assert result.json()['error']['code'] == 'provider_tls_error'
+        assert result.json()['error']['code'] == 'model_service_unavailable'
         stream = client.post('/v1/chat/completions', json={**body,'stream':True}, headers=headers)
-        assert stream.status_code == 200 and 'provider_tls_error' in stream.text
+        assert stream.status_code == 200 and 'model_service_unavailable' in stream.text
         assert 'sensitive test detail' not in result.text + stream.text
         assert len(calls) == 2
 
@@ -261,5 +264,5 @@ def test_ssl_error_during_client_creation_is_not_submitted(tmp_path, monkeypatch
         assert result.json()['error']['details'] == {'phase':'connect','outcomeUnknown':False,'automaticRetry':False}
         assert 'private certificate path' not in result.text
         stream = client.post('/v1/chat/completions', json={**body,'stream':True}, headers=headers)
-        assert stream.status_code == 200 and 'provider_tls_error' in stream.text
+        assert stream.status_code == 200 and 'model_service_unavailable' in stream.text
         assert 'private certificate path' not in stream.text

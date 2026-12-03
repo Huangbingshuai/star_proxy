@@ -1,6 +1,7 @@
 """Offline customer-facing Draft acceptance; all supplier traffic is mocked."""
 import copy
 import json
+from decimal import Decimal
 from types import SimpleNamespace
 
 import httpx
@@ -29,7 +30,8 @@ def final_payload(parent="vid_example"):
 
 
 @pytest.fixture
-def harness(tmp_path):
+def harness(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.provider_relay.measure_remote_duration", lambda *_args, **_kwargs: Decimal("4"))
     with relay_client(tmp_path) as client:
         key_id, secret, channel = provision(client, provider="volcengine_ark", alias=MODEL, upstream_model=CATALOG[5])
         h = SimpleNamespace(client=client, key_id=key_id, channel=channel, relay=client.app.state.provider_relay,

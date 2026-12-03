@@ -12,6 +12,8 @@ from ..schemas import (
     BillingRateUpdate,
     BillingUsageResolution,
     BillingSensitiveAction,
+    PlatformMeterCutover,
+    PlatformMeterOperationControl,
     ProjectBillingUpdate,
 )
 from ..security import AdminDependency, BusinessAdminDependency
@@ -100,6 +102,85 @@ def get_project_billing(
     month: str = Query(default_factory=current_month, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
 ) -> dict:
     return {"billing": request.app.state.billing.project_terms(project_name, month)}
+
+
+@router.get("/platform-rates/cutover")
+def get_platform_cutover_readiness(
+    request: Request,
+    _: BusinessAdminDependency,
+    month: str = Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+) -> dict:
+    return {"readiness": request.app.state.billing.platform_cutover_readiness(month)}
+
+
+@router.get("/platform-rates/{model_alias}")
+def get_platform_rate_draft(
+    model_alias: str,
+    request: Request,
+    _: BusinessAdminDependency,
+    month: str = Query(default_factory=current_month, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+) -> dict:
+    return {"draft": request.app.state.billing.platform_rate_draft(model_alias, month)}
+
+
+@router.put("/platform-rates/{model_alias}")
+def update_platform_rate_draft(
+    model_alias: str,
+    payload: BillingRateUpdate,
+    request: Request,
+    principal: BusinessAdminDependency,
+) -> dict:
+    _reauth(request, principal, payload.current_password, "billing.platform_rate_draft.update")
+    draft = request.app.state.billing.set_platform_rate_draft(
+        model_alias, payload.effective_month, payload.prices, principal,
+        source_ip=_ip(request), user_agent=_ua(request),
+    )
+    return {"draft": draft}
+
+
+@router.post("/platform-rates/cutover")
+def schedule_platform_cutover(
+    payload: PlatformMeterCutover,
+    request: Request,
+    principal: BusinessAdminDependency,
+) -> dict:
+    _reauth(request, principal, payload.current_password, "billing.platform_meter.cutover")
+    cutover = request.app.state.billing.activate_platform_cutover(
+        payload.effective_month, principal, source_ip=_ip(request), user_agent=_ua(request),
+    )
+    return {"cutover": cutover}
+
+
+@router.post("/platform-rates/operations/{model_alias}/{operation}/pause")
+def pause_platform_operation(
+    model_alias: str,
+    operation: str,
+    payload: PlatformMeterOperationControl,
+    request: Request,
+    principal: BusinessAdminDependency,
+) -> dict:
+    _reauth(request, principal, payload.current_password, "billing.platform_meter.operation.pause")
+    result = request.app.state.billing.set_platform_operation_status(
+        model_alias, operation, "paused", payload.reason, principal,
+        source_ip=_ip(request), user_agent=_ua(request),
+    )
+    return {"operation": result}
+
+
+@router.post("/platform-rates/operations/{model_alias}/{operation}/resume")
+def resume_platform_operation(
+    model_alias: str,
+    operation: str,
+    payload: PlatformMeterOperationControl,
+    request: Request,
+    principal: BusinessAdminDependency,
+) -> dict:
+    _reauth(request, principal, payload.current_password, "billing.platform_meter.operation.resume")
+    result = request.app.state.billing.set_platform_operation_status(
+        model_alias, operation, "active", payload.reason, principal,
+        source_ip=_ip(request), user_agent=_ua(request),
+    )
+    return {"operation": result}
 
 
 @router.put("/projects/{project_name}")

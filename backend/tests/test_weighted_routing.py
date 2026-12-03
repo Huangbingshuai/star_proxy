@@ -4,6 +4,107 @@ from app.security import ApiPrincipal
 from test_provider_relay import provision, relay_client
 
 
+def test_legacy_global_disable_does_not_block_configured_model(tmp_path: Path) -> None:
+    with relay_client(tmp_path) as client:
+        key_id, _, channel = provision(client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored")
+        relay = client.app.state.provider_relay
+        relay.settings.multi_provider_enabled = False
+        assert relay.resolve(ApiPrincipal(key_id, "relay_project"), "glm-5.2").channel_id == channel["id"]
+
+
+def test_group_mode_update_preserves_legacy_clients_and_rejects_stale_version(tmp_path: Path) -> None:
+    from conftest import ADMIN_HEADERS
+
+    with relay_client(tmp_path) as client:
+        _, _, channel = provision(client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored")
+        url = "/api/internal/project/relay_project/models/glm-5.2/channels"
+        payload = {"version": 1, "enabled": True, "channels": [{"channelId": channel["id"], "weight": 3}], "routingMode": "automatic"}
+        response = client.put(url, headers=ADMIN_HEADERS, json=payload)
+        assert response.status_code == 200
+        assert response.json()["model"]["routingMode"] == "automatic"
+        with client.app.state.database.connect() as connection:
+            import json
+            audit = connection.execute("SELECT after_json FROM admin_audit_logs WHERE action='project.model.channels.update' ORDER BY id DESC LIMIT 1").fetchone()
+            assert json.loads(audit[0])["routingMode"] == "automatic"
+        assert client.put(url, headers=ADMIN_HEADERS, json=payload).status_code == 409
+        payload.pop("routingMode")
+        payload["version"] = 2
+        payload["channels"][0]["weight"] = 5
+        response = client.put(url, headers=ADMIN_HEADERS, json=payload)
+        assert response.status_code == 200
+        assert response.json()["model"]["routingMode"] == "automatic"
+        assert response.json()["model"]["channels"][0]["weight"] == 5
+        payload["version"] = 3
+        assert client.put(url, json=payload).status_code == 403
+        payload["routingMode"] = "invalid"
+        assert client.put(url, headers=ADMIN_HEADERS, json=payload).status_code == 422
+        payload["routingMode"] = "manual"
+        with client.app.state.database.connect() as connection:
+            connection.execute("UPDATE admin_users SET role='super_admin' WHERE username_normalized='test-admin'")
+        assert client.put(url, headers=ADMIN_HEADERS, json=payload).status_code == 403
+
+
+def test_dynamic_weights_use_group_metrics_and_fall_back(tmp_path: Path) -> None:
+    with relay_client(tmp_path) as client:
+        key_id, _, first = provision(client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored")
+        relay = client.app.state.provider_relay
+        clock = [1000.0]
+        relay._weight_clock = lambda: clock[0]
+        others = [relay.create_channel(project_name="relay_project", name=name, provider="volcengine_ark",
+                    config={}, secret="second-secret-abcdefgh", actor_id="owner") for name in ("second", "third")]
+        ids = sorted([first["id"], *(item["id"] for item in others)])
+        relay.set_model_channel_group("relay_project", "glm-5.2", [{"channelId": cid, "weight": 1} for cid in ids], True, 1, "admin", "automatic")
+        with relay.database.connect() as connection:
+            for index, cid in enumerate(ids):
+                for i in range(20 if index < 2 else 19):
+                    connection.execute("INSERT INTO provider_request_metrics(id,api_key_id,project_name,model_alias,channel_id,channel_name,provider,operation,status,duration_ms) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (f"metric-{index}-{i}", key_id, "relay_project", "glm-5.2", cid, cid, "volcengine_ark", "chat", "succeeded" if index == 0 else "failed", 100 if index == 0 else 1000))
+            connection.execute("INSERT INTO provider_request_metrics(id,api_key_id,project_name,model_alias,channel_id,channel_name,provider,operation,status,duration_ms) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("unknown", key_id, "relay_project", "glm-5.2", ids[2], ids[2], "volcengine_ark", "chat", "unknown", 1))
+        relay._weight_cache.clear()
+        snapshot = relay._dynamic_weights("relay_project", "glm-5.2")
+        assert snapshot["channels"][ids[0]]["factor"] > 1
+        assert snapshot["channels"][ids[1]]["factor"] == 0.5
+        assert snapshot["channels"][ids[2]]["sampleCount"] == 19
+        assert snapshot["channels"][ids[2]]["factor"] == 1
+        principal = ApiPrincipal(key_id, "relay_project")
+        relay.routing_random = lambda: 0.6
+        assert relay.resolve(principal, "glm-5.2", compatible=lambda route: route.channel_id != ids[2]).channel_id == ids[0]
+        with relay.database.connect() as connection:
+            connection.execute("INSERT INTO provider_request_metrics(id,api_key_id,project_name,model_alias,channel_id,channel_name,provider,operation,status,duration_ms) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("third-20", key_id, "relay_project", "glm-5.2", ids[2], ids[2], "volcengine_ark", "chat", "failed", 1000))
+        relay._weight_cache.clear()
+        bounded = relay._dynamic_weights("relay_project", "glm-5.2")["channels"]
+        assert bounded[ids[0]]["factor"] == 2
+        relay.set_channel_status(ids[0], False)
+        relay.routing_random = lambda: 0
+        assert relay.resolve(principal, "glm-5.2", resilient=True).channel_id == ids[1]
+        relay.set_channel_status(ids[0], True)
+        with relay.database.connect() as connection:
+            connection.execute("DELETE FROM provider_request_metrics")
+        assert relay._dynamic_weights("relay_project", "glm-5.2")["channels"][ids[0]]["sampleCount"] == 20
+        clock[0] += 61
+        assert relay._dynamic_weights("relay_project", "glm-5.2")["channels"][ids[0]]["factor"] == 1
+        with relay.database.connect() as connection:
+            for i in range(20):
+                connection.execute("INSERT INTO provider_request_metrics(id,api_key_id,project_name,model_alias,channel_id,channel_name,provider,operation,status,duration_ms,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,datetime('now','-61 minutes'))",
+                    (f"old-{i}", key_id, "relay_project", "glm-5.2", ids[1], ids[1], "volcengine_ark", "chat", "failed", 1))
+                connection.execute("INSERT INTO provider_request_metrics(id,api_key_id,project_name,model_alias,channel_id,channel_name,provider,operation,status,duration_ms) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (f"only-{i}", key_id, "relay_project", "glm-5.2", ids[0], ids[0], "volcengine_ark", "chat", "succeeded", 1))
+        relay._weight_cache.clear()
+        partial = relay._dynamic_weights("relay_project", "glm-5.2")["channels"]
+        assert partial[ids[0]]["status"] == "comparison_insufficient"
+        assert partial[ids[0]]["factor"] == 1
+        assert partial[ids[1]]["sampleCount"] == 0
+        with relay.database.connect() as connection:
+            assert [tuple(row) for row in connection.execute("SELECT channel_id,weight FROM project_model_channels WHERE project_name='relay_project' ORDER BY channel_id")] == [(cid, 1) for cid in ids]
+        with relay.database.connect() as connection:
+            connection.execute("DROP TABLE provider_request_metrics")
+        relay._weight_cache.clear()
+        relay.routing_random = lambda: 0.6
+        assert relay.resolve(principal, "glm-5.2", compatible=lambda route: route.channel_id != ids[2]).channel_id == ids[1]
+
+
 def test_weighted_choice_boundaries_and_candidate_filtering(tmp_path: Path) -> None:
     with relay_client(tmp_path) as client:
         key_id, _, first = provision(client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored")
@@ -249,7 +350,7 @@ def test_tokenhub_video_uses_fixed_route_and_preserves_unknown_seconds(tmp_path:
                 assert body["model"] == "wand-vega-video-1.0-lite"
                 assert body["options"]["return_last_frame"] is True
                 return httpx.Response(200, json={"id": "tokenhub-video"})
-            return httpx.Response(200, json={"status": "succeeded", "content": {"video_url": "https://example.com/video.mp4", "last_frame_url": "https://example.com/frame.png"}})
+            return httpx.Response(200, json={"status": "succeeded", "content": {"video_url": "https://bucket.cos.ap-guangzhou.myqcloud.com/video.mp4", "last_frame_url": "https://bucket.cos.ap-guangzhou.myqcloud.com/frame.png"}})
         relay.transport = httpx.MockTransport(respond)
         headers = {"Authorization": "Bearer " + key, "Idempotency-Key": "tokenhub-video"}
         body = {"model": "vega-1.0-lite", "content": [{"type": "text", "text": "ocean"}], "return_last_frame": True}
@@ -258,7 +359,8 @@ def test_tokenhub_video_uses_fixed_route_and_preserves_unknown_seconds(tmp_path:
         relay.rotate_channel_secret(channel["id"], json.dumps({"apiKey": "new-tokenhub-key-123456"}), "owner")
         result = client.get("/api/v3/contents/generations/tasks/" + first.json()["id"], headers=headers)
         assert result.status_code == 200, result.text
-        assert result.json()["content"]["last_frame_url"] == "https://example.com/frame.png"
+        assert result.json()["content"]["last_frame_url"].startswith("/v1/media/")
+        assert result.json()["content"]["video_url"].startswith("/v1/media/")
         assert calls[0].headers["authorization"] == calls[1].headers["authorization"]
         with relay.database.connect() as connection:
             usage = connection.execute("SELECT video_seconds FROM inference_usage WHERE task_id=?", (first.json()["id"],)).fetchone()
@@ -477,10 +579,11 @@ def test_image_and_video_use_one_selected_channel(tmp_path: Path) -> None:
     )
     for alias, path, payload in cases:
         with relay_client(tmp_path / alias) as client:
-            _, key, first = provision(client, provider="modeltop", alias=alias, upstream_model="ignored")
+            provider = "modeltop" if alias == "gpt-image-2" else "byteplus_modelark"
+            _, key, first = provision(client, provider=provider, alias=alias, upstream_model="ignored")
             relay = client.app.state.provider_relay
-            second = relay.create_channel(project_name="relay_project", name="second", provider="modeltop", config={},
-                                          secret="second-modeltop-secret", actor_id="owner")
+            second = relay.create_channel(project_name="relay_project", name="second", provider=provider, config={},
+                                          secret="second-channel-secret", actor_id="owner")
             relay.set_model_channel_group("relay_project", alias, [
                 {"channelId": first["id"], "weight": 1}, {"channelId": second["id"], "weight": 1}], True, 1, "admin")
             draws, calls = [], []
@@ -503,7 +606,7 @@ def test_image_and_video_use_one_selected_channel(tmp_path: Path) -> None:
             selected = first if first["id"] == task["channel_id"] else second
             assert task["credential_id"] == selected["credentialId"]
             stats = relay.channel_request_stats(
-                project_name="relay_project", key_id=None, model=alias, provider="modeltop",
+                project_name="relay_project", key_id=None, model=alias, provider=provider,
                 start=None, end=None,
             )
             assert sum(item["requestCount"] for item in stats) == 1
@@ -515,7 +618,7 @@ def test_image_and_video_use_one_selected_channel(tmp_path: Path) -> None:
                 )
                 assert polled.status_code == 200, polled.text
                 stats_after_poll = relay.channel_request_stats(
-                    project_name="relay_project", key_id=None, model=alias, provider="modeltop",
+                    project_name="relay_project", key_id=None, model=alias, provider=provider,
                     start=None, end=None,
                 )
                 assert sum(item["requestCount"] for item in stats_after_poll) == 1
@@ -590,6 +693,7 @@ def test_weighted_migration_preserves_legacy_group_and_rolls_back_invalid_rows(t
             with db.connect() as connection:
                 assert [(row[0], row[1]) for row in connection.execute("SELECT channel_id,weight FROM project_model_channels ORDER BY channel_id")] == [("a", 3), ("b", 1)]
                 assert connection.execute("SELECT enabled,version FROM project_model_bindings WHERE project_name='p'").fetchone()[:] == (1, 4)
+                assert connection.execute("SELECT routing_mode FROM project_model_bindings WHERE project_name='p'").fetchone()[0] == "manual"
                 assert "is_primary" not in {row["name"] for row in connection.execute("PRAGMA table_info(project_model_channels)")}
                 assert "channel_id" not in {row["name"] for row in connection.execute("PRAGMA table_info(project_model_bindings)")}
                 assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -599,21 +703,21 @@ def test_model_discovery_is_stable_and_uses_available_common_capabilities(tmp_pa
     with relay_client(tmp_path) as client:
         _, key, byteplus = provision(client, provider="byteplus_modelark", alias="dreamina-seedance-2.5", upstream_model="ignored")
         relay = client.app.state.provider_relay
-        modeltop = relay.create_channel(project_name="relay_project", name="modeltop", provider="modeltop", config={},
-                                        secret="second-modeltop-secret", actor_id="owner")
+        second = relay.create_channel(project_name="relay_project", name="byteplus-secondary", provider="byteplus_modelark", config={},
+                                      secret="second-byteplus-secret", actor_id="owner")
         relay.set_model_channel_group("relay_project", "dreamina-seedance-2.5", [
-            {"channelId": byteplus["id"], "weight": 3}, {"channelId": modeltop["id"], "weight": 1}], True, 1, "admin")
+            {"channelId": byteplus["id"], "weight": 3}, {"channelId": second["id"], "weight": 1}], True, 1, "admin")
         headers = {"Authorization": "Bearer " + key}
         relay.routing_random = lambda: 0.0
         first = client.get("/v1/models", headers=headers).json()["data"]
         relay.routing_random = lambda: 0.99
         assert client.get("/v1/models", headers=headers).json()["data"] == first
         model = next(item for item in first if item["id"] == "dreamina-seedance-2.5")
-        assert set(model["providers"]) == {"modeltop", "byteplus_modelark"}
-        assert "4k" not in model["capabilities"]["resolutions"]
-        relay.set_channel_status(modeltop["id"], False)
+        assert "providers" not in model
+        assert "4k" in model["capabilities"]["resolutions"]
+        relay.set_channel_status(second["id"], False)
         model = next(item for item in client.get("/v1/models", headers=headers).json()["data"] if item["id"] == "dreamina-seedance-2.5")
-        assert model["providers"] == ["byteplus_modelark"]
+        assert "providers" not in model
         assert "4k" in model["capabilities"]["resolutions"]
 
 
@@ -624,7 +728,7 @@ def test_concurrent_video_idempotency_creates_one_upstream_task(tmp_path: Path) 
     import httpx
 
     with relay_client(tmp_path) as client:
-        _, key, _ = provision(client, provider="modeltop", alias="dreamina-seedance-2.0", upstream_model="ignored")
+        _, key, _ = provision(client, provider="byteplus_modelark", alias="dreamina-seedance-2.0", upstream_model="ignored")
         relay = client.app.state.provider_relay
         calls = []
         async def respond(request):
@@ -664,10 +768,10 @@ def test_channel_bound_asset_in_multi_channel_group_is_rejected_before_upstream(
     import httpx
 
     with relay_client(tmp_path) as client:
-        _, key, first = provision(client, provider="modeltop", alias="dreamina-seedance-2.0", upstream_model="ignored")
+        _, key, first = provision(client, provider="byteplus_modelark", alias="dreamina-seedance-2.0", upstream_model="ignored")
         relay = client.app.state.provider_relay
-        second = relay.create_channel(project_name="relay_project", name="second", provider="modeltop", config={},
-                                      secret="second-modeltop-secret", actor_id="owner")
+        second = relay.create_channel(project_name="relay_project", name="second", provider="byteplus_modelark", config={},
+                                      secret="second-byteplus-secret", actor_id="owner")
         relay.set_model_channel_group("relay_project", "dreamina-seedance-2.0", [
             {"channelId": first["id"], "weight": 1}, {"channelId": second["id"], "weight": 1}], True, 1, "admin")
         calls = []

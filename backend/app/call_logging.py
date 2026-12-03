@@ -268,6 +268,11 @@ class ApiCallLoggingMiddleware:
 
     async def __call__(self, scope: dict[str, Any], receive, send) -> None:
         path = str(scope.get("path") or "")
+        # A media URL contains a short-lived bearer capability in its path.
+        # Do not persist that token, even if the caller also sends an API key.
+        if path.startswith("/v1/media/"):
+            await self.app(scope, receive, send)
+            return
         if scope.get("type") != "http" or path.startswith("/api/internal") or not (
             path.startswith("/api/") or path.startswith("/v1/")
         ):
@@ -355,7 +360,7 @@ class ApiCallLoggingMiddleware:
                     rate_identity = state.get("model_rate_identity")
                     if (status_code == 429 and isinstance(rate_identity, dict)
                             and state.get("model_rate_outcome") == "allowed"
-                            and error_code in {"provider_request_failed", "tokenhub_request_failed"}):
+                            and error_code == "model_rate_limited"):
                         try:
                             scope["app"].state.model_rate.monitor.record(
                                 rate_identity["project"], rate_identity["key"], rate_identity["model"],
