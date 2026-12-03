@@ -12,11 +12,25 @@
 
 ## Decisions
 
-1. **覆盖入口和身份**：为文本、图片、向量、语音、视频创建及已有异步查询/取消入口建立明确映射，包括 `/v1/*` 推理、`/api/v3/contents/generations/tasks`、Vega 图片及视频模型操作；按实际 action 精确区分 Vega 素材操作。检查各路由实现及客户端文档，制定逐路由覆盖表；发现无模型归属的历史任务时继续按原有授权行为处理，不猜测模型，监控注明无法归类。模型列表和价格查询不计入。规范别名通过现有目录/迁移映射解析，服务器拥有的任务模型字段不能由客户端覆盖；所有等价入口共用桶。备选按 URL 中间件限流无法安全获得模型和任务归属。
+1. **覆盖入口和身份**：为文本、图片、向量、语音、视频创建及已有异步查询/取消入口建立明确映射，包括 `/v1/*` 推理、`/api/v3/contents/generations/tasks`、Vega 图片及视频模型操作；按实际 action 精确区分 Vega 素材操作。检查各路由实现及客户端文档，制定逐路由覆盖表；发现无模型归属的历史任务时继续按原有授权行为处理，不猜测模型，监控注明无法归类。模型列表和价格查询不计入。限流桶使用规范模型身份；新请求的模型权限和上游路由仍精确校验当前公开目录中的原始模型名，不能借规范化重新启用已退役别名。服务器拥有的任务模型字段不能由客户端覆盖；所有可调用的等价入口共用桶。备选按 URL 中间件限流无法安全获得模型和任务归属。
 2. **原子令牌桶**：进程内以 `(project, key_id, canonical_model, operation)` 为键，单调时钟及锁保护检查与扣减；速率 R 的容量为 R，初始满桶，每秒连续补充 R 个令牌，最大 R；不足时 `Retry-After = max(1, ceil((1-tokens)/R))`。该方案严格仅支持一个工作进程；启动配置和部署文档须检测并明确此约束。进程重启丢失瞬时状态、满桶重建，可能产生最多一桶突发；这不是供应商配额保证。空闲桶有界清理，不能在冷却完成前因清理重置桶。限额变更和总开关切换在锁内更新，修改速率时将现有令牌截断到新容量，不额外补满；重启和重新启用则满桶。相比每请求写 SQLite，避免单写者争用与业务主链路放大。
 3. **执行顺序**：认证及基本格式校验后，对于已有幂等任务，先按项目、Key、操作和请求哈希确定归属和模型，再按该模型限流；通过后沿用既有重放行为，不要求当前模型渠道仍启用。对于新请求，在项目模型权限验证后、上游渠道选择和预占前限流。重放和新请求均在流式响应头之前判定，计一次访问；相同键不同请求体仍返回冲突，不重复创建或结算。流式检查只执行一次。上游 429 不触发本地自动重试或渠道切换；本地拒绝使用既有 API 错误格式，增加稳定 `model_rate_limited` 和整秒 `Retry-After`。
 4. **配置和监控**：SQLite 幂等迁移保存总开关、Key/规范模型/操作覆盖值和审计；缺省速率及硬上限按已确认分类落表或代码定义，显示有效值和来源，新模型按明确能力属性及变体分类，无法分类使用保守 2 QPS、上限 20 并显式标识。普通管理员经现有 internal 会话、CSRF 和角色控制配置，禁止 Key 或客户接口改写。将计数在内存按分钟聚合并批量写入 SQLite，30 天后台清理；进程异常时未刷新的监控数据可能丢失，展示最近刷新及不完整状态。上游 429 独立计数，不依赖或修改真实用量账本。读取失败或队列溢出暴露监控不完整，绝不阻塞推理。
 5. **分类和上限**：文本/向量其他 5/50，Lite、Mini、Flash、Fast 10/50；图片 2/20，视频创建 1/10，语音 2/20，异步查询 5/20，取消 2/20，均为 QPS 默认值/硬上限。对支持多能力的模型按实际操作分类，明确优先于名称匹配；Key 专属配置优先于模型默认值。监控只保存 Key 标识和聚合数，不保存密钥、提示词或响应。
+6. **额度获取时机**：模型路由单独使用认证依赖，保留同一业务 Key 校验；限流通过后才取得现有 QPM 和并发额度。额度生命周期由 ASGI 请求范围管理，流式响应结束或中断后释放。模型列表、价格、素材和其他接口继续使用原有依赖，避免改变其计量行为。
+
+模型路由覆盖表：
+
+| 接口 | 操作类别 |
+| --- | --- |
+| `/v1/chat/completions`、`/v1/responses` | 推理 |
+| `/v1/images/generations`、`/v1/images/tasks` POST | 推理 |
+| `/v1/embeddings`、`/v1/embeddings/multimodal` | 推理 |
+| `/v1/audio/speech`、`/v1/audio/generations`、`/v1/audio/transcriptions` POST | 推理 |
+| `/api/v3/contents/generations/tasks` POST | 推理 |
+| `/api/v3/contents/generations/tasks/{id}` GET、`/v1/images/tasks/{id}` GET、`/v1/audio/transcriptions/{id}` GET | 查询 |
+| `/api/v3/contents/generations/tasks/{id}` DELETE | 取消 |
+| `/v1/models`、`/v1/pricing`、已退役 `/v1/vega/{action}` | 不纳入 |
 
 ## Risks / Trade-offs
 
@@ -29,5 +43,13 @@
 ## Migration Plan
 
 升级前备份 SQLite，核对现有日志和客户峰值、确认需要的覆盖值及回滚路径；迁移幂等且默认开启，存量及新 Key 采用默认值，监控从启用后开始，不伪造历史。上线后检查本地与上游 429 和客户流量；若影响业务，普通管理员关闭总开关立即停止拦截，再按已有部署流程回滚；保留配置、监控和原业务数据。部署和真实供应商测试须另获用户明确授权。
+
+## 上线前影响核对清单
+
+- 静态核对 `deploy/volcengine/compose.yaml` 只有一个 API 服务，`backend/Dockerfile` 使用未设置 `--workers` 的 Uvicorn 默认单 worker；发布时不得扩成多副本或多 worker。
+- 用近 30 天调用日志按项目、Key、公开模型和操作检查峰值、突发和失败重试。旧日志精度不足时标记为未知并找高流量客户确认，不把缺少数据当作无影响。
+- 将每 Key 默认值及覆盖值与供应商账号限制、渠道权重和熔断设置一起核对；权重不能增加上游账号额度。
+- 备份持久卷 SQLite，确认配置和监控迁移落在同一数据库；记录当前镜像版本、限流总开关关闭方式及应用回滚步骤。
+- 上线后查看本地/上游 429、监控完整性与最近刷新时间；出现影响时先关闭总开关并保留迁移数据。详见 `backend/DEPLOYMENT.md` 的“上线前影响核对清单”。
 
 参考：[火山方舟限流](https://docs.volcengine.com/docs/ark/activation-management?lang=zh)、[视频限流](https://docs.volcengine.com/docs/ark/video-generation-tutorial?lang=en)、[New API 限流实现](https://github.com/QuantumNous/new-api/blob/main/middleware/model-rate-limit.go)、[FastAPI 错误响应](https://fastapi.tiangolo.com/tutorial/handling-errors/)、[SQLite WAL](https://www.sqlite.org/wal.html)。
