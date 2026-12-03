@@ -3,6 +3,8 @@
 import {
   AudioLines,
   BookOpenCheck,
+  ChevronDown,
+  ExternalLink,
   Image as ImageIcon,
   LoaderCircle,
   MessageSquareText,
@@ -144,6 +146,7 @@ export default function GlobalModelRatesPanel({ adminApi }: { adminApi: AdminApi
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
+  const [expandedReferences, setExpandedReferences] = useState<Record<string, boolean>>({});
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -229,7 +232,7 @@ export default function GlobalModelRatesPanel({ adminApi }: { adminApi: AdminApi
           <button className="secondary" type="button" onClick={() => void load()} disabled={loading}><RefreshCw size={15} className={loading ? "spin" : ""} />刷新</button>
         </div>
       </div>
-      <div className="globalRatesSummary"><b>{configuredCount}/{rates.length}</b><span>个模型已配置平台销售价</span><em>销售价不随渠道变化；参考价仅供查看，空价目不会按 ¥0 结算</em></div>
+      <div className="globalRatesSummary"><b>{configuredCount}/{rates.length}</b><span>个模型已配置客户售价</span><em>同一模型所有渠道使用同一售价；未填写的价格不会按 ¥0 结算</em></div>
       <ModelCatalogFilters
         className="globalRateFilters"
         items={rates.map((rate) => ({ ...rate, provider: manufacturers[rate.model] || "unknown" }))}
@@ -263,7 +266,10 @@ export default function GlobalModelRatesPanel({ adminApi }: { adminApi: AdminApi
               <div><b>{rate.displayName}</b><code>{rate.model}</code><small>{manufacturerLabels[manufacturers[rate.model] || "unknown"]} · {providers[rate.provider] ?? rate.provider}</small></div>
             </div>
             <div className="globalRateRules">
-              {rate.migrationConflict && <div className="formError" role="status">旧渠道价格存在冲突，请选择候选价格或填写销售价后保存；确认前用量待核算。{rate.migrationConflict.candidates.map((candidate) => <button key={candidate.source} className="secondary" type="button" onClick={() => setDrafts((current) => ({ ...current, [rate.model]: candidate.rules.map((rule) => ({ ...rule })) }))}>选择{({modeltop:"ModelTop",domestic:"国内站",international:"国际站",original:"原渠道"} as Record<string,string>)[candidate.source] || candidate.source}候选价</button>)}</div>}
+              {rate.migrationConflict && <div className="globalRateConflict" role="status">
+                <div><b>历史价格有冲突</b><span>填写并保存本模型的统一售价；旧用量在确认前仍待核算。</span></div>
+                <div className="globalRateConflictChoices">{rate.migrationConflict.candidates.map((candidate) => <button key={candidate.source} className="secondary" type="button" onClick={() => setDrafts((current) => ({ ...current, [rate.model]: candidate.rules.map((rule) => ({ ...rule })) }))}>采用{({modeltop:"ModelTop",domestic:"国内站",international:"国际站",original:"原渠道"} as Record<string,string>)[candidate.source] || candidate.source}价格</button>)}</div>
+              </div>}
               {(drafts[rate.model] ?? []).map((rule, index) => (
                 <label key={`${rule.metric}:${rule.dimension}`}>
                   <span>{metricLabel(rate, rule)}<small>{dimensionLabel(rule.dimension)} {unitLabel(rule)}</small></span>
@@ -273,10 +279,37 @@ export default function GlobalModelRatesPanel({ adminApi }: { adminApi: AdminApi
               {(drafts[rate.model] ?? []).length === 0 && <div className="globalRateEmpty">尚未配置计价规则</div>}
             </div>
             <div className="globalRateAction">
-              {!!rate.referenceRates?.length && <details><summary>查看官方参考价</summary>{rate.referenceRates.map((rule, index) => <div key={`${rule.source}:${rule.metric}:${rule.dimension}:${rule.sourceMonth}:${index}`}><small>{rule.source} · {metricLabel(rate, rule)} · {dimensionLabel(rule.dimension)} · ¥{rule.unitPriceYuan} {unitLabel(rule)} · {rule.sourceMonth}</small></div>)}</details>}
-              {rate.officialSource?.url ? <a href={rate.officialSource.url} target="_blank" rel="noreferrer">{rate.provider === "vega" ? `Vega 刊例价（国际站 USD 按 ${rate.officialSource.fxRateToCny} 折算）` : rate.officialSource.currency === "USD" ? `${rate.provider === "modeltop" ? "ModelTop 公示价" : "BytePlus 官方价"}（USD 按 ${rate.officialSource.fxRateToCny} 折算）` : "火山官方价"} · {rate.officialSource.version}</a> : <span title={rate.officialSource?.note}>{rate.officialSource ? `${rate.officialSource.document} · ${rate.officialSource.version}` : "人工定价"}</span>}
-              {rate.additionalSources?.map((source) => <a key={source.url} href={source.url} target="_blank" rel="noreferrer">ModelTop 公示价（USD 按 {source.fxRateToCny} 折算） · {source.version}</a>)}
+              {(rate.referenceRates?.length || rate.officialSource || rate.additionalSources?.length) ? <button
+                className="globalRateReferenceToggle"
+                type="button"
+                aria-expanded={Boolean(expandedReferences[rate.model])}
+                aria-controls={`global-rate-reference-${rate.model.replace(/[^a-zA-Z0-9_-]/g, "-")}`}
+                onClick={() => setExpandedReferences((current) => ({ ...current, [rate.model]: !current[rate.model] }))}
+              >
+                <BookOpenCheck size={15} />
+                <span>查看官方参考价</span>
+                {!!rate.referenceRates?.length && <small>{rate.referenceRates.length} 条</small>}
+                <ChevronDown size={15} className={expandedReferences[rate.model] ? "isOpen" : ""} />
+              </button> : <span className="globalRateNoReference">人工定价 · 暂无官方参考价</span>}
               <button className="primary" type="button" onClick={() => void save(rate)} disabled={busy === rate.model || (drafts[rate.model] ?? []).length === 0}>{busy === rate.model ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}保存</button>
+              <div className="globalRateReferencePanel" id={`global-rate-reference-${rate.model.replace(/[^a-zA-Z0-9_-]/g, "-")}`} hidden={!expandedReferences[rate.model]}>
+                {rate.referenceRates?.map((rule, index) => <div className="globalRateReferenceItem" key={`${rule.source}:${rule.metric}:${rule.dimension}:${rule.sourceMonth}:${index}`}>
+                  <div className="globalRateReferenceItemHead"><b>{rule.source}</b><small>{rule.sourceMonth || "日期未标注"}</small></div>
+                  <span>{metricLabel(rate, rule)} · {dimensionLabel(rule.dimension)}</span>
+                  <strong>¥{rule.unitPriceYuan ?? "—"}<small>{unitLabel(rule)}</small></strong>
+                </div>)}
+                {rate.officialSource && <div className="globalRateReferenceSource">
+                  <div><b>{rate.provider === "modeltop" ? "ModelTop 公示价" : rate.provider === "byteplus_modelark" ? "BytePlus 官方价" : "官方参考来源"}</b><small>{rate.officialSource.version}</small></div>
+                  <span>{rate.officialSource.document || rate.officialSource.note || "官方价格说明"}</span>
+                  {rate.officialSource.currency === "USD" && rate.officialSource.fxRateToCny && <small>美元价格按 ¥{rate.officialSource.fxRateToCny} 汇率折算</small>}
+                  {rate.officialSource.url && <a href={rate.officialSource.url} target="_blank" rel="noreferrer">打开来源页面<ExternalLink size={13} /></a>}
+                </div>}
+                {rate.additionalSources?.map((source) => <div className="globalRateReferenceSource" key={source.url}>
+                  <div><b>ModelTop 公示价</b><small>{source.version}</small></div>
+                  <small>美元价格按 ¥{source.fxRateToCny} 汇率折算</small>
+                  <a href={source.url} target="_blank" rel="noreferrer">打开来源页面<ExternalLink size={13} /></a>
+                </div>)}
+              </div>
             </div>
           </article>
         ))}

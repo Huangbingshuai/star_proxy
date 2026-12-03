@@ -14,10 +14,10 @@ it("显示参考价与冲突候选，填写密码后保存销售价", async () =
   const user = userEvent.setup();
   render(<GlobalModelRatesPanel adminApi={api} />);
   const article = (await screen.findByText("deepseek-v4-pro")).closest("article")!;
-  expect(within(article).getByText(/旧渠道价格存在冲突/)).toBeInTheDocument();
+  expect(within(article).getByText(/历史价格有冲突/)).toBeInTheDocument();
   await user.click(within(article).getByText("查看官方参考价"));
   expect(within(article).getByText(/system:volcengine/)).toBeInTheDocument();
-  await user.click(within(article).getByRole("button", { name: "选择ModelTop候选价" }));
+  await user.click(within(article).getByRole("button", { name: "采用ModelTop价格" }));
   expect(within(article).getByRole("spinbutton")).toHaveValue(1.5);
   await user.type(screen.getByLabelText("超级管理员密码"), "test-password");
   await user.click(within(article).getByRole("button", { name: "保存" }));
@@ -38,6 +38,6 @@ it("保存失败时展示错误并保留待核算状态", async () => {
   await user.type(screen.getByLabelText("超级管理员密码"), "test-password");
   await user.click(within(article).getByRole("button", { name: "保存" }));
   expect(await screen.findByText("权限不足或密码错误")).toBeInTheDocument();
-  expect(within(article).getByText(/确认前用量待核算/)).toBeInTheDocument();
+  expect(within(article).getByText(/旧用量在确认前仍待核算/)).toBeInTheDocument();
   expect(screen.queryByText("test-password")).not.toBeInTheDocument();
 });

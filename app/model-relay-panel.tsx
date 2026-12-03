@@ -57,6 +57,8 @@ type ProjectModel = {
   routingMode?: "manual" | "automatic";
   weightUpdatedAt?: string | null;
   weightError?: boolean;
+  defaultScoreProfile?: string;
+  scoreProfiles?: ScoreProfile[];
   channels?: GroupChannel[];
   providers?: string[];
   upstreamModels?: Record<string, string>;
@@ -66,7 +68,15 @@ type ProjectModel = {
   enabled: boolean;
 };
 type ChannelHealth = { state: "healthy" | "open" | "half_open"; failureCount: number; lastErrorClass?: string | null; lastFailureAt?: number | null; cooldownUntil?: number | null; probeExpiresAt?: number | null };
-type GroupChannel = { channelId: string; name: string; provider: string; status: string; weight: number; health?: ChannelHealth; capabilities?: Record<string, unknown>; dynamicWeight?: {factor: number; effectivePercent?: number; sampleCount: number | null; successRate?: number | null; averageResponseMs?: number | null; status: string} };
+type DynamicWeight = {factor: number; targetFactor?: number; effectivePercent?: number; sampleCount: number | null; durationCount?: number | null; successRate?: number | null; averageResponseMs?: number | null; status: string};
+type ScoreProfile = {id: string; operation: string; responseMode: string; latencyKind: string; updatedAt: string | null; error: boolean; channels: Record<string, DynamicWeight>};
+type GroupChannel = { channelId: string; name: string; provider: string; status: string; weight: number; health?: ChannelHealth; capabilities?: Record<string, unknown>; dynamicWeight?: DynamicWeight };
+
+function scoreProfileLabel(profile: ScoreProfile): string {
+  const operations: Record<string, string> = {chat: "Chat", responses: "Responses", image: "图片", video: "视频", embeddings: "文本向量", embeddings_multimodal: "多模态向量", tts: "语音合成", asr: "语音识别", audio_generation: "音频生成"};
+  const modes: Record<string, string> = {sync: "非流式", stream: "流式", async_submit: "异步提交"};
+  return `${operations[profile.operation] ?? profile.operation} · ${modes[profile.responseMode] ?? profile.responseMode}`;
+}
 
 function channelHealthDescription(channel: GroupChannel): string {
   if (channel.status !== "active") return "管理员已停用";
@@ -277,10 +287,15 @@ export default function ModelRelayPanel({
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [editingModel, setEditingModel] = useState<ProjectModel | null>(null);
+  const [selectedProfileId, setSelectedProfileId] = useState("");
   const [draftChannels, setDraftChannels] = useState<GroupChannel[]>([]);
   const [draftMode, setDraftMode] = useState<"manual" | "automatic">("manual");
   const [fixedChannelIds, setFixedChannelIds] = useState<string[]>([]);
   const [dialogError, setDialogError] = useState("");
+  const selectedProfile = editingModel?.scoreProfiles?.find((profile) => profile.id === selectedProfileId)
+    ?? editingModel?.scoreProfiles?.[0];
+  const selectedScoreUpdatedAt = selectedProfile ? selectedProfile.updatedAt : editingModel?.weightUpdatedAt;
+  const selectedScoreError = selectedProfile ? selectedProfile.error : editingModel?.weightError;
 
   const activeProjectName = projects.some((item) => item.name === projectName)
     ? projectName
@@ -384,6 +399,7 @@ export default function ModelRelayPanel({
     setFixedChannelIds([]);
     setDraftChannels((model.channels ?? []).map((item) => ({ ...item })));
     setDraftMode(model.routingMode ?? "manual");
+    setSelectedProfileId(model.defaultScoreProfile ?? model.scoreProfiles?.[0]?.id ?? "");
     setEditingModel(model);
   }
 
@@ -451,18 +467,23 @@ export default function ModelRelayPanel({
           <fieldset className="channelRoutingMode"><legend>权重模式</legend>
             <label><input type="radio" name="routingMode" checked={draftMode === "manual"} onChange={() => setDraftMode("manual")} />手动权重</label>
             <label><input type="radio" name="routingMode" checked={draftMode === "automatic"} onChange={() => setDraftMode("automatic")} />自动权重</label>
-            <small>自动模式以手动权重为基准，根据最近 60 分钟成功率和响应时间调整；每 60 秒更新，少于 20 次沿用基准。</small>
+            <small>自动模式以手动权重为基准，按请求类型使用最近 60 分钟成功率和耗时评分；至少两个渠道各有 20 次已知结果和 20 次有效耗时。正常调整每次不超过 20%，样本不足或统计失败时立即回退。</small>
           </fieldset>
           <p className="channelGroupNotice">上方比例按当前勾选的全部渠道计算。每次请求先筛选健康且能力兼容的渠道，再按候选渠道权重重新计算比例。确认上游未受理时可安全切换，结果未知时不会重复提交。</p>
           {dialogError && <div className="formError" role="alert">{dialogError}</div>}
           {editingModel.routingMode === "automatic" && <section className="dynamicWeightSummary" aria-label="当前自动权重">
             <strong>已保存配置的当前生效比例</strong>
-            <small>{editingModel.weightError ? "统计暂不可用，当前使用手动基准" : editingModel.weightUpdatedAt ? `评分时间：${new Date(editingModel.weightUpdatedAt).toLocaleString()}` : "等待评分"}。修改配置后保存生效。</small>
-            {(editingModel.channels ?? []).map((item) => <div key={item.channelId} className="dynamicWeightRow">
-              <b>{item.name}</b><span>基准 {formatSharePercent(channelSharePercent(editingModel.channels ?? [], item.channelId))} → 生效 {formatSharePercent(item.dynamicWeight?.effectivePercent ?? channelSharePercent(editingModel.channels ?? [], item.channelId))} · 系数 {(item.dynamicWeight?.factor ?? 1).toFixed(2)}</span>
-              <div className="dynamicWeightTrack"><i style={{width:`${item.dynamicWeight?.effectivePercent ?? channelSharePercent(editingModel.channels ?? [], item.channelId)}%`}} /></div>
-              <small>{item.dynamicWeight?.status === "insufficient" ? "样本不足，暂用手动基准" : item.dynamicWeight?.status === "comparison_insufficient" ? "可比较渠道不足，暂用手动基准" : item.dynamicWeight?.status === "error" ? "统计不可用，暂用手动基准" : "自动调整中"} · 已知 {item.dynamicWeight?.sampleCount ?? "—"} 次 · 成功率 {item.dynamicWeight?.successRate == null ? "—" : `${(item.dynamicWeight.successRate * 100).toFixed(1)}%`} · 平均 {item.dynamicWeight?.averageResponseMs == null ? "—" : `${Math.round(item.dynamicWeight.averageResponseMs)} ms`}</small>
-            </div>)}
+            {editingModel.scoreProfiles?.length ? <label>请求类型 <select aria-label="请求类型" value={selectedProfile?.id ?? ""} onChange={(event) => setSelectedProfileId(event.target.value)}>{editingModel.scoreProfiles.map((profile) => <option key={profile.id} value={profile.id}>{scoreProfileLabel(profile)}</option>)}</select></label> : null}
+            <small>{selectedScoreError ? "统计暂不可用，当前使用手动基准" : selectedScoreUpdatedAt ? `评分时间：${new Date(selectedScoreUpdatedAt).toLocaleString()}` : "等待评分"}。耗时口径：{!selectedProfile ? "旧版评分口径" : selectedProfile.latencyKind === "first_text" ? "首字耗时" : selectedProfile.latencyKind === "submit" ? "提交耗时" : "完整响应耗时"}。修改配置后保存生效。</small>
+            {(editingModel.channels ?? []).map((item) => {
+              const weight = selectedProfile ? selectedProfile.channels[item.channelId] : item.dynamicWeight;
+              const share = weight?.effectivePercent ?? channelSharePercent(editingModel.channels ?? [], item.channelId);
+              return <div key={item.channelId} className="dynamicWeightRow">
+                <b>{item.name}</b><span>基准 {formatSharePercent(channelSharePercent(editingModel.channels ?? [], item.channelId))} → 生效 {formatSharePercent(share)} · 系数 {(weight?.factor ?? 1).toFixed(2)}</span>
+                <div className="dynamicWeightTrack"><i style={{width:`${share}%`}} /></div>
+                <small>{!weight ? "暂无评分，暂用手动基准" : weight.status === "insufficient" ? "样本不足，暂用手动基准（已知结果或有效耗时未达门槛）" : weight.status === "comparison_insufficient" ? "可比较渠道不足，暂用手动基准" : weight.status === "error" ? "统计不可用，暂用手动基准" : "自动调整中"} · 已知 {weight?.sampleCount ?? "—"} 次 · 有效耗时 {weight?.durationCount ?? "—"} 次 · 成功率 {weight?.successRate == null ? "—" : `${(weight.successRate * 100).toFixed(1)}%`} · 平均 {weight?.averageResponseMs == null ? "—" : `${Math.round(weight.averageResponseMs)} ms`}</small>
+              </div>;
+            })}
           </section>}
           <section className="channelAllocationSummary" aria-label="渠道流量分配预览">
             <div className="channelAllocationHead">

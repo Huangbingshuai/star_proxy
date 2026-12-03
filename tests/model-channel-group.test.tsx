@@ -92,6 +92,65 @@ it('自动模式展示样本回退并可切换保存手动模式', async () => {
   await waitFor(() => expect(api).toHaveBeenCalledWith('/api/internal/project/p/models/glm-5.2/channels',expect.objectContaining({body:expect.stringContaining('"routingMode":"automatic"')})));
 });
 
+it('切换请求类型时显示对应样本和耗时口径', async () => {
+  const model = {model:'glm-5.2',displayName:'GLM 5.2',provider:'volcengine_ark',providers:['volcengine_ark'],modality:'text',enabled:true,version:1,routingMode:'automatic',defaultScoreProfile:'chat:sync',
+    scoreProfiles:[
+      {id:'chat:sync',operation:'chat',responseMode:'sync',latencyKind:'complete',updatedAt:null,error:false,channels:{one:{factor:1,effectivePercent:100,sampleCount:25,durationCount:25,averageResponseMs:100,status:'ready'}}},
+      {id:'chat:stream',operation:'chat',responseMode:'stream',latencyKind:'first_text',updatedAt:null,error:false,channels:{one:{factor:1,effectivePercent:100,sampleCount:7,durationCount:3,averageResponseMs:40,status:'insufficient'}}},
+    ],channels:[{channelId:'one',name:'方舟一',provider:'volcengine_ark',status:'active',weight:1}]};
+  const api = vi.fn(async (path:string) => {
+    if (path.includes('/provider/channels')) return {channels:[{id:'one',name:'方舟一',provider:'volcengine_ark',status:'active',credentialId:'cred'}]};
+    if (path.includes('/model/catalog') || path.endsWith('/models')) return {models:[model]};
+    return {usage:[],tasks:[]};
+  });
+  const user = userEvent.setup();
+  render(<ModelRelayPanel projects={[{name:'p',displayName:'项目'}]} apiKeys={[]} adminApi={api}/>);
+  await user.click(await screen.findByRole('button',{name:'配置GLM 5.2渠道'}));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByText(/完整响应耗时/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/有效耗时 25 次/)).toBeInTheDocument();
+  await user.selectOptions(within(dialog).getByLabelText('请求类型'), 'chat:stream');
+  expect(within(dialog).getByText(/首字耗时/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/已知 7 次 · 有效耗时 3 次/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/样本不足，暂用手动基准/)).toBeInTheDocument();
+});
+
+it('未启用模型仍可配置渠道并关闭弹窗', async () => {
+  const model = {model:'glm-5.2',displayName:'GLM 5.2',provider:'volcengine_ark',providers:['volcengine_ark'],modality:'text',enabled:false,version:1,routingMode:'manual',channels:[{channelId:'one',name:'方舟一',provider:'volcengine_ark',status:'active',weight:1}]};
+  const api = vi.fn(async (path:string) => {
+    if (path.includes('/provider/channels')) return {channels:[{id:'one',name:'方舟一',provider:'volcengine_ark',status:'active',credentialId:'cred'}]};
+    if (path.includes('/model/catalog') || path.endsWith('/models')) return {models:[model]};
+    return {usage:[],tasks:[]};
+  });
+  const user = userEvent.setup();
+  render(<ModelRelayPanel projects={[{name:'p',displayName:'项目'}]} apiKeys={[]} adminApi={api}/>);
+  expect(await screen.findByLabelText('启用GLM 5.2')).not.toBeChecked();
+  await user.click(screen.getByRole('button',{name:'配置GLM 5.2渠道'}));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByLabelText('手动权重')).toBeChecked();
+  expect(within(dialog).queryByLabelText(/全局.*中转/)).not.toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button',{name:'关闭'}));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('兼容旧版动态权重字段并可关闭自动评分详情', async () => {
+  const model = {model:'glm-5.2',displayName:'GLM 5.2',provider:'volcengine_ark',providers:['volcengine_ark'],modality:'text',enabled:true,version:1,routingMode:'automatic',weightUpdatedAt:'2026-12-03T00:00:00Z',channels:[{channelId:'one',name:'方舟一',provider:'volcengine_ark',status:'active',weight:1,dynamicWeight:{factor:1.2,effectivePercent:100,sampleCount:20,successRate:0.95,averageResponseMs:80,status:'ready'}}]};
+  const api = vi.fn(async (path:string) => {
+    if (path.includes('/provider/channels')) return {channels:[{id:'one',name:'方舟一',provider:'volcengine_ark',status:'active',credentialId:'cred'}]};
+    if (path.includes('/model/catalog') || path.endsWith('/models')) return {models:[model]};
+    return {usage:[],tasks:[]};
+  });
+  const user = userEvent.setup();
+  render(<ModelRelayPanel projects={[{name:'p',displayName:'项目'}]} apiKeys={[]} adminApi={api}/>);
+  await user.click(await screen.findByRole('button',{name:'配置GLM 5.2渠道'}));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByText(/系数 1.20/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/旧版评分口径/)).toBeInTheDocument();
+  expect(within(dialog).queryByLabelText('请求类型')).not.toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button',{name:'关闭'}));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
 it('渠道组保存冲突时保留编辑并提示刷新', async () => {
   const model = {model:'glm-5.2',displayName:'GLM 5.2',provider:'volcengine_ark',manufacturer:'zhipu',providers:['volcengine_ark'],modality:'text',enabled:true,channelId:'one',version:1,channels:[{channelId:'one',name:'方舟一',provider:'volcengine_ark',status:'active',weight:1,primary:true}]};
   const api = vi.fn(async (path: string, init?: RequestInit) => {
