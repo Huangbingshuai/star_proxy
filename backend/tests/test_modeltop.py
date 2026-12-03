@@ -36,6 +36,11 @@ def test_images_protocol_real_usage_billing_idempotency_logs(tmp_path, model):
     alias = modeltop_alias(model)
     with relay_client(tmp_path) as client:
         key_id, key, channel = provision(client, provider="modeltop", alias=alias, upstream_model="not-client-controlled")
+        client.app.state.billing.set_rate(alias, current_month(), {"rules": [
+            {"metric": "input_tokens", "dimension": "text", "unitSize": 1000000, "unitPriceYuan": "1"},
+            {"metric": "input_tokens", "dimension": "image", "unitSize": 1000000, "unitPriceYuan": "2"},
+            {"metric": "output_tokens", "dimension": "image", "unitSize": 1000000, "unitPriceYuan": "3"},
+        ]}, SUPER_ACTOR)
         client.app.state.provider_relay.transport = httpx.MockTransport(handler)
         headers = {"Authorization": "Bearer " + key, "Idempotency-Key": "image-once"}
         payload = {"model": alias, "prompt": "a cup", "n": 1, "response_format": "b64_json"}

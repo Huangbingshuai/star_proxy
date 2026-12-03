@@ -161,7 +161,7 @@ curl -b admin-cookies.txt \
 "officialSource": {"version": "2026-10-14", "url": "https://docs.byteplus.com/en/docs/ModelArk/model-pricing", "currency": "USD", "fxRateToCny": "6.705025"}
 ```
 
-`currency` 为 `USD` 表示官方按美元公示、价目已按 `fxRateToCny` 折算成人民币写入全局价目；折算金额不叠加加价，也不随市场汇率自动变化。`officialSource` 为空表示该模型没有内置官方价目，价格完全由超级管理员维护。
+`currency` 为 `USD` 表示官方按美元公示；`referenceRates` 中的参考金额按 `fxRateToCny` 折算成人民币展示，不随市场汇率自动变化，也不会自动成为客户销售价。销售价由超级管理员在“模型价格”页面单独设置。`officialSource` 为空表示该模型没有内置官方参考价。
 
 普通管理员控制台不会在“项目模型”启停列表中混排价格，而是通过独立的“模型价格”页面读取本接口。该页面：
 

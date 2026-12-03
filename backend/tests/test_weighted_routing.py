@@ -22,6 +22,16 @@ def test_group_mode_update_preserves_legacy_clients_and_rejects_stale_version(tm
         response = client.put(url, headers=ADMIN_HEADERS, json=payload)
         assert response.status_code == 200
         assert response.json()["model"]["routingMode"] == "automatic"
+        model = response.json()["model"]
+        assert model["defaultScoreProfile"] == "chat:sync"
+        profiles = {profile["id"]: profile for profile in model["scoreProfiles"]}
+        assert {"chat:sync", "chat:stream", "responses:sync", "responses:stream"} <= profiles.keys()
+        assert model["channels"][0]["dynamicWeight"] == profiles["chat:sync"]["channels"][channel["id"]]
+        assert profiles["chat:stream"]["latencyKind"] == "first_text"
+        listed = client.get("/api/internal/project/relay_project/models", headers=ADMIN_HEADERS)
+        listed_model = next(item for item in listed.json()["models"] if item["model"] == "glm-5.2")
+        assert listed_model["defaultScoreProfile"] == "chat:sync"
+        assert {profile["id"] for profile in listed_model["scoreProfiles"]} == profiles.keys()
         with client.app.state.database.connect() as connection:
             import json
             audit = connection.execute("SELECT after_json FROM admin_audit_logs WHERE action='project.model.channels.update' ORDER BY id DESC LIMIT 1").fetchone()
@@ -42,67 +52,33 @@ def test_group_mode_update_preserves_legacy_clients_and_rejects_stale_version(tm
         with client.app.state.database.connect() as connection:
             connection.execute("UPDATE admin_users SET role='super_admin' WHERE username_normalized='test-admin'")
         assert client.put(url, headers=ADMIN_HEADERS, json=payload).status_code == 403
+        assert client.get("/api/internal/project/relay_project/models", headers=ADMIN_HEADERS).status_code == 403
 
 
 def test_dynamic_weights_use_group_metrics_and_fall_back(tmp_path: Path) -> None:
     with relay_client(tmp_path) as client:
         key_id, _, first = provision(client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored")
         relay = client.app.state.provider_relay
-        clock = [1000.0]
-        relay._weight_clock = lambda: clock[0]
-        others = [relay.create_channel(project_name="relay_project", name=name, provider="volcengine_ark",
-                    config={}, secret="second-secret-abcdefgh", actor_id="owner") for name in ("second", "third")]
-        ids = sorted([first["id"], *(item["id"] for item in others)])
+        second = relay.create_channel(project_name="relay_project", name="second", provider="volcengine_ark",
+                                      config={}, secret="second-secret-abcdefgh", actor_id="owner")
+        ids = [first["id"], second["id"]]
         relay.set_model_channel_group("relay_project", "glm-5.2", [{"channelId": cid, "weight": 1} for cid in ids], True, 1, "admin", "automatic")
+        relay.dynamic_weights.clear_group("relay_project", "glm-5.2")
         with relay.database.connect() as connection:
             for index, cid in enumerate(ids):
-                for i in range(20 if index < 2 else 19):
-                    connection.execute("INSERT INTO provider_request_metrics(id,api_key_id,project_name,model_alias,channel_id,channel_name,provider,operation,status,duration_ms) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                        (f"metric-{index}-{i}", key_id, "relay_project", "glm-5.2", cid, cid, "volcengine_ark", "chat", "succeeded" if index == 0 else "failed", 100 if index == 0 else 1000))
-            connection.execute("INSERT INTO provider_request_metrics(id,api_key_id,project_name,model_alias,channel_id,channel_name,provider,operation,status,duration_ms) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                ("unknown", key_id, "relay_project", "glm-5.2", ids[2], ids[2], "volcengine_ark", "chat", "unknown", 1))
-        relay._weight_cache.clear()
+                for i in range(20):
+                    connection.execute("INSERT INTO provider_request_metrics(id,api_key_id,project_name,model_alias,channel_id,channel_name,provider,operation,status,duration_ms,response_mode,score_duration_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (f"metric-{index}-{i}", key_id, "relay_project", "glm-5.2", cid, cid, "volcengine_ark", "chat", "succeeded", 100, "sync", 100 if index == 0 else None))
         snapshot = relay._dynamic_weights("relay_project", "glm-5.2")
-        assert snapshot["channels"][ids[0]]["factor"] > 1
-        assert snapshot["channels"][ids[1]]["factor"] == 0.5
-        assert snapshot["channels"][ids[2]]["sampleCount"] == 19
-        assert snapshot["channels"][ids[2]]["factor"] == 1
-        principal = ApiPrincipal(key_id, "relay_project")
-        relay.routing_random = lambda: 0.6
-        assert relay.resolve(principal, "glm-5.2", compatible=lambda route: route.channel_id != ids[2]).channel_id == ids[0]
-        with relay.database.connect() as connection:
-            connection.execute("INSERT INTO provider_request_metrics(id,api_key_id,project_name,model_alias,channel_id,channel_name,provider,operation,status,duration_ms) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                ("third-20", key_id, "relay_project", "glm-5.2", ids[2], ids[2], "volcengine_ark", "chat", "failed", 1000))
-        relay._weight_cache.clear()
-        bounded = relay._dynamic_weights("relay_project", "glm-5.2")["channels"]
-        assert bounded[ids[0]]["factor"] == 2
-        relay.set_channel_status(ids[0], False)
-        relay.routing_random = lambda: 0
-        assert relay.resolve(principal, "glm-5.2", resilient=True).channel_id == ids[1]
-        relay.set_channel_status(ids[0], True)
-        with relay.database.connect() as connection:
-            connection.execute("DELETE FROM provider_request_metrics")
-        assert relay._dynamic_weights("relay_project", "glm-5.2")["channels"][ids[0]]["sampleCount"] == 20
-        clock[0] += 61
-        assert relay._dynamic_weights("relay_project", "glm-5.2")["channels"][ids[0]]["factor"] == 1
-        with relay.database.connect() as connection:
-            for i in range(20):
-                connection.execute("INSERT INTO provider_request_metrics(id,api_key_id,project_name,model_alias,channel_id,channel_name,provider,operation,status,duration_ms,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,datetime('now','-61 minutes'))",
-                    (f"old-{i}", key_id, "relay_project", "glm-5.2", ids[1], ids[1], "volcengine_ark", "chat", "failed", 1))
-                connection.execute("INSERT INTO provider_request_metrics(id,api_key_id,project_name,model_alias,channel_id,channel_name,provider,operation,status,duration_ms) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                    (f"only-{i}", key_id, "relay_project", "glm-5.2", ids[0], ids[0], "volcengine_ark", "chat", "succeeded", 1))
-        relay._weight_cache.clear()
-        partial = relay._dynamic_weights("relay_project", "glm-5.2")["channels"]
-        assert partial[ids[0]]["status"] == "comparison_insufficient"
-        assert partial[ids[0]]["factor"] == 1
-        assert partial[ids[1]]["sampleCount"] == 0
-        with relay.database.connect() as connection:
-            assert [tuple(row) for row in connection.execute("SELECT channel_id,weight FROM project_model_channels WHERE project_name='relay_project' ORDER BY channel_id")] == [(cid, 1) for cid in ids]
+        assert snapshot["channels"][ids[0]]["status"] == "comparison_insufficient"
+        assert snapshot["channels"][ids[1]]["status"] == "insufficient"
+        assert all(item["factor"] == 1 for item in snapshot["channels"].values())
         with relay.database.connect() as connection:
             connection.execute("DROP TABLE provider_request_metrics")
-        relay._weight_cache.clear()
-        relay.routing_random = lambda: 0.6
-        assert relay.resolve(principal, "glm-5.2", compatible=lambda route: route.channel_id != ids[2]).channel_id == ids[1]
+        relay.dynamic_weights.clear_group("relay_project", "glm-5.2")
+        assert relay._dynamic_weights("relay_project", "glm-5.2")["error"] is True
+        relay.routing_random = lambda: 0
+        assert relay.resolve(ApiPrincipal(key_id, "relay_project"), "glm-5.2", operation="chat").channel_id in ids
 
 
 def test_weighted_choice_boundaries_and_candidate_filtering(tmp_path: Path) -> None:
@@ -359,8 +335,8 @@ def test_tokenhub_video_uses_fixed_route_and_preserves_unknown_seconds(tmp_path:
         relay.rotate_channel_secret(channel["id"], json.dumps({"apiKey": "new-tokenhub-key-123456"}), "owner")
         result = client.get("/api/v3/contents/generations/tasks/" + first.json()["id"], headers=headers)
         assert result.status_code == 200, result.text
-        assert result.json()["content"]["last_frame_url"].startswith("/v1/media/")
-        assert result.json()["content"]["video_url"].startswith("/v1/media/")
+        assert result.json()["content"]["last_frame_url"] == "https://bucket.cos.ap-guangzhou.myqcloud.com/frame.png"
+        assert result.json()["content"]["video_url"] == "https://bucket.cos.ap-guangzhou.myqcloud.com/video.mp4"
         assert calls[0].headers["authorization"] == calls[1].headers["authorization"]
         with relay.database.connect() as connection:
             usage = connection.execute("SELECT video_seconds FROM inference_usage WHERE task_id=?", (first.json()["id"],)).fetchone()

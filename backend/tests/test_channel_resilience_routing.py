@@ -5,6 +5,7 @@ import json
 import pytest
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 from test_vega_image_vl import _configured_tokenhub_client
 from test_provider_relay import provision, relay_client
 
@@ -83,7 +84,7 @@ def test_text_connect_failure_switches_once_but_read_timeout_never_replays(tmp_p
             relay = client.app.state.provider_relay
             second = relay.create_channel(project_name="relay_project", name="second", provider="volcengine_ark", config={}, secret="second-secret", actor_id="admin")
             group = next(item for item in relay.project_models("relay_project") if item["model"] == "glm-5.2")
-            relay.set_model_channel_group("relay_project", "glm-5.2", [{"channelId": first["id"], "weight": 1}, {"channelId": second["id"], "weight": 1}], True, group["version"], "admin")
+            relay.set_model_channel_group("relay_project", "glm-5.2", [{"channelId": first["id"], "weight": 1}, {"channelId": second["id"], "weight": 1}], True, group["version"], "admin", "automatic")
             relay.routing_random = lambda: 0
             attempted = []
             def handle(request):
@@ -94,7 +95,11 @@ def test_text_connect_failure_switches_once_but_read_timeout_never_replays(tmp_p
                     return httpx.Response(200, json={"id": "provider-response-id", "output": [], "usage": {"total_tokens": 1}})
                 return httpx.Response(200, json={"id": "provider-response-id", "model": "upstream", "choices": [], "usage": {"total_tokens": 1}})
             relay.transport = httpx.MockTransport(handle)
-            response = client.post(path, headers={"Authorization": "Bearer " + key}, json=payload)
+            with patch.object(relay.dynamic_weights, "snapshot", wraps=relay.dynamic_weights.snapshot) as score:
+                response = client.post(path, headers={"Authorization": "Bearer " + key}, json=payload)
+            operation = "responses" if path.endswith("/responses") else "chat"
+            assert len(score.call_args_list) == expected_calls
+            assert all(call.args == ("relay_project", "glm-5.2", operation, "sync") for call in score.call_args_list)
             assert response.status_code == expected_status
             assert len(attempted) == expected_calls
             if expected_calls == 2:
@@ -103,13 +108,39 @@ def test_text_connect_failure_switches_once_but_read_timeout_never_replays(tmp_p
                     assert connection.execute("SELECT COUNT(*) FROM inference_usage WHERE status='succeeded'").fetchone()[0] == 1
 
 
+def test_nonstream_text_scores_full_response_without_changing_usage_count(tmp_path):
+    with relay_client(tmp_path) as client:
+        _, key, _ = provision(client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored")
+        relay = client.app.state.provider_relay
+        relay.transport = httpx.MockTransport(lambda request: httpx.Response(200, json={
+            "id": "provider-response", "choices": [], "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3},
+        }))
+        response = client.post(
+            "/v1/chat/completions",
+            headers={"Authorization": "Bearer " + key},
+            json={"model": "glm-5.2", "messages": [{"role": "user", "content": "hello"}]},
+        )
+        assert response.status_code == 200, response.text
+        with relay.database.connect() as connection:
+            metric = connection.execute(
+                "SELECT status,duration_ms,response_mode,score_duration_ms FROM provider_request_metrics WHERE operation='chat'"
+            ).fetchone()
+            successful_usage = connection.execute(
+                "SELECT COUNT(*) FROM inference_usage WHERE status='succeeded'"
+            ).fetchone()[0]
+        assert metric["status"] == "succeeded"
+        assert metric["response_mode"] == "sync"
+        assert metric["score_duration_ms"] == metric["duration_ms"]
+        assert successful_usage == 1
+
+
 def test_stream_connect_failure_switches_before_any_output(tmp_path):
     with relay_client(tmp_path) as client:
         _, key, first = provision(client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored")
         relay = client.app.state.provider_relay
         second = relay.create_channel(project_name="relay_project", name="second", provider="volcengine_ark", config={}, secret="second-secret", actor_id="admin")
         group = next(item for item in relay.project_models("relay_project") if item["model"] == "glm-5.2")
-        relay.set_model_channel_group("relay_project", "glm-5.2", [{"channelId": first["id"], "weight": 1}, {"channelId": second["id"], "weight": 1}], True, group["version"], "admin")
+        relay.set_model_channel_group("relay_project", "glm-5.2", [{"channelId": first["id"], "weight": 1}, {"channelId": second["id"], "weight": 1}], True, group["version"], "admin", "automatic")
         relay.routing_random = lambda: 0
         calls = []
         def handle(request):
@@ -118,7 +149,10 @@ def test_stream_connect_failure_switches_before_any_output(tmp_path):
                 raise httpx.ConnectError("simulated", request=request)
             return httpx.Response(200, text='data: {"id":"ok","model":"upstream","choices":[]}\n\ndata: [DONE]\n\n')
         relay.transport = httpx.MockTransport(handle)
-        response = client.post("/v1/chat/completions", headers={"Authorization": "Bearer " + key}, json={"model": "glm-5.2", "messages": [], "stream": True})
+        with patch.object(relay.dynamic_weights, "snapshot", wraps=relay.dynamic_weights.snapshot) as score:
+            response = client.post("/v1/chat/completions", headers={"Authorization": "Bearer " + key}, json={"model": "glm-5.2", "messages": [], "stream": True})
+        assert len(score.call_args_list) == 2
+        assert all(call.args == ("relay_project", "glm-5.2", "chat", "stream") for call in score.call_args_list)
         assert response.status_code == 200
         assert '"id":"ok"' not in response.text
         assert '"model":"glm-5.2"' in response.text
@@ -148,6 +182,9 @@ def test_stream_interruption_after_output_never_replays(tmp_path):
         assert '"code": "model_service_unavailable"' in response.text
         assert '"request_id": "req_' in response.text
         assert len(calls) == 1
+        with relay.database.connect() as connection:
+            metric = connection.execute("SELECT status,response_mode,score_duration_ms FROM provider_request_metrics WHERE operation='chat'").fetchone()
+            assert tuple(metric) == ("unknown", "stream", None)
 
 
 def test_embedding_connect_failure_switches_channel_and_records_usage_once(tmp_path):
@@ -167,9 +204,55 @@ def test_embedding_connect_failure_switches_channel_and_records_usage_once(tmp_p
         assert len(calls) == 2 and calls[0] != calls[1]
         with relay.database.connect() as connection:
             assert connection.execute("SELECT COUNT(*) FROM inference_usage WHERE status='succeeded'").fetchone()[0] == 1
-            metrics = connection.execute("SELECT channel_id,status FROM provider_request_metrics WHERE operation='embeddings' ORDER BY rowid").fetchall()
+            metrics = connection.execute("SELECT channel_id,status,response_mode,score_duration_ms FROM provider_request_metrics WHERE operation='embeddings' ORDER BY rowid").fetchall()
             assert [row['status'] for row in metrics] == ['failed', 'succeeded']
             assert metrics[0]['channel_id'] != metrics[1]['channel_id']
+            assert all(row['response_mode'] == 'sync' and row['score_duration_ms'] is not None for row in metrics)
+
+
+def test_multimodal_embedding_retry_keeps_score_profile(tmp_path):
+    with relay_client(tmp_path) as client:
+        key, relay, first, second = two_channels(client, "volcengine_ark", "doubao-embedding-vision")
+        relay.set_model_channel_group("relay_project", "doubao-embedding-vision",
+            [{"channelId": first["id"], "weight": 1}, {"channelId": second["id"], "weight": 1}], True, 2, "admin", "automatic")
+        calls = []
+        def handle(request):
+            calls.append(request)
+            if len(calls) == 1:
+                raise httpx.ConnectError("simulated", request=request)
+            return httpx.Response(200, json={"data": [{"embedding": [0.1]}]})
+        relay.transport = httpx.MockTransport(handle)
+        with patch.object(relay.dynamic_weights, "snapshot", wraps=relay.dynamic_weights.snapshot) as score:
+            response = client.post("/v1/embeddings/multimodal", headers={"Authorization": "Bearer " + key},
+                                   json={"model": "doubao-embedding-vision", "input": [{"type": "text", "text": "hello"}]})
+        assert response.status_code == 200, response.text
+        assert len(score.call_args_list) == 2
+        assert all(call.args == ("relay_project", "doubao-embedding-vision", "embeddings_multimodal", "sync") for call in score.call_args_list)
+        with relay.database.connect() as connection:
+            rows = connection.execute("SELECT operation,score_operation,response_mode FROM provider_request_metrics ORDER BY rowid").fetchall()
+        assert [tuple(row) for row in rows] == [("embeddings", "embeddings_multimodal", "sync")] * 2
+
+
+def test_async_image_retry_keeps_submit_profile(tmp_path):
+    with _configured_tokenhub_client(tmp_path, "image_profile") as (client, key, relay):
+        group = next(model for model in relay.project_models("image_profile") if model["model"] == "vega-image-1.0-lite")
+        second = relay.create_channel(project_name="image_profile", name="second", provider="vega", config={},
+                                      secret=json.dumps({"apiKey": "second-placeholder-key"}), actor_id="admin")
+        members = [{"channelId": group["channels"][0]["channelId"], "weight": 1}, {"channelId": second["id"], "weight": 1}]
+        relay.set_model_channel_group("image_profile", "vega-image-1.0-lite", members, True, group["version"], "admin", "automatic")
+        calls = []
+        def handle(request):
+            calls.append(request)
+            if len(calls) == 1:
+                raise httpx.ConnectError("simulated", request=request)
+            return httpx.Response(200, json={"task_id": "image-task"})
+        relay.transport = httpx.MockTransport(handle)
+        with patch.object(relay.dynamic_weights, "snapshot", wraps=relay.dynamic_weights.snapshot) as score:
+            response = client.post("/v1/images/tasks", headers={"Authorization": "Bearer " + key, "Idempotency-Key": "img-profile"},
+                                   json={"model": "vega-image-1.0-lite", "prompt": "lake"})
+        assert response.status_code == 200, response.text
+        assert len(score.call_args_list) == 2
+        assert all(call.args == ("image_profile", "vega-image-1.0-lite", "image", "async_submit") for call in score.call_args_list)
 
 
 def test_speech_connect_failure_switches_and_response_failures_do_not_replay(tmp_path):
@@ -244,6 +327,9 @@ def test_asr_connect_failure_retries_same_logical_task_and_pins_selected_channel
                 credentials[relay.vault.decrypt(row["secret_ciphertext"])] = (row["channel_id"], row["id"])
             assert tuple(task) == credentials[calls[1]]
             assert connection.execute("SELECT COUNT(*) FROM inference_tasks WHERE idempotency_key='asr-safe'").fetchone()[0] == 1
+            metrics = connection.execute("SELECT response_mode,score_duration_ms FROM provider_request_metrics WHERE operation='asr'").fetchall()
+            assert len(metrics) == 2
+            assert all(row['response_mode'] == 'async_submit' and row['score_duration_ms'] is not None for row in metrics)
 
 
 def test_image_connection_failure_retries_one_logical_task(tmp_path):
@@ -270,9 +356,10 @@ def test_image_connection_failure_retries_one_logical_task(tmp_path):
         with relay.database.connect() as connection:
             assert connection.execute("SELECT COUNT(*) FROM inference_tasks WHERE idempotency_key='safe-image'").fetchone()[0] == 1
             assert connection.execute("SELECT COUNT(*) FROM inference_usage WHERE status='succeeded'").fetchone()[0] == 1
-            metrics = connection.execute("SELECT channel_id,status FROM provider_request_metrics WHERE operation='image' ORDER BY rowid").fetchall()
+            metrics = connection.execute("SELECT channel_id,status,response_mode,score_duration_ms FROM provider_request_metrics WHERE operation='image' ORDER BY rowid").fetchall()
             assert [row['status'] for row in metrics] == ['failed', 'succeeded']
             assert metrics[0]['channel_id'] != metrics[1]['channel_id']
+            assert all(row['response_mode'] == 'sync' and row['score_duration_ms'] is not None for row in metrics)
 
 
 def test_video_connection_failure_retries_one_logical_task(tmp_path):
@@ -281,7 +368,7 @@ def test_video_connection_failure_retries_one_logical_task(tmp_path):
         relay = client.app.state.provider_relay
         second = relay.create_channel(project_name="relay_project", name="second", provider="byteplus_modelark", config={}, secret="second-secret", actor_id="admin")
         group = next(item for item in relay.project_models("relay_project") if item["model"] == "dreamina-seedance-2.0")
-        relay.set_model_channel_group("relay_project", "dreamina-seedance-2.0", [{"channelId": first["id"], "weight": 1}, {"channelId": second["id"], "weight": 1}], True, group["version"], "admin")
+        relay.set_model_channel_group("relay_project", "dreamina-seedance-2.0", [{"channelId": first["id"], "weight": 1}, {"channelId": second["id"], "weight": 1}], True, group["version"], "admin", "automatic")
         relay.routing_random = lambda: 0
         calls = []
         def handle(request):
@@ -292,7 +379,10 @@ def test_video_connection_failure_retries_one_logical_task(tmp_path):
         relay.transport = httpx.MockTransport(handle)
         headers = {"Authorization": "Bearer " + key, "Idempotency-Key": "safe-video"}
         payload = {"model": "dreamina-seedance-2.0", "content": [{"type": "text", "text": "sea"}], "duration": 4}
-        response = client.post("/api/v3/contents/generations/tasks", headers=headers, json=payload)
+        with patch.object(relay.dynamic_weights, "snapshot", wraps=relay.dynamic_weights.snapshot) as score:
+            response = client.post("/api/v3/contents/generations/tasks", headers=headers, json=payload)
+        assert len(score.call_args_list) == 2
+        assert all(call.args == ("relay_project", "dreamina-seedance-2.0", "video", "async_submit") for call in score.call_args_list)
         assert response.status_code == 200, response.text
         assert len(calls) == 2 and calls[0] != calls[1]
         assert client.post("/api/v3/contents/generations/tasks", headers=headers, json=payload).status_code == 200
@@ -305,6 +395,9 @@ def test_video_connection_failure_retries_one_logical_task(tmp_path):
                 credential = connection.execute("SELECT id,secret_ciphertext FROM provider_credentials WHERE channel_id=? AND status='active'", (channel["id"],)).fetchone()
                 credentials["Bearer " + relay.vault.decrypt(credential["secret_ciphertext"])] = (channel["id"], credential["id"])
             assert tuple(task) == credentials[calls[1]]
+            metrics = connection.execute("SELECT response_mode,duration_ms,score_duration_ms FROM provider_request_metrics WHERE operation='video'").fetchall()
+            assert len(metrics) == 2
+            assert all(row['response_mode'] == 'async_submit' and row['score_duration_ms'] == row['duration_ms'] for row in metrics)
 
 
 def test_concurrent_video_key_does_not_duplicate_safe_fallback_submission(tmp_path):

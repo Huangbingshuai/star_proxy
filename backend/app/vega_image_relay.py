@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 
@@ -10,6 +11,8 @@ from . import vega_image
 from .errors import ApiError
 from .platform_media_meter import count_input_images, count_output_images
 from .platform_tokenizer import TOKENIZER_VERSION, count_segmented_tokens
+
+logger = logging.getLogger(__name__)
 
 
 class VegaImages:
@@ -42,7 +45,7 @@ class VegaImages:
             raise ApiError("生图任务不存在", 404, "image_task_not_found")
         return task
 
-    async def create(self, principal, alias, payload, idempotency_key):
+    async def create(self, principal, alias, payload, idempotency_key, *, response_mode="async_submit", metric_reference=None):
         if isinstance(idempotency_key, str) and idempotency_key:
             from .provider_relay import _request_hash
             existing = self.relay._find_idempotent_task(
@@ -56,7 +59,7 @@ class VegaImages:
                         raise ApiError("腾讯云点播渠道已退役；历史未完成任务不再查询",
                                        410, "legacy_vod_retired", details={"taskId": saved["id"]})
                 return self.public(saved)
-        route = self.relay.resolve(principal, alias, operation="image", resilient=True)
+        route = self.relay.resolve(principal, alias, operation="image", resilient=True, response_mode=response_mode)
         if route.provider != "vega" or route.alias not in vega_image.MODELS:
             raise ApiError("该模型不支持Vega异步生图接口", 422, "image_provider_unsupported")
         if not self.relay._is_tokenhub_route(route):
@@ -91,6 +94,8 @@ class VegaImages:
                                    "provider_task_id_invalid", details={"outcomeUnknown": True})
             route, _, data = await self.relay._submit_resilient_task(
                 principal, route, task, "image", prepare, compatible=compatible, validate_response=validate_response,
+                response_mode=response_mode, score_submission=response_mode == "async_submit",
+                metric_reference=metric_reference,
             )
             upstream_id = data.get("task_id")
             if not isinstance(upstream_id, str) or not upstream_id or len(upstream_id) > 2048:
@@ -182,13 +187,29 @@ class VegaImages:
         return self.public(task)
 
     async def generate(self, principal, alias, payload, idempotency_key):
-        created = await self.create(principal, alias, payload, idempotency_key)
+        metric_reference = {}
+        created = await self.create(principal, alias, payload, idempotency_key, response_mode="sync", metric_reference=metric_reference)
         deadline = time.monotonic() + self.relay.settings.model_generation_timeout_seconds
         while True:
             result = await self.refresh(principal, created["id"])
             if result["status"] == "succeeded":
+                if metric_reference.get("id") is not None:
+                    try:
+                        with self.relay.database.connect() as connection:
+                            connection.execute("UPDATE provider_request_metrics SET score_duration_ms=?,score_status='succeeded' WHERE id=? AND score_duration_ms IS NULL",
+                                               (max(0, round((time.monotonic() - metric_reference["started"]) * 1000)), metric_reference["id"]))
+                    except Exception:
+                        # Telemetry must not alter the result of a completed generation.
+                        logger.warning("Could not update provider channel score metric", exc_info=True)
                 return result["result"]
             if result["status"] in ("failed", "canceled"):
+                if metric_reference.get("id") is not None:
+                    try:
+                        with self.relay.database.connect() as connection:
+                            connection.execute("UPDATE provider_request_metrics SET score_duration_ms=?,score_status='failed' WHERE id=?",
+                                               (max(0, round((time.monotonic() - metric_reference["started"]) * 1000)), metric_reference["id"]))
+                    except Exception:
+                        logger.warning("Could not update provider channel score metric", exc_info=True)
                 raise ApiError("图片生成失败", 502, "image_generation_failed",
                                details={"taskId": created["id"], "automaticRetry": False})
             if time.monotonic() >= deadline:

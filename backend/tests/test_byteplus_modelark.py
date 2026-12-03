@@ -68,6 +68,14 @@ def test_byteplus_image_generation_editing_idempotency_and_billing(tmp_path: Pat
         key_id, secret, channel = provision(client, provider="byteplus_modelark", alias=alias, upstream_model="ignored")
         relay = client.app.state.provider_relay
         relay.transport = httpx.MockTransport(handler)
+        if alias.endswith("pro"):
+            prices = {"rules": [
+                {"metric": "image", "dimension": "input:after_first", "unitSize": 1, "unitPriceYuan": "0.01"},
+                {"metric": "image", "dimension": "output:gt2610000", "unitSize": 1, "unitPriceYuan": "0.10"},
+            ]}
+        else:
+            prices = {"perImageYuan": "0.10"}
+        client.app.state.billing.set_rate(alias, current_month(), prices, SUPER_ACTOR)
         headers = {"Authorization": f"Bearer {secret}", "Idempotency-Key": "global-image"}
         payload = {
             "model": alias, "prompt": "Draw an ocean sunrise", "n": 2 if lite else 1,
@@ -418,8 +426,7 @@ def test_byteplus_token_billing_has_independent_prices_and_pending_unknown_usage
         key_id, secret, channel = provision(client, provider="byteplus_modelark", alias=MODELS[0][0], upstream_model="ignored")
         billing = client.app.state.billing
         month = current_month()
-        # Overseas models ship with a bundled price card, so drop it to observe
-        # the genuinely unconfigured state this scenario is about.
+        # Official reference rates exist independently of the sale price.
         with client.app.state.database.connect() as connection:
             connection.execute("DELETE FROM billing_model_rates WHERE model_alias=?", (MODELS[0][0],))
             connection.execute("DELETE FROM billing_sales_rates WHERE model_alias=?", (MODELS[0][0],))

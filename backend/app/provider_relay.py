@@ -10,8 +10,6 @@ import os
 import random
 import re
 import ssl
-import statistics
-import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -27,6 +25,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from .config import Settings
 from .channel_health import ChannelHealth, classify_failure
 from .database import Database
+from .dynamic_weights import DynamicWeights
 from .errors import ApiError
 from .modeltop import MODELTOP_MODELS
 from .platform_text_meter import ChatStreamMeter, ResponsesStreamMeter, TEXT_METER_VERSION, measure_text, normalized_input
@@ -547,9 +546,7 @@ class ProviderRelay:
         self.media_resources = PlatformMediaResources(database, self.vault)
         self.transport: httpx.AsyncBaseTransport | None = None
         self._image_jobs: set[asyncio.Task] = set()
-        self._weight_cache: dict[tuple[str, str, tuple[str, ...]], tuple[float, dict[str, Any]]] = {}
-        self._weight_lock = threading.Lock()
-        self._weight_clock = time.monotonic
+        self.dynamic_weights = DynamicWeights(database)
 
     @staticmethod
     def _platform_meter_operation(operation: str, *, multimodal: bool = False) -> str:
@@ -583,50 +580,8 @@ class ProviderRelay:
         if not self._platform_operation_ready(alias, operation, multimodal=multimodal):
             raise ApiError("该模型操作的平台计量规则或有效价目尚未就绪", 503, "model_meter_not_ready")
 
-    def _dynamic_weights(self, project: str, alias: str) -> dict[str, Any]:
-        """Return a bounded, on-demand snapshot for the complete configured group."""
-        try:
-            with self.database.connect() as connection:
-                ids = tuple(row[0] for row in connection.execute(
-                    "SELECT channel_id FROM project_model_channels WHERE project_name=? AND model_alias=? ORDER BY channel_id",
-                    (project, alias),
-                ))
-                key = (project, alias, ids)
-                with self._weight_lock:
-                    now = self._weight_clock()
-                    cached = self._weight_cache.get(key)
-                    if cached and now - cached[0] < 60:
-                        return cached[1]
-                    cutoff = datetime.fromtimestamp(time.time() - 3600, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-                    rows = connection.execute(
-                        "SELECT channel_id, COUNT(*) AS n, SUM(status='succeeded') AS successes, AVG(duration_ms) AS latency "
-                        "FROM provider_request_metrics WHERE project_name=? AND model_alias=? "
-                        "AND created_at>=? AND created_at<=CURRENT_TIMESTAMP AND status IN ('succeeded','failed') "
-                        "GROUP BY channel_id", (project, alias, cutoff),
-                    ).fetchall()
-                    data = {cid: {"sampleCount": 0, "successRate": None, "averageResponseMs": None, "factor": 1.0, "status": "insufficient"} for cid in ids}
-                    for row in rows:
-                        if row["channel_id"] in data:
-                            n = row["n"]
-                            data[row["channel_id"]].update(sampleCount=n, successRate=row["successes"] / n,
-                                averageResponseMs=row["latency"], status="ready" if n >= 20 else "insufficient")
-                    eligible = [item for item in data.values() if item["sampleCount"] >= 20]
-                    if len(eligible) >= 2:
-                        reference = statistics.median(item["averageResponseMs"] for item in eligible)
-                        scores = [((item["successRate"] * item["sampleCount"] + 1) / (item["sampleCount"] + 2)) * max(reference, 1) / max(item["averageResponseMs"], 1) for item in eligible]
-                        middle = statistics.median(scores)
-                        for item, score in zip(eligible, scores):
-                            item["factor"] = max(0.5, min(2.0, score / middle))
-                    else:
-                        for item in eligible:
-                            item["status"] = "comparison_insufficient"
-                    snapshot = {"channels": data, "updatedAt": datetime.now(timezone.utc).isoformat()}
-                    self._weight_cache = {k: v for k, v in self._weight_cache.items() if k[:2] != key[:2] and now - v[0] < 60}
-                    self._weight_cache[key] = (now, snapshot)
-                    return snapshot
-        except Exception:
-            logger.warning("Could not calculate dynamic channel weights", exc_info=True)
-            return {"channels": {}, "updatedAt": None, "error": True}
+    def _dynamic_weights(self, project: str, alias: str, operation: str = "chat", mode: str = "sync") -> dict[str, Any]:
+        return self.dynamic_weights.snapshot(project, alias, operation, mode)
 
     def _model_timeout(self, *, generation: bool = False, stream: bool = False,
                        connect_budget: float | None = None) -> httpx.Timeout:
@@ -1024,17 +979,55 @@ class ProviderRelay:
             "channels": grouped.get(row["alias"], []),
             "enabled": bool(row["binding_enabled"]) if row["binding_enabled"] is not None else False,
         } for row in rows]
+        protocols = {row["alias"]: row["protocol"] for row in rows}
         for model in result:
             if model["routingMode"] != "automatic" or not model["channels"]:
                 continue
-            snapshot = self._dynamic_weights(canonical, model["model"])
-            model["weightUpdatedAt"] = snapshot["updatedAt"]
-            model["weightError"] = bool(snapshot.get("error"))
+            caps = [channel["capabilities"] for channel in model["channels"]]
+            profiles: list[tuple[str, str]] = []
+            if model["modality"] == "text":
+                for operation in ("chat", "responses"):
+                    if any(cap.get(operation) for cap in caps):
+                        profiles.append((operation, "sync"))
+                        if any(cap.get(operation) and cap.get("stream") for cap in caps):
+                            profiles.append((operation, "stream"))
+            elif model["modality"] == "image":
+                if any(cap.get("generations") or cap.get("asyncTasks") for cap in caps):
+                    profiles.append(("image", "sync"))
+                if any(cap.get("asyncTasks") for cap in caps):
+                    profiles.append(("image", "async_submit"))
+            elif model["modality"] == "video":
+                profiles.append(("video", "async_submit"))
+            elif model["modality"] == "embedding":
+                profiles.append(("embeddings", "sync"))
+                if any(cap.get("multimodal") for cap in caps):
+                    profiles.append(("embeddings_multimodal", "sync"))
+            elif model["modality"] == "audio":
+                operation = {"speech_tts": "tts", "speech_asr": "asr", "speech_audio_generation": "audio_generation"}.get(protocols[model["model"]])
+                if operation:
+                    profiles.append((operation, "async_submit" if operation == "asr" else "sync"))
+            snapshots = []
+            for operation, mode in profiles:
+                snapshot = self._dynamic_weights(canonical, model["model"], operation, mode)
+                values = {channel["channelId"]: dict(snapshot["channels"].get(channel["channelId"],
+                          {"factor": 1.0, "status": "error", "sampleCount": None, "durationCount": None}))
+                          for channel in model["channels"]}
+                total = sum(channel["weight"] * values[channel["channelId"]]["factor"] for channel in model["channels"])
+                for channel in model["channels"]:
+                    item = values[channel["channelId"]]
+                    item["effectivePercent"] = channel["weight"] * item["factor"] * 100 / total
+                snapshots.append({"id": f"{operation}:{mode}", "operation": operation, "responseMode": mode,
+                                  "latencyKind": "first_text" if mode == "stream" else "submit" if mode == "async_submit" else "complete",
+                                  "channels": values, "updatedAt": snapshot["updatedAt"], "error": bool(snapshot.get("error"))})
+            if not snapshots:
+                continue
+            default = snapshots[0]
+            model["defaultScoreProfile"] = default["id"]
+            model["scoreProfiles"] = snapshots
+            model["weightUpdatedAt"] = default["updatedAt"]
+            model["weightError"] = default["error"]
             for channel in model["channels"]:
-                channel["dynamicWeight"] = dict(snapshot["channels"].get(channel["channelId"], {"factor": 1.0, "status": "error", "sampleCount": None}))
-            total = sum(c["weight"] * c["dynamicWeight"]["factor"] for c in model["channels"])
-            for channel in model["channels"]:
-                channel["dynamicWeight"]["effectivePercent"] = channel["weight"] * channel["dynamicWeight"]["factor"] * 100 / total
+                channel["dynamicWeight"] = dict(default["channels"][channel["channelId"]])
         return result
 
     def set_project_models(
@@ -1118,11 +1111,15 @@ class ProviderRelay:
                 "ON CONFLICT(project_name,model_alias,channel_id) DO UPDATE SET weight=excluded.weight",
                 [(canonical, alias, channel_id, weight) for channel_id, weight in normalized],
             )
+        if mode == "manual":
+            self.dynamic_weights.clear_group(canonical, alias)
         return next(item for item in self.project_models(canonical) if item["model"] == alias)
 
     def resolve(
         self, principal: ApiPrincipal, alias: str, *, operation: str | None = None,
         stream: bool = False, multimodal: bool = False,
+        response_mode: str | None = None,
+        score_operation: str | None = None,
         compatible: Callable[[ModelRoute], bool] | None = None,
         resource_bound: bool = False,
         resilient: bool = False,
@@ -1221,9 +1218,16 @@ class ProviderRelay:
                     raise compatibility_errors[0]
                 raise ApiError("没有渠道确认支持此请求的操作或参数", 422, "model_operation_unsupported")
             raise ApiError("当前项目模型没有有效渠道凭证", 403, "model_not_allowed")
-        if rows[0]["routing_mode"] == "automatic":
-            snapshot = self._dynamic_weights(principal.project_name, alias)
-            candidates = [(weight * snapshot["channels"].get(route.channel_id, {}).get("factor", 1.0), route) for weight, route in candidates]
+        if rows[0]["routing_mode"] == "automatic" and operation:
+            mode = response_mode or ("stream" if stream else "async_submit" if operation in {"video", "asr"} else "sync")
+            profile_operation = score_operation or operation
+            valid_profiles = {"chat": {"sync", "stream"}, "responses": {"sync", "stream"},
+                              "image": {"sync", "async_submit"}, "video": {"async_submit"},
+                              "embeddings": {"sync"}, "embeddings_multimodal": {"sync"},
+                              "tts": {"sync"}, "audio_generation": {"sync"}, "asr": {"async_submit"}}
+            if mode in valid_profiles.get(profile_operation, set()):
+                snapshot = self._dynamic_weights(principal.project_name, alias, profile_operation, mode)
+                candidates = [(weight * snapshot["channels"].get(route.channel_id, {}).get("factor", 1.0), route) for weight, route in candidates]
         total_weight = sum(weight for weight, _ in candidates)
         target = self.routing_random() * total_weight
         if not 0 <= target < total_weight:
@@ -1785,6 +1789,25 @@ class ProviderRelay:
             return "unknown"
         return "failed"
 
+    @staticmethod
+    def _stream_event_has_text(operation: str, event: dict[str, Any]) -> bool:
+        if operation == "chat":
+            choices = event.get("choices")
+            if not isinstance(choices, list):
+                return False
+            for choice in choices:
+                if not isinstance(choice, dict):
+                    continue
+                delta = choice.get("delta")
+                if isinstance(delta, dict) and any(
+                    isinstance(delta.get(name), str) and bool(delta[name])
+                    for name in ("content", "reasoning_content")
+                ):
+                    return True
+            return False
+        return (event.get("type") in {"response.output_text.delta", "response.reasoning_text.delta", "response.reasoning_summary_text.delta"}
+                and isinstance(event.get("delta"), str) and bool(event["delta"]))
+
     def _record_channel_request(
         self,
         *,
@@ -1793,25 +1816,32 @@ class ProviderRelay:
         operation: str,
         status: str,
         duration_ms: int,
-    ) -> None:
+        response_mode: str | None = None,
+        score_duration_ms: int | None = None,
+        score_status: str | None = None,
+        score_operation: str | None = None,
+    ) -> str | None:
         try:
+            metric_id = f"prm_{uuid.uuid4().hex}"
             with self.database.connect() as connection:
                 connection.execute(
                     """
                     INSERT INTO provider_request_metrics
                     (id,api_key_id,project_name,model_alias,channel_id,channel_name,provider,
-                     operation,status,duration_ms)
-                    VALUES (?,?,?,?,?,?,?,?,?,?)
+                     operation,status,duration_ms,response_mode,score_duration_ms,score_status,score_operation)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     (
-                        f"prm_{uuid.uuid4().hex}", principal.id, principal.project_name,
+                        metric_id, principal.id, principal.project_name,
                         route.alias, route.channel_id, route.channel_name, route.provider,
-                        operation, status, max(0, duration_ms),
+                        operation, status, max(0, duration_ms), response_mode, score_duration_ms, score_status, score_operation,
                     ),
                 )
+            return metric_id
         except Exception:
             # Telemetry is best-effort and must not change a customer's model result.
             logger.warning("Could not persist provider channel request metric", exc_info=True)
+            return None
 
     async def _track_channel_request(
         self,
@@ -1819,6 +1849,9 @@ class ProviderRelay:
         route: ModelRoute,
         operation: str,
         call: Callable[[], Any],
+        *, response_mode: str = "sync", score_duration: bool = True,
+        metric_reference: dict[str, Any] | None = None,
+        score_operation: str | None = None,
     ) -> Any:
         started = time.monotonic()
         status = "unknown"
@@ -1831,13 +1864,20 @@ class ProviderRelay:
             status = "succeeded"
             return result
         finally:
-            self._record_channel_request(
+            elapsed = round((time.monotonic() - started) * 1000)
+            metric_id = self._record_channel_request(
                 principal=principal,
                 route=route,
                 operation=operation,
                 status=status,
-                duration_ms=round((time.monotonic() - started) * 1000),
+                duration_ms=elapsed,
+                response_mode=response_mode,
+                score_duration_ms=elapsed if score_duration else None,
+                score_status="unknown" if not score_duration and status == "succeeded" else None,
+                score_operation=score_operation,
             )
+            if metric_reference is not None:
+                metric_reference.update(id=metric_id, started=started)
 
     def channel_request_stats(
         self,
@@ -2002,7 +2042,9 @@ class ProviderRelay:
     ) -> tuple[dict[str, Any], str]:
         request_id = request_id or f"req_{uuid.uuid4().hex}"
         meter_policy_started_at = _now_epoch()
-        route = self.resolve(principal, alias, operation="embeddings", multimodal=multimodal, resilient=True)
+        score_operation = "embeddings_multimodal" if multimodal else "embeddings"
+        route = self.resolve(principal, alias, operation="embeddings", multimodal=multimodal, resilient=True,
+                             score_operation=score_operation)
         if route.modality != "embedding" or not route.capabilities.get("embeddings"):
             raise ApiError("该模型不支持向量化接口", 422, "model_modality_mismatch")
         if multimodal and not route.capabilities.get("multimodal"):
@@ -2074,6 +2116,7 @@ class ProviderRelay:
             compatible=lambda candidate: self._route_supports_operation(
                 candidate, "embeddings", multimodal=multimodal,
             ),
+            multimodal=multimodal, score_operation=score_operation,
         )
         provider_request_id = _provider_request_id(response.headers, data)
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
@@ -2698,6 +2741,7 @@ class ProviderRelay:
         known_unsent = False
         metric_started = time.monotonic()
         metric_status = "unknown"
+        first_text_ms: int | None = None
         try:
             async with client.stream(
                 "POST",
@@ -2765,6 +2809,8 @@ class ProviderRelay:
                             yield f"data: {_json(safe_error)}\n\n".encode("utf-8")
                             break
                         if isinstance(event, dict):
+                            if first_text_ms is None and self._stream_event_has_text(operation, event):
+                                first_text_ms = round((time.monotonic() - metric_started) * 1000)
                             if event.get("error"):
                                 stream_error = True
                             elif stream_meter is not None:
@@ -2851,6 +2897,8 @@ class ProviderRelay:
                     operation=operation,
                     status=metric_status,
                     duration_ms=round((time.monotonic() - metric_started) * 1000),
+                    response_mode="stream",
+                    score_duration_ms=first_text_ms,
                 )
                 shadow = response_shadow
                 if (stream_completed and not stream_error and stream_meter is not None and response_shadow is None
@@ -3367,6 +3415,9 @@ class ProviderRelay:
         compatible: Callable[[ModelRoute], bool] | None = None, resource_bound: bool = False,
         original_payload: dict[str, Any] | None = None,
         validate_response: Callable[[ModelRoute, httpx.Response, dict[str, Any]], None] | None = None,
+        response_mode: str | None = None,
+        score_submission: bool = True,
+        metric_reference: dict[str, Any] | None = None,
     ) -> tuple[ModelRoute, httpx.Response, dict[str, Any]]:
         attempted: set[str] = set()
         deadline = time.monotonic() + self.settings.model_connect_timeout_seconds
@@ -3382,7 +3433,7 @@ class ProviderRelay:
                 try:
                     candidate = self.resolve(principal, initial.alias, operation=operation, resilient=True,
                                              excluded_channels=attempted, compatible=compatible,
-                                             resource_bound=resource_bound)
+                                             resource_bound=resource_bound, response_mode=response_mode)
                 except ApiError:
                     if last_error is not None:
                         raise last_error
@@ -3431,7 +3482,12 @@ class ProviderRelay:
                             validate_response(candidate, response, data)
                         return response, data
 
-                    response, data = await self._track_channel_request(principal, candidate, operation, send_attempt)
+                    response, data = await self._track_channel_request(
+                        principal, candidate, operation, send_attempt,
+                        response_mode=response_mode or ("async_submit" if operation == "video" else "sync"),
+                        score_duration=score_submission,
+                        metric_reference=metric_reference,
+                    )
                 except ApiError as error:
                     classification = classify_failure(error)
                     if classification.category:
@@ -3451,6 +3507,7 @@ class ProviderRelay:
         self, principal: ApiPrincipal, initial: ModelRoute, operation: str,
         send: Callable[[ModelRoute, float | None], Awaitable[Any]], *,
         compatible: Callable[[ModelRoute], bool] | None = None,
+        multimodal: bool = False, score_operation: str | None = None,
     ) -> tuple[ModelRoute, Any]:
         """Run a provider operation with project-scoped health and safe connect failover."""
         attempted: set[str] = set()
@@ -3464,7 +3521,8 @@ class ProviderRelay:
             if candidate is None:
                 try:
                     candidate = self.resolve(principal, initial.alias, operation=operation, resilient=True,
-                                             excluded_channels=attempted, compatible=compatible)
+                                             excluded_channels=attempted, compatible=compatible,
+                                             multimodal=multimodal, score_operation=score_operation)
                 except ApiError:
                     if last_error is not None:
                         raise last_error
@@ -3479,6 +3537,8 @@ class ProviderRelay:
                     result = await self._track_channel_request(
                         principal, candidate, operation,
                         lambda: send(candidate, max(0.001, remaining) if last_error else None),
+                        response_mode="async_submit" if operation == "asr" else "sync",
+                        score_operation=score_operation,
                     )
                 except ApiError as error:
                     classification = classify_failure(error)

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import secrets
 from contextlib import asynccontextmanager, suppress
 from typing import AsyncIterator
@@ -32,6 +33,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if "multi_provider_enabled" in resolved.model_fields_set:
+            logging.getLogger(__name__).warning("MULTI_PROVIDER_ENABLED 已废弃且不再控制模型中转，请检查项目模型权限")
         database = Database(resolved.database_path)
         database.initialize()
         volcengine = VolcengineClient(resolved, database)

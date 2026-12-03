@@ -251,8 +251,7 @@ def test_tokenhub_image_task_create_query_success_and_idempotent_replay(tmp_path
         succeeded = client.get(f"/v1/images/tasks/{task_id}", headers=headers)
         assert succeeded.status_code == 200 and succeeded.json()["status"] == "succeeded"
         media_url = succeeded.json()["result"]["data"][0]["url"]
-        assert media_url.startswith("/v1/media/")
-        assert "media.example" not in media_url
+        assert media_url == "https://aigc-image.cos.myqcloud.com/result.png"
         assert succeeded.json()["result"]["usage"]["output_images"] == 1
         assert succeeded.json()["result"]["usage"]["input_tokens"] != 8
         assert len(calls) == 3
@@ -321,8 +320,7 @@ def test_tokenhub_sync_image_generation_maps_success_failure_and_pending(tmp_pat
         assert response.status_code == expected_status, response.text
         if expected_status == 200:
             media_url = response.json()["data"][0]["url"]
-            assert media_url.startswith("/v1/media/")
-            assert "media.example" not in media_url
+            assert media_url == "https://aigc-image.cos.myqcloud.com/generated.png"
         else:
             assert response.json()["error"]["code"] == expected_code
             if status == "failed":

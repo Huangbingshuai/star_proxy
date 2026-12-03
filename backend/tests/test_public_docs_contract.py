@@ -40,7 +40,7 @@ def _slug(heading: str) -> str:
 
 
 def test_client_api_model_table_matches_builtin_catalog() -> None:
-    model_section = _text(REFERENCE_ROOT / "models.md").split("## 模型与接口对照表", 1)[1].split("## 查询模型价格", 1)[0]
+    model_section = _text(REFERENCE_ROOT / "models.md").split("## 模型与接口对照表", 1)[1].split("\n## ", 1)[0]
     rows = re.findall(r"^\| `([^`]+)` \| (.+)$", model_section, flags=re.MULTILINE)
     documented = {alias for alias, _ in rows}
     expected = {row[0] for row in BUILTIN_MODEL_CATALOG if row[0] not in BUILTIN_DISABLED_MODEL_ALIASES}

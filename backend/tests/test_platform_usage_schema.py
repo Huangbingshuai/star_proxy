@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 from app.database import Database
-from app.platform_usage import platform_meter_is_active, record_platform_measurement
+from app.platform_usage import _metrics_json, platform_meter_is_active, record_platform_measurement
 
 
 def _seed_usage(database):
@@ -192,3 +192,51 @@ def test_concurrent_replays_create_only_one_measurement(tmp_path):
         list(executor.map(submit, range(12)))
     with database.connect() as connection:
         assert connection.execute("SELECT COUNT(*) FROM platform_usage_measurements").fetchone()[0] == 1
+
+
+def test_meter_cutover_accepts_iso_naive_and_millisecond_timestamps(tmp_path):
+    database = Database(tmp_path / "cutover.db")
+    database.initialize()
+    with database.connect() as connection:
+        connection.execute("INSERT INTO platform_meter_cutovers(effective_month) VALUES ('2027-01')")
+    assert platform_meter_is_active(database, "2026-12-31T16:00:00Z")
+    assert platform_meter_is_active(database, "2027-01-01T00:00:00")
+    assert platform_meter_is_active(database, 1_798_732_800_000)
+    assert not platform_meter_is_active(database, object())
+
+
+def test_metric_json_rejects_bad_objects_keys_and_decimal_values():
+    for value in ([], None):
+        with pytest.raises(ValueError, match="必须是对象"):
+            _metrics_json(value)
+    for metrics in ({"": 1}, {1: 1}):
+        with pytest.raises(ValueError, match="指标无效"):
+            _metrics_json(metrics)
+    for value in (Decimal("NaN"), Decimal("Infinity"), Decimal("-0.1"), Decimal(2**63)):
+        with pytest.raises(ValueError, match="数值无效"):
+            _metrics_json({"seconds": value})
+    for value in ("", " " * 129, " 1", "1 ", "NaN", "Infinity", "-1", str(2**63)):
+        with pytest.raises(ValueError, match="数值无效"):
+            _metrics_json({"seconds": value})
+    assert _metrics_json({"seconds": Decimal("1.250"), "count": 2, "float": 1.5}) == (
+        '{"count":2,"float":1.5,"seconds":"1.250"}'
+    )
+
+
+def test_writer_rejects_invalid_identity_rules_and_empty_complete_metrics(tmp_path):
+    database = Database(tmp_path / "ledger.db")
+    database.initialize()
+    _seed_usage(database)
+    valid = dict(usage_id="usage", model_alias="deepseek-v4-pro", channel_id="ch", operation="chat",
+                 meter_version="text-v2", measurement_method="tokenizer")
+    for overrides in (
+        {"usage_id": ""}, {"model_alias": ""}, {"channel_id": ""}, {"operation": ""},
+        {"meter_version": ""}, {"measurement_method": ""}, {"tokenizer_version": ""},
+        {"pending_reason": ""}, {"usage_id": "missing"}, {"model_alias": "wrong-model"},
+    ):
+        with pytest.raises(ValueError):
+            with database.connect() as connection:
+                record_platform_measurement(connection, **(valid | overrides), metrics={"input_tokens": 1})
+    with pytest.raises(ValueError, match="不能为空"):
+        with database.connect() as connection:
+            record_platform_measurement(connection, **valid, metrics={})

@@ -108,8 +108,8 @@ def test_client_disconnect_does_not_cancel_paid_image_and_cached_result_is_recov
         asyncio.run(run())
         recovered = client.post("/v1/images/generations",json=IMAGE,headers=headers)
         assert recovered.status_code == 200
-        assert recovered.json()["data"] == []
-        assert recovered.json()["platform_media_status"] == "unavailable"
+        assert recovered.json()["data"] == [{"url": "https://example.com/image.png"}]
+        assert "platform_media_status" not in recovered.json()
         assert recovered.json()["usage"]["output_images"] == 1
         assert len(calls) == 1
         with client.app.state.database.connect() as c:

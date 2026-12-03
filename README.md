@@ -161,10 +161,11 @@ uv sync --extra test
 | `ADMIN_COOKIE_SECURE` | 本地HTTP设false，生产HTTPS必须true |
 | `VOLCENGINE_ACCESS_KEY / VOLCENGINE_SECRET_KEY` | 素材和真实项目校验，仅服务端使用 |
 | `TOS_*` | 文件中转 |
-| `MULTI_PROVIDER_ENABLED` | 模型中转开关，默认false |
 | `MODEL_CHANNEL_FAILURE_THRESHOLD` | 项目模型渠道连续故障阈值，默认 3，范围 1～100 |
 | `MODEL_CHANNEL_COOLDOWN_SECONDS` | 渠道故障冷却秒数，默认 60，范围 1～86400 |
 | `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` | 凭证独立主密钥；留空使用持久化密钥文件 |
+
+模型中转始终开启，旧配置 `MULTI_PROVIDER_ENABLED` 不再控制访问。升级前请检查已启用项目的模型和渠道：此前依靠旧开关关闭中转的项目，在升级后可能允许有效业务 Key 调用已启用的模型。回滚到旧版本前请核对旧开关及项目权限；供应商凭证主密钥必须继续单独保存，详见 [部署说明](backend/DEPLOYMENT.md)。
 
 首次初始化唯一超级管理员，再启动服务：
 
@@ -272,7 +273,8 @@ curl "$BASE_URL/v1/pricing" -H "Authorization: Bearer $API_KEY"
 发布顺序：**本地测试 → 一致性备份和密钥保护 → 新Release构建 → 隔离预检 → 只替换变更服务 → 健康与鉴权检查 → 必要时平滑reload网关 → 保留回滚点。**
 
 - HTTPS网关提供控制台、业务API及健康检查；管理端保持同源，生产Cookie必须Secure。
-- 模型中转默认关闭，启用开关不会自动为客户创建渠道或绑定模型。
+- 模型中转始终开启，系统不会自动为客户创建渠道或绑定模型。
+- 渠道组可选择手动或自动权重。自动模式按项目、模型、操作和响应模式分别评分：流式使用首字耗时，非流式使用完整响应耗时，异步任务使用提交耗时；最近 60 分钟内每个渠道须同时具备 20 条已知结果和 20 条有效耗时，且至少两个渠道达标。正常刷新每 60 秒最多变动上次系数的 20%；样本不足或统计失败立即回退手动基准。该快照仅在单进程内生效，重启后从基准开始，旧控制台需与后端同步升级；详情见 [渠道组管理接口](backend/ADMIN_MODEL_CHANNELS.md)。
 - 持久卷覆盖数据库及独立密钥；当前采用单实例SQLite，不能直接共享文件横向扩容。
 - API发布前排空在途生成及后台生图；不能把前端断线当作供应商取消。
 - 只更新控制台时不重建API或客户工具；API更新保留项目、Key、渠道、邮件和历史账单。
@@ -306,7 +308,7 @@ uv run --extra test pytest --cov=app --cov-branch --cov-report=term-missing --co
 
 同一个腾讯云 TokenHub 渠道使用 API Key，支持 Vega Video Lite、三款 Vega-Image，以及已映射的 DeepSeek、GLM 和 Seedream 模型。其余四款视频与三款Vega-VL停止新请求；切换前任务、资源及账单保留原渠道归属；未完成的云点播任务不再查询，返回410。图片和视频结果直接返回 TokenHub 的 HTTPS 地址，有效期由供应商决定；服务器无法读取媒体计量时任务仍成功、用量待核算。
 
-- `.env` 无 Vega 专属新增项；启用现有 `MULTI_PROVIDER_ENABLED=true` 后，超级管理员在“供应商渠道”选择 Vega 并填写 TokenHub API Key。不要重新生成已有的 `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` 或 `provider_credentials.key`。
+- `.env` 无 Vega 专属新增项；超级管理员在“供应商渠道”选择 Vega 并填写 TokenHub API Key。不要重新生成已有的 `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` 或 `provider_credentials.key`。
 - 普通管理员为项目选择 Vega 渠道并启用模型，客户使用业务 Key。视频使用 `/api/v3/contents/generations/tasks`；图片推荐 `/v1/images/tasks` 创建和查询，也支持 `/v1/images/generations` 同步兼容。腾讯云点播渠道及其素材/活体接口已移除；旧路径返回410。
 - 图片按实际返回张数计量；未返回计费所需用量时进入待核算。TokenHub 供应商成本不沿用旧云点播价格，已配置的客户销售价保留。
 - 平台切换生效后，模型响应、后台用量和客户销售账单使用同一套本地 Token 与媒体计量；供应商 usage 只保留为诊断数据，不影响客户用量和价格。

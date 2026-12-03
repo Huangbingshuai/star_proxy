@@ -241,6 +241,12 @@ class ResponsesStreamMeter(ChatStreamMeter):
             item = event.get("item")
             if not isinstance(item, dict) or index in self._items:
                 raise ValueError("流式输出条目无效")
+            if "content" in item:
+                if not isinstance(item["content"], list) or item["content"]:
+                    raise ValueError("流式初始内容无效")
+            if any(item.get(name) is not None and not isinstance(item[name], str)
+                   for name in ("type", "role", "name", "arguments")):
+                raise ValueError("流式文本字段格式无效")
             self._items.add(index)
             root = (index,)
             for name in ("type", "role", "name"):
@@ -249,8 +255,6 @@ class ResponsesStreamMeter(ChatStreamMeter):
             if "arguments" in item:
                 self._field(root, "arguments", item["arguments"])
             if "content" in item:
-                if not isinstance(item["content"], list) or item["content"]:
-                    raise ValueError("流式初始内容无效")
                 self._key(root, "content")
         elif event_type == "response.content_part.added":
             index = self._index(event.get("output_index"))

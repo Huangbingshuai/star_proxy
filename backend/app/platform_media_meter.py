@@ -84,7 +84,7 @@ def input_media_sources(payload: dict[str, Any], kind: Literal["audio", "video"]
                 visit(item)
         elif isinstance(value, dict):
             item_type = value.get("type")
-            if item_type in types:
+            if isinstance(item_type, str) and item_type in types:
                 matching = [key for key in fields if key in value]
                 if len(matching) != 1:
                     raise MediaMeasurementError("媒体输入字段无效")

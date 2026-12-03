@@ -118,6 +118,139 @@ def test_input_media_sources_counts_each_typed_media_item_even_when_urls_repeat(
     assert input_media_sources(payload, "video") == ["https://input.test/video.mp4"]
 
 
+def test_image_measurement_validates_shapes_and_recurses_only_public_content():
+    with pytest.raises(MediaMeasurementError, match="请求格式"):
+        count_input_images([])
+    assert count_input_images({
+        "image": "asset://top",
+        "image_url": "https://one.test/a.png",
+        "image_data": "encoded",
+        "messages": [{"content": [
+            {"type": "input_image", "image": "asset://nested"},
+            {"type": "text", "text": "image"},
+        ]}],
+        "input": {"parts": [{"type": "image", "image_url": "asset://input"}]},
+        "metadata": {"content": {"type": "image_url", "image_url": "asset://meta"}},
+    }) == 6
+    with pytest.raises(MediaMeasurementError, match="响应格式"):
+        count_output_images({"data": None})
+
+
+@pytest.mark.parametrize("payload", [
+    [],
+    {"input": [{"type": "audio_url"}]},
+    {"content": [{"type": "audio_url", "audio_url": "https://a.test/x", "input_audio": "https://a.test/y"}]},
+    {"audio_url": "   "},
+])
+def test_input_media_rejects_invalid_shapes_and_empty_sources(payload):
+    with pytest.raises(MediaMeasurementError):
+        input_media_sources(payload, "audio")
+
+
+def test_input_media_visits_untyped_nested_fields_and_ignores_malformed_type_values():
+    payload = {"input": [{"type": [], "audio_url": "https://media.test/one.wav"}],
+               "content": {"type": "audio", "audio": {"url": "https://media.test/two.wav"}}}
+    assert input_media_sources(payload, "audio") == [
+        "https://media.test/one.wav", "https://media.test/two.wav",
+    ]
+
+
+def test_probe_uses_only_valid_stream_or_container_duration(tmp_path, monkeypatch):
+    path = tmp_path / "sound.bin"
+    path.write_bytes(b"placeholder")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: SimpleNamespace(
+        returncode=0, stdout=b'{"format":{"duration":"2.5"},"streams":[{"codec_type":"audio","duration":"-1"}]}'
+    ))
+    assert measure_local_duration(path, "audio") == Decimal("2.500")
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: SimpleNamespace(
+        returncode=0, stdout=b'{"format":{"duration":"2.5"},"streams":[{"codec_type":"audio","duration":"NaN"},{"codec_type":"video","duration":"3"}]}'
+    ))
+    with pytest.raises(MediaMeasurementError, match="无法确定"):
+        measure_local_duration(path, "audio")
+
+
+@pytest.mark.parametrize("stdout", [b"not-json", b"[]", b'{"streams":{}}', b'{"streams":[]}'])
+def test_probe_rejects_malformed_json_and_missing_media_stream(tmp_path, monkeypatch, stdout):
+    path = tmp_path / "sound.bin"
+    path.write_bytes(b"placeholder")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=0, stdout=stdout))
+    with pytest.raises(MediaMeasurementError):
+        measure_local_duration(path, "audio")
+
+
+def test_probe_read_timeout_invalid_parameters_and_bad_base64(tmp_path, monkeypatch):
+    path = tmp_path / "sound.bin"
+    path.write_bytes(b"placeholder")
+    with pytest.raises(MediaMeasurementError, match="参数"):
+        measure_local_duration(path, "other")
+    with pytest.raises(MediaMeasurementError, match="读取"):
+        measure_local_duration(tmp_path / "missing", "video")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: (_ for _ in ()).throw(subprocess.TimeoutExpired("ffprobe", 1)))
+    with pytest.raises(MediaMeasurementError, match="读取或探测"):
+        measure_local_duration(path, "video")
+    with pytest.raises(MediaMeasurementError, match="编码格式"):
+        measure_base64_duration("data:audio/wav,not-base64", "audio")
+    with pytest.raises(MediaMeasurementError, match="编码格式"):
+        measure_base64_duration("%%", "audio")
+    with pytest.raises(MediaMeasurementError, match="大小"):
+        measure_base64_duration("", "audio")
+
+
+def test_wav_requires_nonzero_measurable_frames_and_valid_header(tmp_path):
+    empty = tmp_path / "empty.wav"
+    output = io.BytesIO()
+    with wave.open(output, "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(8000)
+        writer.writeframes(b"")
+    empty.write_bytes(output.getvalue())
+    with pytest.raises(MediaMeasurementError, match="音频时长无效"):
+        measure_local_duration(empty, "audio")
+
+    submillisecond = tmp_path / "submillisecond.wav"
+    output = io.BytesIO()
+    with wave.open(output, "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(192000)
+        writer.writeframes(b"\0\0")
+    submillisecond.write_bytes(output.getvalue())
+    with pytest.raises(MediaMeasurementError, match="音频时长无效"):
+        measure_local_duration(submillisecond, "audio")
+
+    malformed = tmp_path / "malformed.wav"
+    malformed.write_bytes(b"RIFF0000WAVEbroken")
+    with pytest.raises(MediaMeasurementError, match="无法解析音频"):
+        measure_local_duration(malformed, "audio")
+
+
+def test_remote_measurement_wraps_fetch_errors_and_preserves_measurement_errors(monkeypatch):
+    from app import platform_media_meter
+
+    def fetch_failure(*args, **kwargs):
+        raise OSError("private fetch detail")
+
+    monkeypatch.setattr(platform_media_meter, "fetch_media", fetch_failure)
+    with pytest.raises(MediaMeasurementError, match="无法安全读取") as error:
+        measure_remote_duration("https://media.test/a.wav", "audio")
+    assert "private fetch detail" not in str(error.value)
+
+    def measure_failure(*args, **kwargs):
+        raise MediaMeasurementError("already normalized")
+
+    monkeypatch.setattr(platform_media_meter, "fetch_media", lambda *a, **kw: None)
+    monkeypatch.setattr(platform_media_meter, "measure_local_duration", measure_failure)
+    with pytest.raises(MediaMeasurementError, match="already normalized"):
+        measure_remote_duration("https://media.test/a.wav", "audio")
+
+
+def test_data_uri_requires_base64_marker_and_separator():
+    with pytest.raises(MediaMeasurementError, match="编码格式"):
+        measure_base64_duration("data:audio/wav;base64", "audio")
+
+
 def test_real_generated_video_can_be_probed_through_pipe(tmp_path):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("需要本地 ffmpeg 和 ffprobe")

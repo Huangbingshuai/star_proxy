@@ -170,3 +170,92 @@ def test_responses_stream_does_not_estimate_unknown_delta():
         meter.feed({"type": "response.unknown.delta", "delta": "unknown"})
     with pytest.raises(ValueError):
         meter.feed({"type": "response.output_text.delta", "output_index": 1, "content_index": 0, "delta": "x"})
+
+
+def test_normalizers_reject_bad_inputs_and_keep_media_fields_without_payloads():
+    with pytest.raises(TypeError):
+        normalized_input("chat", [])
+    with pytest.raises(ValueError):
+        normalized_input("unsupported", {})
+    with pytest.raises(TypeError):
+        normalized_output("chat", [])
+    with pytest.raises(ValueError, match="choices"):
+        normalized_output("chat", {"choices": None})
+    with pytest.raises(ValueError, match="choice"):
+        normalized_output("chat", {"choices": [None]})
+    with pytest.raises(ValueError, match="output"):
+        normalized_output("responses", {"output": {}})
+    with pytest.raises(ValueError, match="条目"):
+        normalized_output("responses", {"output": [None]})
+    with pytest.raises(ValueError):
+        normalized_output("other", {})
+    assert normalized_output("embeddings", {"usage": "private"}) == ""
+    normalized = normalized_output("responses", {"output": [{"type": "function_call", "id": "secret",
+        "arguments": {"image": {"type": "image", "data": "secret-bytes"}, "text": "public"}}]})
+    assert "secret" not in normalized and "secret-bytes" not in normalized and '"type":"image"' in normalized
+
+
+def test_output_field_counter_handles_nested_scalars_and_nulls():
+    assert count_output_fields(None) == 0
+    assert count_output_fields({"ignored": None, "items": ["hello", 2, True]}) > 0
+
+
+def test_chat_stream_meter_validates_delta_shapes_constant_fields_and_legacy_calls():
+    with pytest.raises(ValueError, match="choices"):
+        ChatStreamMeter().feed({"choices": {}})
+    with pytest.raises(ValueError, match="choice 索引"):
+        ChatStreamMeter().feed({"choices": [None]})
+    with pytest.raises(ValueError, match="非增量"):
+        ChatStreamMeter().feed({"choices": [{"index": 0, "message": {}}]})
+    with pytest.raises(ValueError, match="文本字段"):
+        ChatStreamMeter().feed({"choices": [{"index": 0, "delta": {"content": 1}}]})
+    meter = ChatStreamMeter()
+    meter.feed({"choices": [{"index": 0, "delta": {"role": "assistant"}}]})
+    meter.feed({"choices": [{"index": 0, "delta": {"role": "assistant", "function_call": {"name": "tool"}}}]})
+    assert meter.finish() > 0
+    with pytest.raises(ValueError, match="固定字段"):
+        meter.feed({"choices": [{"index": 0, "delta": {"role": "user"}}]})
+    with pytest.raises(ValueError, match="工具调用格式"):
+        ChatStreamMeter().feed({"choices": [{"index": 0, "delta": {"tool_calls": {}}}]})
+    with pytest.raises(ValueError, match="工具调用索引"):
+        ChatStreamMeter().feed({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": True}]}}]})
+    with pytest.raises(ValueError, match="函数格式"):
+        ChatStreamMeter().feed({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": "bad"}]}}]})
+    with pytest.raises(ValueError, match="函数调用格式"):
+        ChatStreamMeter().feed({"choices": [{"index": 0, "delta": {"function_call": []}}]})
+
+
+def test_responses_stream_meter_rejects_invalid_duplicate_and_mismatched_events():
+    meter = ResponsesStreamMeter()
+    assert not meter.has_items
+    with pytest.raises(ValueError, match="输出索引无效"):
+        meter.feed({"type": "response.output_item.added", "output_index": True, "item": {"type": "message"}})
+    with pytest.raises(ValueError, match="内容条目无效"):
+        meter.feed({"type": "response.content_part.added", "output_index": 0, "content_index": 0, "part": {}})
+    with pytest.raises(ValueError, match="初始内容无效"):
+        meter.feed({"type": "response.output_item.added", "output_index": 0, "item": {"type": "message", "content": ["bad"]}})
+    meter.feed({"type": "response.output_item.added", "output_index": 0, "item": {"type": "message", "content": []}})
+    with pytest.raises(ValueError, match="输出条目无效"):
+        meter.feed({"type": "response.output_item.added", "output_index": 0, "item": {"type": "message", "content": []}})
+    with pytest.raises(ValueError, match="内容条目无效"):
+        meter.feed({"type": "response.content_part.added", "output_index": 0, "content_index": 0, "part": None})
+    meter.feed({"type": "response.content_part.added", "output_index": 0, "content_index": 0,
+                "part": {"type": "output_text", "text": "hello"}})
+    with pytest.raises(ValueError, match="固定字段"):
+        meter.feed({"type": "response.content_part.added", "output_index": 0, "content_index": 0,
+                    "part": {"type": "refusal"}})
+    with pytest.raises(ValueError, match="不一致"):
+        meter.feed({"type": "response.output_item.done", "output_index": 0,
+                    "item": {"type": "message", "role": "assistant", "content": []}})
+
+
+def test_responses_stream_meter_marks_done_and_rejects_late_events_and_duplicates():
+    meter = ResponsesStreamMeter()
+    item = {"type": "message", "role": "assistant", "content": []}
+    meter.feed({"type": "response.output_item.added", "output_index": 0, "item": item})
+    meter.feed({"type": "response.output_item.done", "output_index": 0, "item": item})
+    assert meter.has_items
+    with pytest.raises(ValueError, match="已完成"):
+        meter.feed({"type": "response.output_text.delta", "output_index": 0, "content_index": 0, "delta": "late"})
+    with pytest.raises(ValueError, match="完成条目无效"):
+        meter.feed({"type": "response.output_item.done", "output_index": 0, "item": item})

@@ -159,7 +159,7 @@ def test_every_model_html_example_reaches_correct_adapter(tmp_path, alias, provi
                 assert response.json()["status"] == "succeeded"
                 result = response.json()
                 if result.get("content"):
-                    assert result["content"]["video_url"].startswith("/v1/media/")
+                    assert result["content"]["video_url"].startswith("https://")
                 else:
                     assert result.get("platform_media_status") == "unavailable"
         assert calls, "Model reference must exercise a generation endpoint, not only pricing"

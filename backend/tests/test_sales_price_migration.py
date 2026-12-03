@@ -20,12 +20,14 @@ def test_sales_snapshot_conflicts_zero_price_and_repeat_initialization(tmp_path)
     with db.connect() as connection:
         connection.execute("INSERT INTO projects(name,display_name) VALUES ('legacy-project','Legacy')")
         connection.execute("INSERT INTO billing_statements(id,statement_number,project_name,billing_month,status,total_micros) VALUES ('legacy-bill','B-1','legacy-project','2026-01','confirmed',123456)")
-        for alias in ('migration-single', 'migration-conflict'):
+        for alias in ('migration-single', 'migration-conflict', 'migration-reference'):
             connection.execute("INSERT INTO model_catalog(alias,display_name,provider,modality,protocol,upstream_model) VALUES (?,?,'openai','text','openai_text',?)", (alias, alias, alias))
         for row in (
             ('r1', 'migration-single', '', 0, 'admin'),
-            ('r2', 'migration-conflict', '', 100, 'system:provider'),
-            ('r3', 'migration-conflict', 'modeltop:text', 200, 'system:modeltop'),
+            ('r2', 'migration-conflict', '', 100, 'admin:provider'),
+            ('r3', 'migration-conflict', 'modeltop:text', 200, 'admin:modeltop'),
+            ('r4', 'migration-reference', '', 300, 'system:volcengine:test'),
+            ('r5', 'migration-reference', 'modeltop:text', 400, 'system:modeltop:test'),
         ):
             connection.execute("INSERT INTO billing_model_rates(id,model_alias,metric,resolution,effective_month,unit_size,unit_price_micros,created_by) VALUES (?,?,'input_tokens',?,'2026-01',1000000,?,?)", row)
         connection.execute("DELETE FROM billing_sales_rates")
@@ -40,7 +42,10 @@ def test_sales_snapshot_conflicts_zero_price_and_repeat_initialization(tmp_path)
         assert connection.execute("SELECT COUNT(*) FROM billing_sales_rates WHERE model_alias='migration-conflict'").fetchone()[0] == 0
         conflict = connection.execute("SELECT status,candidates_json FROM billing_sales_migration_conflicts WHERE model_alias='migration-conflict'").fetchone()
         assert conflict['status'] == 'pending' and len(json.loads(conflict['candidates_json'])) == 2
-        assert connection.execute("SELECT COUNT(*) FROM billing_reference_rates WHERE model_alias='migration-conflict'").fetchone()[0] == 2
+        assert connection.execute("SELECT COUNT(*) FROM billing_reference_rates WHERE model_alias='migration-conflict'").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM billing_sales_rates WHERE model_alias='migration-reference'").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM billing_sales_migration_conflicts WHERE model_alias='migration-reference'").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM billing_reference_rates WHERE model_alias='migration-reference'").fetchone()[0] == 2
         assert connection.execute("SELECT COUNT(*) FROM billing_model_rates WHERE model_alias='migration-conflict'").fetchone()[0] == 2
         assert connection.execute("SELECT status,total_micros FROM billing_statements WHERE id='legacy-bill'").fetchone()[:] == ('confirmed', 123456)
         assert connection.execute('PRAGMA foreign_key_check').fetchall() == []
@@ -61,13 +66,40 @@ def test_sales_snapshot_failure_rolls_back(tmp_path):
         connection.execute("DELETE FROM billing_reference_rates")
         connection.execute("DELETE FROM billing_sales_migration_conflicts")
         connection.execute("DELETE FROM app_migrations WHERE id='model-sales-rate-snapshots-v1'")
-        connection.execute("CREATE TRIGGER fail_sales_snapshot BEFORE INSERT ON billing_sales_rates BEGIN SELECT RAISE(ABORT, 'snapshot failed'); END")
+        connection.execute("CREATE TRIGGER fail_sales_snapshot BEFORE INSERT ON billing_reference_rates BEGIN SELECT RAISE(ABORT, 'snapshot failed'); END")
     with pytest.raises(sqlite3.IntegrityError):
         db.initialize()
     with db.connect() as connection:
         assert connection.execute("SELECT 1 FROM app_migrations WHERE id='model-sales-rate-snapshots-v1'").fetchone() is None
         assert connection.execute('SELECT COUNT(*) FROM billing_reference_rates').fetchone()[0] == 0
         assert connection.execute('SELECT COUNT(*) FROM billing_sales_rates').fetchone()[0] == 0
+
+
+def test_system_seeded_sales_snapshots_are_deactivated_without_deleting_history(tmp_path):
+    db = Database(tmp_path / 'system-sales.db')
+    db.initialize()
+    with db.connect() as connection:
+        connection.execute(
+            "INSERT INTO billing_sales_rates(id,model_alias,metric,dimension,effective_month,unit_size,unit_price_micros,created_by) "
+            "VALUES ('legacy-system-sale','glm-5.2','input_tokens','',?,1000000,123,'system:volcengine:legacy')",
+            (current_month(),),
+        )
+        connection.execute(
+            "INSERT INTO billing_sales_migration_conflicts(model_alias,candidates_json) VALUES (?,?)",
+            ('glm-5.2', json.dumps([{'created_by': 'system:volcengine:legacy', 'resolution': '', 'metric': 'input_tokens', 'effective_month': current_month()}])),
+        )
+        connection.execute("DELETE FROM app_migrations WHERE id='system-reference-rates-not-sales-v1'")
+
+    db.initialize()
+
+    billing = BillingManager(db)
+    assert billing.get_rate('glm-5.2', current_month())['configured'] is False
+    assert billing.get_rate('glm-5.2', current_month())['migrationConflict'] is None
+    with db.connect() as connection:
+        legacy = connection.execute("SELECT active,unit_price_micros FROM billing_sales_rates WHERE id='legacy-system-sale'").fetchone()
+        assert tuple(legacy) == (0, 123)
+        conflict = connection.execute("SELECT status,resolved_by FROM billing_sales_migration_conflicts WHERE model_alias='glm-5.2'").fetchone()
+        assert tuple(conflict) == ('resolved', 'system:reference-rates-not-sales')
 
 
 def test_sales_card_preserves_old_revision_and_zero_is_not_missing(tmp_path):
@@ -141,14 +173,13 @@ def test_sales_measurement_uses_real_quantities_and_keeps_unknowns_pending():
     assert BillingManager._sales_measurements({**audio, 'audio_seconds': None}, [{'metric':'audio_second','dimension':''}]) == (None, 'usage_unknown')
 
 
-def test_old_vega_site_prices_require_one_sales_choice(tmp_path):
+def test_old_vega_site_prices_remain_references_until_sales_price_is_set(tmp_path):
     db = Database(tmp_path / 'sites.db')
     db.initialize()
     manager = BillingManager(db)
-    conflict = manager.get_rate('vega-1.0-lite', current_month())['migrationConflict']
-    assert conflict and {candidate['source'] for candidate in conflict['candidates']} == {'domestic', 'international'}
-    for candidate in conflict['candidates']:
-        assert all(not rule['dimension'].startswith(('domestic', 'international')) for rule in candidate['rules'])
+    rate = manager.get_rate('vega-1.0-lite', current_month())
+    assert rate['configured'] is False and rate['migrationConflict'] is None
+    assert {rule['dimension'].split(':', 1)[0] for rule in rate['referenceRates']} == {'domestic', 'international'}
 
 
 def test_sales_price_change_requires_reauthentication_and_is_audited(tmp_path):

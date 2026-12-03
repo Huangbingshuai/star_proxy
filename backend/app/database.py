@@ -707,6 +707,10 @@ CREATE TABLE IF NOT EXISTS provider_request_metrics (
     operation TEXT NOT NULL,
     status TEXT NOT NULL CHECK(status IN ('succeeded','failed','unknown')),
     duration_ms INTEGER NOT NULL CHECK(duration_ms >= 0),
+    response_mode TEXT,
+    score_operation TEXT,
+    score_duration_ms INTEGER CHECK(score_duration_ms IS NULL OR score_duration_ms >= 0),
+    score_status TEXT CHECK(score_status IS NULL OR score_status IN ('succeeded','failed','unknown')),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_provider_request_metrics_project_created
@@ -988,7 +992,7 @@ def _legacy_price_origin(dimension: str) -> tuple[str, str]:
 
 
 def _migrate_sales_rate_snapshots(connection: sqlite3.Connection) -> None:
-    """Preserve legacy prices and stage ambiguous multi-channel cards for review."""
+    """Preserve manual sales prices and stage ambiguous candidates for review."""
     migration = "model-sales-rate-snapshots-v1"
     if connection.execute("SELECT 1 FROM app_migrations WHERE id=?", (migration,)).fetchone():
         return
@@ -997,12 +1001,13 @@ def _migrate_sales_rate_snapshots(connection: sqlite3.Connection) -> None:
     )]
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
-        grouped.setdefault(row["model_alias"], []).append(row)
         if row["created_by"].startswith("system:"):
             connection.execute(
                 "INSERT INTO billing_reference_rates(legacy_rate_id,model_alias,metric,dimension,effective_month,unit_size,unit_price_micros,source) VALUES (?,?,?,?,?,?,?,?)",
                 (row["id"], row["model_alias"], row["metric"], row["resolution"], row["effective_month"], row["unit_size"], row["unit_price_micros"], row["created_by"]),
             )
+            continue
+        grouped.setdefault(row["model_alias"], []).append(row)
     for alias, rates in grouped.items():
         origins = {_legacy_price_origin(row["resolution"])[0] for row in rates}
         if len(origins) > 1:
@@ -1015,6 +1020,42 @@ def _migrate_sales_rate_snapshots(connection: sqlite3.Connection) -> None:
             connection.execute(
                 "INSERT INTO billing_sales_rates(id,model_alias,metric,dimension,effective_month,unit_size,unit_price_micros,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
                 (f"bsale_{uuid.uuid4().hex}", alias, row["metric"], _legacy_price_origin(row["resolution"])[1], row["effective_month"], row["unit_size"], row["unit_price_micros"], row["created_by"], row["created_at"]),
+            )
+    connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (migration,))
+
+
+def _separate_system_reference_rates_from_sales(connection: sqlite3.Connection) -> None:
+    """Stop charging from legacy system-seeded reference rates without deleting history."""
+    migration = "system-reference-rates-not-sales-v1"
+    if connection.execute("SELECT 1 FROM app_migrations WHERE id=?", (migration,)).fetchone():
+        return
+
+    # Older versions copied system price-list rows into the active sales card.
+    # Deactivate those snapshots in place so prior usage and statement references
+    # remain valid while future usage requires an explicitly configured sale price.
+    connection.execute(
+        "UPDATE billing_sales_rates SET active=0 WHERE active=1 AND created_by LIKE 'system:%'"
+    )
+
+    # Old migrations could also have turned several system reference lists into
+    # a pending sales-price conflict. Keep its candidate history but remove the
+    # false blocker when every candidate was system-seeded.
+    conflicts = connection.execute(
+        "SELECT model_alias,candidates_json FROM billing_sales_migration_conflicts WHERE status='pending'"
+    ).fetchall()
+    for conflict in conflicts:
+        try:
+            candidates = json.loads(conflict["candidates_json"])
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(candidates, list) and candidates and all(
+            isinstance(row, dict) and str(row.get("created_by", "")).startswith("system:")
+            for row in candidates
+        ):
+            connection.execute(
+                "UPDATE billing_sales_migration_conflicts SET status='resolved',resolved_by=?,resolved_at=CURRENT_TIMESTAMP "
+                "WHERE model_alias=? AND status='pending'",
+                ("system:reference-rates-not-sales", conflict["model_alias"]),
             )
     connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (migration,))
 
@@ -1193,6 +1234,23 @@ class Database:
         _upgrade_relay_table_constraints(self.path)
         with self.connect() as connection:
             connection.executescript(SCHEMA)
+            metric_columns = {row["name"] for row in connection.execute("PRAGMA table_info(provider_request_metrics)")}
+            if "response_mode" not in metric_columns:
+                connection.execute("ALTER TABLE provider_request_metrics ADD COLUMN response_mode TEXT")
+            if "score_operation" not in metric_columns:
+                connection.execute("ALTER TABLE provider_request_metrics ADD COLUMN score_operation TEXT")
+            if "score_duration_ms" not in metric_columns:
+                connection.execute("ALTER TABLE provider_request_metrics ADD COLUMN score_duration_ms INTEGER CHECK(score_duration_ms IS NULL OR score_duration_ms >= 0)")
+            if "score_status" not in metric_columns:
+                connection.execute("ALTER TABLE provider_request_metrics ADD COLUMN score_status TEXT CHECK(score_status IS NULL OR score_status IN ('succeeded','failed','unknown'))")
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_provider_metrics_score_profile "
+                "ON provider_request_metrics(project_name, model_alias, operation, response_mode, channel_id, created_at DESC)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_provider_metrics_score_profile_v2 "
+                "ON provider_request_metrics(project_name, model_alias, COALESCE(score_operation,operation), response_mode, channel_id, created_at DESC)"
+            )
             asset_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(asset_records)").fetchall()
             }
@@ -1609,6 +1667,7 @@ class Database:
                                      card={**VEGA_IMAGE_RATES, **VEGA_VL_RATES})
                 connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (image_vl_migration,))
             _migrate_sales_rate_snapshots(connection)
+            _separate_system_reference_rates_from_sales(connection)
             connection.execute("UPDATE api_keys SET status = 'disabled' WHERE status = 'revoked'")
             # A process can stop after reserving quota but before committing or rolling it
             # back. No requests are in flight during startup, so all persisted reservations

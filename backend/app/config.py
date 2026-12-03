@@ -11,7 +11,8 @@ class Settings(BaseSettings):
 
     volcengine_access_key: str = ""
     volcengine_secret_key: str = ""
-    multi_provider_enabled: bool = False
+    # Accepted only to warn existing deployments; it never controls routing.
+    multi_provider_enabled: bool | str = False
     provider_credential_encryption_key: SecretStr | None = None
     tos_access_key: str = ""
     tos_secret_key: str = ""

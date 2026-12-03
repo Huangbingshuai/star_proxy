@@ -768,7 +768,8 @@ def test_byteplus_official_usd_list_prices_are_seeded_as_cny_rates(tmp_path: Pat
 
         video = billing.get_rate("dreamina-seedance-2.5", month, "byteplus_modelark")
         assert not video["configured"] and video["officialSource"] == source
-        assert video["migrationConflict"]["status"] == "pending"
+        assert video["migrationConflict"] is None
+        assert video["rules"] == []
         with app.state.database.connect() as connection:
             reference = connection.execute("SELECT dimension,unit_price_micros FROM billing_reference_rates WHERE model_alias=? AND source LIKE 'system:byteplus:%'", ("dreamina-seedance-2.5",)).fetchall()
         # USD/M tokens * 6.705025, e.g. 10.70 -> 71.743768 CNY/M tokens.
@@ -787,16 +788,17 @@ def test_byteplus_official_usd_list_prices_are_seeded_as_cny_rates(tmp_path: Pat
 
         # Image tiers follow the published 2.61 million pixel boundary.
         image = billing.get_rate("dola-seedream-5.0-pro", month)
-        assert {(rule["dimension"], rule["unitPriceYuan"]) for rule in image["rules"]} == {
+        image_references = [rule for rule in image["referenceRates"] if rule["source"].startswith("system:byteplus:")]
+        assert not image["configured"] and image["rules"] == []
+        assert {(rule["dimension"], rule["unitPriceYuan"]) for rule in image_references} == {
             ("input:after_first", "0.020115"),
             ("output:le2610000", "0.301726"),
             ("output:gt2610000", "0.603452"),
         }
-        assert [rule["dimension"] for rule in image["editableRules"]] == [
-            rule["dimension"] for rule in image["rules"]
-        ]
         flat = billing.get_rate("dola-seedream-5.0-lite", month)
-        assert [(rule["dimension"], rule["unitPriceYuan"]) for rule in flat["rules"]] == [("", "0.234676")]
+        flat_references = [rule for rule in flat["referenceRates"] if rule["source"].startswith("system:byteplus:")]
+        assert not flat["configured"] and flat["rules"] == []
+        assert [(rule["dimension"], rule["unitPriceYuan"]) for rule in flat_references] == [("", "0.234676")]
 
         # Re-running startup keeps the same rows instead of duplicating them.
         with app.state.database.connect() as connection:
@@ -810,8 +812,8 @@ def test_byteplus_official_usd_list_prices_are_seeded_as_cny_rates(tmp_path: Pat
     assert before and before == after
 
 
-def test_byteplus_project_discount_uses_the_seeded_official_prices(tmp_path: Path) -> None:
-    """A project discount applies to the seeded CNY card, not to the USD list price."""
+def test_byteplus_project_discount_uses_an_explicit_sales_price(tmp_path: Path) -> None:
+    """An explicitly configured sale price is discounted; official list prices remain references."""
     app = create_app(build_settings(tmp_path / "byteplus-discount.db"))
     with TestClient(app) as client:
         create_project(client)

@@ -4,7 +4,11 @@
 
 `GET /api/internal/project/{projectName}/models` 返回每个模型的 `manufacturer`（模型厂商）、`provider`（目录默认接入类型）、`channels`（渠道成员）和 `version`。未配置模型的版本为 0。成员包括 `channelId`、名称、接入类型、状态和 `weight`。
 
-`routingMode` 为 `manual` 或 `automatic`，旧数据和新绑定默认为 `manual`。自动模式返回 `weightUpdatedAt`、`weightError` 及各成员 `dynamicWeight`：`factor` 为有效系数，`effectivePercent` 为全部已显示成员的比例，`sampleCount`、`successRate`、`averageResponseMs` 和 `status` 解释近 60 分钟的评分。状态包括 `ready`、`insufficient`、`comparison_insufficient`、`error`；失败时按手动基准分配。实际请求会先筛选可用和能力兼容的候选，再对剩余有效权重归一化。
+`routingMode` 为 `manual` 或 `automatic`，旧数据和新绑定默认为 `manual`。自动模式返回 `scoreProfiles`，每项包含分类 `id`、`operation`、`responseMode`、`latencyKind`、`updatedAt`、`error` 和以渠道 ID 为键的 `channels`。响应模式包括 `sync`、`stream`、`async_submit`，耗时口径分别为完整响应、首个实际文本或推理文本、异步提交。每渠道的 `factor` 为平滑后系数，`targetFactor` 为评分目标，`effectivePercent` 为完整渠道组比例；`sampleCount` 为已知结果数，`durationCount` 为可用耗时数，`successRate`、`averageResponseMs` 和 `status` 解释近 60 分钟的评分。状态包括 `ready`、`insufficient`、`comparison_insufficient`、`error`；失败时按手动基准分配。实际请求筛选可用和能力兼容的候选后，对剩余有效权重归一化。
+
+旧字段 `weightUpdatedAt`、`weightError` 和各成员 `dynamicWeight` 保留为 `defaultScoreProfile` 所标识分类的快照。文本模型优先选择 `chat:sync`，否则按受支持类型的固定顺序选择。旧控制台不区分请求类型，应与后端同步升级后查看自动比例。旧历史记录没有可靠的分类和首字耗时，继续用于既有渠道表现统计，不参与分类评分。
+
+向量接口的 `embeddings:sync` 和 `embeddings_multimodal:sync` 分别评分；它们的原始渠道表现统计仍保留既有 `embeddings` 操作名。同步图片若由异步供应商任务实现，评分使用提交到最终完成的耗时，原始渠道统计仍保留提交耗时。
 
 渠道成员还包含脱敏的 `health` 摘要：`state` 为 `healthy`、`open`（冷却中）或 `half_open`（单个真实请求试探中）；`failureCount` 为连续故障数；`lastErrorClass`、`lastFailureAt`、`cooldownUntil` 和 `probeExpiresAt` 用于查看最近故障及试探时间。渠道 `status` 仍表示超级管理员的手动启停，手动停用优先于健康恢复；摘要不包含供应商凭证或上游响应正文。
 
@@ -32,6 +36,6 @@
 
 渠道必须属于当前项目、支持该模型且不重复，权重为 1–10000 的整数。新请求先筛选可用且能力兼容的渠道，再按候选权重的相对比例随机分配；权重不是请求上限。成功返回 `projectName` 和更新后的 `model`。版本过期返回 `409 model_binding_conflict`，客户端应重新读取后由管理员确认更改。跨项目、无效权重和不兼容组合均拒绝整次更新。
 
-`routingMode` 可省略，省略时保留既有模式。自动模式每 60 秒按需刷新整组评分，使用最近 60 分钟已知结果的成功率和平均响应时长；未知结果不参与评分，单渠道少于 20 次或整组不足两个渠道达标时沿用基准。系数限定在 0.5–2 倍，不修改保存的 `weight`。查询失败回退基准；该进程内快照遵循单实例、单 worker 部署假设。
+`routingMode` 可省略，省略时保留既有模式。自动模式每 60 秒按需刷新同类请求的整组评分；未知结果不参与评分，渠道须同时有至少 20 条已知结果和 20 条有效耗时，且至少两个渠道达标，否则相关渠道或整组回退基准。系数限定在 0.5–2 倍，正常刷新单次相对上次不超过 ±20%；首次访问和重启后先使用基准。样本过期、统计失败或切回手动时立即回退。评分不修改保存的 `weight`；进程内快照遵循单实例、单 worker 部署假设。
 
 旧的 `PUT /api/internal/project/{projectName}/models` 以及包含主渠道字段的渠道组写入返回 `409 channel_group_update_required`，客户端须升级后使用渠道组接口。删除仍被渠道组引用的渠道会被拒绝。

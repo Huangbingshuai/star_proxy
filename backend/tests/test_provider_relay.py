@@ -19,6 +19,7 @@ from app.database import Database
 from app.main import create_app
 from app.security import ApiPrincipal
 from conftest import ADMIN_HEADERS, build_settings, create_key, create_project
+from test_billing import SUPER_ACTOR
 
 
 @contextmanager
@@ -264,6 +265,11 @@ def test_public_pricing_is_project_scoped_discounted_and_filterable(tmp_path: Pa
         )
         headers = {"Authorization": f"Bearer {secret}"}
         month = current_month()
+        client.app.state.billing.set_rate("glm-5.2", month, {"rules": [
+            {"metric": "cached_input_tokens", "dimension": "", "unitSize": 1000000, "unitPriceYuan": "2"},
+            {"metric": "input_tokens", "dimension": "", "unitSize": 1000000, "unitPriceYuan": "8"},
+            {"metric": "output_tokens", "dimension": "", "unitSize": 1000000, "unitPriceYuan": "28"},
+        ]}, SUPER_ACTOR)
         with client.app.state.database.connect() as connection:
             connection.execute(
                 "INSERT INTO project_billing_terms"

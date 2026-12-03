@@ -132,7 +132,6 @@ def open_media_stream(
             current = redirect_target
             continue
         raise MediaFetchError("媒体连接失败") from None
-    raise MediaFetchError("媒体重定向无效")
 
 
 _DNS_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="media-dns")
@@ -293,4 +292,3 @@ def fetch_media(url: str, destination: BinaryIO, *, max_bytes: int = 100 * 1024 
                 connection.close()
         else:
             raise MediaFetchError("媒体连接失败") from None
-    raise MediaFetchError("媒体重定向无效")

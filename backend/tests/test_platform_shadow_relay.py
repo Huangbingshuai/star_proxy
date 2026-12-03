@@ -174,6 +174,9 @@ def test_multimodal_embedding_measures_video_input_before_supplier_request(tmp_p
         assert response.json()["usage"]["input_tokens"] is not None
         with client.app.state.database.connect() as connection:
             row = connection.execute("SELECT metrics_json,status FROM platform_usage_measurements").fetchone()
+            metric = connection.execute("SELECT operation,score_operation,response_mode,score_duration_ms FROM provider_request_metrics").fetchone()
+        assert metric["operation"] == "embeddings" and metric["score_operation"] == "embeddings_multimodal"
+        assert metric["response_mode"] == "sync" and metric["score_duration_ms"] is not None
         assert row["status"] == "complete"
         assert json.loads(row["metrics_json"])["video_second:input"] == "1.750"
 
