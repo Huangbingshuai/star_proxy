@@ -181,6 +181,9 @@ function installFetch(data: MockData = {}) {
     if (/\/api\/internal\/auth\/sessions\/[^/]+$/.test(url.pathname) && init?.method === "DELETE") return jsonResponse({ revoked: true, sessionId: "session-old" });
     if (url.pathname === "/api/internal/project/list") return jsonResponse({ projects });
     if (url.pathname === "/api/internal/apikey/list") return jsonResponse({ apiKeys });
+    if (url.pathname === "/api/internal/model-rate/settings" && init?.method === "PUT") return jsonResponse({ enabled: JSON.parse(String(init.body)).enabled });
+    if (url.pathname === "/api/internal/model-rate/settings") return jsonResponse({ enabled: true, overrides: [], keys: [], models: [{ model: "glm-5.2", displayName: "GLM 5.2", modality: "text", limits: { inference: { defaultQps: 5, maxQps: 50 }, query: { defaultQps: 5, maxQps: 20 }, cancel: { defaultQps: 2, maxQps: 20 } } }] });
+    if (url.pathname === "/api/internal/model-rate/monitor") return jsonResponse({ points: [], complete: true, lastFlush: "2026-12-03T10:00:00Z" });
     if (url.pathname === "/api/internal/overview") return jsonResponse({ stats: { projects: projects.length, activeKeys: apiKeys.length, requestsTotal: 5891, errorsTotal: 8, assetsTotal: 573, uploadsTotal: 32, uploadBytesTotal: 137153741, modelCalls: 126, tokenUsage: data.overviewTokenUsage ?? 982144, tokenUsageIncompleteCalls: data.overviewTokenIncomplete ?? 0 }, recent: [] });
     if (url.pathname === "/api/internal/call-logs") return jsonResponse({ items: [{ id: 1, requestId: "request-log-1", apiKeyId: "key-a", apiKeyName: "生产 Key", apiKeyPrefix: "vap_live_a…", projectName: "customer_a", method: "POST", path: "/v1/chat/completions", routeTemplate: "/v1/chat/completions", action: "chat_completions", modelAlias: "glm-5.2", requestParams: { body: { model: "glm-5.2", messages: [{ role: "user", content: "测试" }] } }, statusCode: 200, success: true, responseSummary: { contentType: "application/json", bodyBytes: 256 }, durationMs: 831, responseBytes: 256, sourceIp: "10.0.0.8", userAgent: "OpenAI/Python", isModelCall: true, createdAt: "2026-09-11 08:00:00" }], total: 1, limit: 50, offset: 0 });
     if (url.pathname === "/api/internal/quota/events") return jsonResponse({ events });
@@ -232,6 +235,27 @@ describe("内部控制台", () => {
     expect(calls.every((call) => call.init?.credentials === "same-origin")).toBe(true);
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it("普通管理员可查看模型限流", async () => {
+    installFetch();
+    const user = await login();
+    await user.click(screen.getByRole("button", { name: "模型限流" }));
+    expect(await screen.findByRole("heading", { name: "模型限流总开关" })).toBeInTheDocument();
+    expect(await screen.findByText("最近 24 小时暂无模型请求数据。")).toBeInTheDocument();
+  });
+
+  it("超级管理员导航不显示业务限流配置", async () => {
+    installFetch({ role: "super_admin" });
+    await login();
+    expect(screen.queryByRole("button", { name: "模型限流" })).not.toBeInTheDocument();
+  });
+
+  it("模型限流设置请求遇到过期会话时返回登录态", async () => {
+    installFetch({ expireOnPath: "/api/internal/model-rate/settings" });
+    const user = await login();
+    await user.click(screen.getByRole("button", { name: "模型限流" }));
+    expect(await screen.findByRole("heading", { name: "登录内部控制台" })).toBeInTheDocument();
   });
 
   it("概览慢请求不阻塞项目和Key，统计加载时不显示假0", async () => {
@@ -880,6 +904,7 @@ describe("内部控制台", () => {
     const user = await login();
     await user.click(screen.getByRole("button", { name: "供应商渠道" }));
     await screen.findByRole("heading", { name: "供应商渠道", level: 3 });
+    await user.click(screen.getByRole("button", { name: /客户 A/ }));
     await user.click(screen.getByRole("button", { name: "创建渠道" }));
     const dialog = screen.getByRole("dialog", { name: "创建供应商渠道" });
     await user.selectOptions(within(dialog).getByLabelText("供应商"), provider);
@@ -909,6 +934,7 @@ describe("内部控制台", () => {
     const user = await login();
     await user.click(screen.getByRole("button", { name: "供应商渠道" }));
     await screen.findByRole("heading", { name: "供应商渠道", level: 3 });
+    await user.click(screen.getByRole("button", { name: /客户 A/ }));
     await user.click(screen.getByRole("button", { name: "创建渠道" }));
     const dialog = screen.getByRole("dialog", { name: "创建供应商渠道" });
     await user.type(within(dialog).getByLabelText("渠道名称"), "ModelTop渠道");
@@ -943,6 +969,7 @@ describe("内部控制台", () => {
     const user = await login();
     await user.click(screen.getByRole("button", { name: "供应商渠道" }));
     expect(await screen.findByRole("heading", { name: "供应商渠道", level: 3 })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /客户 A/ }));
     expect(screen.getByText("ark****1234")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "改名" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "修改“客户A方舟”名称" }));

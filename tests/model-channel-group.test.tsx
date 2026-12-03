@@ -3,6 +3,39 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import ModelRelayPanel from '../app/model-relay-panel';
 
+it('渠道组显示冷却和故障计数', async () => {
+  const model = {model:'glm-5.2',displayName:'GLM 5.2',provider:'volcengine_ark',manufacturer:'zhipu',providers:['volcengine_ark'],modality:'text',enabled:true,version:1,channels:[{channelId:'one',name:'方舟一',provider:'volcengine_ark',status:'active',weight:1,health:{state:'open',failureCount:3,lastErrorClass:'authentication',lastFailureAt:1700000000,cooldownUntil:1700000060}}]};
+  const api = vi.fn(async (path:string) => {
+    if (path.includes('/provider/channels')) return {channels:[{id:'one',projectName:'p',name:'方舟一',provider:'volcengine_ark',status:'active',credentialId:'cred'}]};
+    if (path.includes('/model/catalog') || path.endsWith('/models')) return {models:[model]};
+    return {usage:[],tasks:[]};
+  });
+  render(<ModelRelayPanel projects={[{name:'p',displayName:'项目'}]} apiKeys={[]} adminApi={api}/>);
+  await userEvent.click(await screen.findByRole('button',{name:'配置GLM 5.2渠道'}));
+  expect(within(screen.getByRole('dialog')).getByText(/冷却中.*连续故障 3 次/)).toBeInTheDocument();
+  expect(within(screen.getByRole('dialog')).getByText(/供应商鉴权失败/)).toBeInTheDocument();
+});
+
+it('渠道组区分单请求试探和管理员手动停用', async () => {
+  const model = {model:'glm-5.2',displayName:'GLM 5.2',provider:'volcengine_ark',manufacturer:'zhipu',providers:['volcengine_ark'],modality:'text',enabled:true,version:1,channels:[
+    {channelId:'one',name:'方舟试探中',provider:'volcengine_ark',status:'active',weight:1,health:{state:'half_open',failureCount:3,probeExpiresAt:1700003660}},
+    {channelId:'two',name:'方舟手动停用',provider:'volcengine_ark',status:'disabled',weight:1,health:{state:'open',failureCount:4,cooldownUntil:1700000060}},
+  ]};
+  const api = vi.fn(async (path: string) => {
+    if (path.includes('/provider/channels')) return {channels:[
+      {id:'one',projectName:'p',name:'方舟试探中',provider:'volcengine_ark',status:'active',credentialId:'cred-one'},
+      {id:'two',projectName:'p',name:'方舟手动停用',provider:'volcengine_ark',status:'disabled',credentialId:'cred-two'},
+    ]};
+    if (path.includes('/model/catalog') || path.endsWith('/models')) return {models:[model]};
+    return {usage:[],tasks:[]};
+  });
+  render(<ModelRelayPanel projects={[{name:'p',displayName:'项目'}]} apiKeys={[]} adminApi={api}/>);
+  await userEvent.click(await screen.findByRole('button',{name:'配置GLM 5.2渠道'}));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByText(/试探中.*连续故障 3 次/)).toBeInTheDocument();
+  expect(within(dialog).getByText('管理员已停用')).toBeInTheDocument();
+});
+
 it('管理员按厂商筛选并编辑项目模型渠道组', async () => {
   const model = {model:'glm-5.2', displayName:'GLM 5.2', provider:'volcengine_ark', manufacturer:'zhipu', providers:['volcengine_ark'], modality:'text', enabled:true, channelId:'one', version:1, channelMetering:{volcengine_ark:{status:'unknown',message:'缺失计量将待核算',missingMetrics:['cached_input_tokens']}}, channels:[{channelId:'one',name:'方舟一',provider:'volcengine_ark',status:'active',weight:1,primary:true}]};
   const api = vi.fn(async (path: string, init?: RequestInit) => {

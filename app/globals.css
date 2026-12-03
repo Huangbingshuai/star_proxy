@@ -940,6 +940,56 @@ label > small { color: #8b908a; font-size: 10px; font-weight: 400; line-height: 
 .billingFinanceActions { display: grid; grid-template-columns: 250px 1fr auto; align-items: end; gap: 12px; padding: 18px 26px 24px; border-top: 1px solid var(--line); background: #fffaf7; }.billingFinanceActions form,.billingPaymentFields,.billingActionButtons { display: flex; gap: 8px; align-items: end; }.billingFinanceActions form input,.billingPaymentFields input { min-width: 0; flex: 1; }.billingActionButtons { justify-content: flex-end; }
 @media (max-width: 1100px) { .billingHero { align-items: stretch; flex-direction: column; }.billingSelectors { flex-wrap: wrap; }.billingStats { grid-template-columns: repeat(2,1fr); }.billingProjectForm { grid-template-columns: repeat(2,1fr); }.billingRateRow { grid-template-columns: minmax(220px,1fr) 90px; }.billingRateFields { grid-column: 1 / -1; }.billingRateRow > button { justify-self: end; }.billingFinanceActions { grid-template-columns: 1fr; } }
 @media (max-width: 700px) { .billingSelectors { display: grid; grid-template-columns: 1fr; }.billingStats { grid-template-columns: 1fr; }.billingProjectForm { grid-template-columns: 1fr; }.billingRatesPanel .panelHead { align-items: stretch; flex-direction: column; }.ratePassword { min-width: 0; }.billingRateFields,.billingRateFields:has(label:nth-child(4)) { grid-template-columns: 1fr 1fr; }.billingPrintSummary { grid-template-columns: 1fr 1fr; }.billingLineHead,.billingLineRow { grid-template-columns: 1.2fr .8fr .7fr; }.billingLineHead span:nth-child(4),.billingLineRow span:nth-child(4),.billingLineHead span:nth-child(2),.billingLineRow span:nth-child(2) { display: none; }.billingDetailFooter { align-items: stretch; flex-direction: column; }.billingFinanceActions form,.billingPaymentFields,.billingActionButtons { align-items: stretch; flex-direction: column; } }
+
+.modelRateConsole { display: grid; gap: 18px; }
+.modelRateConsole > .pageIntro { margin-bottom: 0; }
+.modelRateConsole .pageIntro .secondary, .rateError .secondary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.ratePolicyCard .panelHead { align-items: center; }
+.rateToggle { min-width: 118px; padding: 9px 14px; display: inline-flex; align-items: center; justify-content: center; gap: 9px; border: 1px solid #e5c4ba; border-radius: 999px; color: #a04437; background: #fff5f1; font-size: 12px; font-weight: 800; cursor: pointer; }
+.rateToggle.enabled { border-color: #b8d8c5; color: #286749; background: #edf8f1; }
+.rateToggle:disabled { opacity: .7; cursor: wait; }
+.rateToggleDot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.rateEditGrid { padding: 20px 22px 8px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.rateEditGrid label, .rateFilters label { display: grid; gap: 7px; color: #626a63; font-size: 11px; font-weight: 750; }
+.rateEditGrid input { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: white; color: var(--ink); font-size: 12px; }
+.rateEditGrid label small { color: #858b84; font-size: 10px; font-weight: 500; }
+.rateEditActions { padding: 0 22px 20px; display: flex; justify-content: flex-end; gap: 9px; }
+.rateEditActions button { display: inline-flex; align-items: center; gap: 7px; }
+.rateInlineError, .rateError { padding: 11px 14px; display: flex; align-items: center; gap: 9px; color: #a03f34; background: #fff3ef; font-size: 12px; }
+.rateInlineError { margin: 0 22px 15px; border-radius: 8px; }
+.rateError { margin: 0 20px; border: 1px solid #f0d0c9; border-radius: 9px; }
+.rateError .secondary { margin-left: auto; }
+.rateWarning { margin: 0 20px; padding: 10px 13px; display: flex; align-items: center; gap: 8px; border: 1px solid #eadbb5; border-radius: 9px; color: #806321; background: #fff9e8; font-size: 11px; }
+.rateFilters { padding: 18px 20px 4px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.rateTotals { padding: 16px 20px 8px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.rateTotals > div { padding: 13px 15px; border: 1px solid var(--line); border-radius: 11px; background: #fff; }
+.rateTotals span, .rateTotals b { display: block; }
+.rateTotals span { color: var(--muted); font-size: 10px; font-weight: 700; }
+.rateTotals b { margin-top: 5px; color: var(--ink); font-family: Georgia, serif; font-size: 23px; }
+.rateChart { height: 142px; padding: 16px 20px 4px; display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 5px; }
+.rateChartColumn { min-width: 0; display: grid; grid-template-rows: 1fr 15px; gap: 4px; }
+.rateChartTrack { height: 100%; display: flex; align-items: end; border-bottom: 1px solid #e6e8e2; }
+.rateChartTrack > i { width: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: 3px 3px 0 0; background: #e5eee8; }
+.rateChartTrack b, .rateChartTrack em, .rateChartTrack small { display: block; min-height: 0; flex: 0 0 auto; }
+.rateChartTrack b { background: #6ea98a; }
+.rateChartTrack em { background: #e39a72; }
+.rateChartTrack small { background: #ba6e5c; }
+.rateChartColumn > small { color: #92978f; font-size: 8px; text-align: center; }
+.rateLegend { padding: 6px 20px 14px; display: flex; gap: 16px; color: #777f77; font-size: 10px; }
+.rateLegend span { display: inline-flex; align-items: center; gap: 6px; }
+.rateLegend i { width: 8px; height: 8px; border-radius: 2px; background: #6ea98a; }
+.rateLegend i.rejected { background: #e39a72; }
+.rateLegend i.upstream { background: #ba6e5c; }
+.rateDetailTable .tableRow { min-width: 920px; grid-template-columns: 1fr 1.7fr 1.35fr .55fr .8fr .65fr; }
+.rateScopeNote { margin: -3px 2px 0; display: flex; align-items: center; gap: 7px; color: #7c837c; font-size: 10px; }
+@media (max-width: 760px) {
+  .ratePolicyCard .panelHead { align-items: stretch; flex-direction: column; }
+  .rateToggle { align-self: flex-start; }
+  .rateEditGrid, .rateFilters, .rateTotals { grid-template-columns: 1fr; }
+  .rateChart { padding-right: 12px; padding-left: 12px; gap: 3px; }
+  .rateLegend { flex-wrap: wrap; }
+  .rateEditActions { align-items: stretch; flex-direction: column-reverse; }
+}
 @media (max-width: 700px) { .billingListFilters { align-items: stretch; flex-direction: column; }.billingListFilters input,.billingListFilters select { width: 100%; min-width: 0; } }
 @media print { body * { visibility: hidden !important; }.billingDetailBackdrop,.billingDetailBackdrop * { visibility: visible !important; }.billingDetailBackdrop { position: absolute !important; inset: 0 !important; display: block !important; padding: 0 !important; background: #fff !important; }.billingDetail { width: 100% !important; max-height: none !important; overflow: visible !important; border-radius: 0 !important; box-shadow: none !important; }.billingDetailActions,.billingFinanceActions,.billingAdjustments button { display: none !important; } }
 

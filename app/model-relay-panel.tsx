@@ -62,7 +62,23 @@ type ProjectModel = {
   modality: string;
   enabled: boolean;
 };
-type GroupChannel = { channelId: string; name: string; provider: string; status: string; weight: number; capabilities?: Record<string, unknown> };
+type ChannelHealth = { state: "healthy" | "open" | "half_open"; failureCount: number; lastErrorClass?: string | null; lastFailureAt?: number | null; cooldownUntil?: number | null; probeExpiresAt?: number | null };
+type GroupChannel = { channelId: string; name: string; provider: string; status: string; weight: number; health?: ChannelHealth; capabilities?: Record<string, unknown> };
+
+function channelHealthDescription(channel: GroupChannel): string {
+  if (channel.status !== "active") return "管理员已停用";
+  const health = channel.health;
+  if (!health) return "健康状态暂不可用";
+  const state = health.state === "open" ? "冷却中" : health.state === "half_open" ? "试探中" : "正常";
+  const parts = [state, `连续故障 ${health.failureCount} 次`];
+  if (health.lastErrorClass) {
+    const labels: Record<string, string> = { authentication: "供应商鉴权失败", connect: "连接失败", transport: "传输失败", invalid_response: "供应商响应无效", rate_limit: "供应商限流", server: "供应商服务异常" };
+    parts.push(`最近故障：${labels[health.lastErrorClass] ?? health.lastErrorClass}`);
+  }
+  if (health.lastFailureAt) parts.push(`故障时间：${new Date(health.lastFailureAt * 1000).toLocaleString()}`);
+  if (health.state === "open" && health.cooldownUntil) parts.push(`可试探时间：${new Date(health.cooldownUntil * 1000).toLocaleString()}`);
+  return parts.join(" · ");
+}
 type Usage = {
   id: string;
   projectName: string;
@@ -419,7 +435,7 @@ export default function ModelRelayPanel({
       {editingModel && <div className="modalBackdrop"><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-group-title">
         <header><h2 id="channel-group-title">配置模型渠道 · {editingModel.displayName}</h2><button type="button" aria-label="关闭" onClick={() => setEditingModel(null)}>×</button></header>
         <div className="channelGroupBody">
-          <p className="channelGroupNotice">上方比例按当前勾选的全部渠道计算。每次请求会先筛选可用且能力兼容的渠道，再按这些候选渠道的权重重新计算比例；因此单次请求的比例可能与此预览不同。选中渠道调用失败后不会自动切换渠道。</p>
+          <p className="channelGroupNotice">上方比例按当前勾选的全部渠道计算。每次请求先筛选健康且能力兼容的渠道，再按候选渠道权重重新计算比例。确认上游未受理时可安全切换，结果未知时不会重复提交。</p>
           {dialogError && <div className="formError" role="alert">{dialogError}</div>}
           <section className="channelAllocationSummary" aria-label="渠道流量分配预览">
             <div className="channelAllocationHead">
@@ -471,6 +487,7 @@ export default function ModelRelayPanel({
                 <div className="channelGroupMeta">
                   <div className="channelGroupTitle"><b>{channel.name}</b><span className={`channelGroupStatus ${available ? "available" : "unavailable"}`}>{available ? "可用" : "不可用或缺少凭证"}</span></div>
                   <small className="channelGroupProvider">{providerLabel[channel.provider] || channel.provider}</small>
+                  {member && <small className="channelGroupHealth">{channelHealthDescription(member)}</small>}
                   <small className="channelGroupCapabilities">支持：{channelCapabilitySummary(editingModel.channelCapabilities?.[channel.provider])}</small>
                   <small className="channelGroupMetering">{editingModel.channelMetering?.[channel.provider]?.message || "计量兼容性未知，缺失时待核算"}{editingModel.channelMetering?.[channel.provider]?.missingMetrics.length ? `（${editingModel.channelMetering[channel.provider].missingMetrics.join("、")}）` : ""}</small>
                 </div>
@@ -625,7 +642,7 @@ export default function ModelRelayPanel({
                 </div>
                 <div className="relayFixedModel">
                   {(model.channels ?? []).length ? model.channels?.map((item) => {
-                    return <div key={item.channelId}><b>{item.name}</b><small>{formatSharePercent(channelSharePercent(model.channels ?? [], item.channelId))} 请求占比</small></div>;
+                    return <div key={item.channelId}><b>{item.name}</b><small>{formatSharePercent(channelSharePercent(model.channels ?? [], item.channelId))} 请求占比</small><small>{channelHealthDescription(item)}</small></div>;
                   }) : <b>未配置</b>}
                 </div>
                 <label className="relaySwitch">

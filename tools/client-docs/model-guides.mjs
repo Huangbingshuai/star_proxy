@@ -180,7 +180,7 @@ function imageGuide(model) {
   return parts.join('\n\n');
 }
 
-function vegaGuide({ id, capabilities: caps }) {
+function vegaGuide({ id }) {
   const path = '/api/v3/contents/generations/tasks';
   const body = { model: id, content: [{ type: 'text', text: '晨光下的海面，镜头缓慢推进' }], duration: 5,
     ratio: '16:9' };

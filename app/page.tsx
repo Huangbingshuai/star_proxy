@@ -36,6 +36,7 @@ import ApiCallLogsPanel from "./api-call-logs-panel";
 import BillingPanel from "./billing-panel";
 import ModelPriceTable from "./model-price-table";
 import ModelRelayPanel from "./model-relay-panel";
+import ModelRateLimitsPanel from "./model-rate-limits-panel";
 import { CLIENT_DOCS_URL } from "./client-docs-manifest";
 
 type Project = {
@@ -113,7 +114,7 @@ type QuotaUsage = {
   cleanupObjects: CleanupObject[];
 };
 
-type Tab = "overview" | "projects" | "keys" | "logs" | "models" | "prices" | "billing" | "quotas" | "integration" | AdminSection;
+type Tab = "overview" | "projects" | "keys" | "logs" | "models" | "rate-limits" | "prices" | "billing" | "quotas" | "integration" | AdminSection;
 type AuthStatus = "checking" | "anonymous" | "password_change_required" | "totp_required" | "totp_setup_required" | "recovery_codes" | "authenticated";
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000").replace(/\/$/, "");
@@ -124,6 +125,7 @@ const baseTabs: Array<{ id: Tab; label: string; icon: typeof Gauge }> = [
   { id: "keys", label: "API Keys", icon: KeyRound },
   { id: "logs", label: "调用日志", icon: ScrollText },
   { id: "models", label: "项目模型", icon: Sparkles },
+  { id: "rate-limits", label: "模型限流", icon: Gauge },
   { id: "prices", label: "模型价格", icon: CircleDollarSign },
   { id: "billing", label: "计费账单", icon: ReceiptText },
   { id: "quotas", label: "额度与用量", icon: SlidersHorizontal },
@@ -513,6 +515,7 @@ export default function ConsolePage() {
         {currentUser?.role !== "super_admin" && tab === "keys" && (loadedLists.keys && loadedLists.projects ? <KeysPanel apiKeys={apiKeys} projects={projects} onCreate={() => { setKeyForm((current) => ({ ...current, projectName: current.projectName || projects[0]?.name || "" })); setShowKeyForm(true); }} onDisable={disableKey} onEnable={enableKey} onDelete={deleteKey} onBind={bindProject} /> : <div className="content" role="status">{loading ? "正在加载API Key列表…" : "API Key列表加载失败，请点击右上角刷新重试。"}</div>)}
         {currentUser?.role !== "super_admin" && tab === "logs" && <ApiCallLogsPanel projects={projects} apiKeys={apiKeys} adminApi={adminApi} />}
         {currentUser?.role !== "super_admin" && tab === "models" && (loadedLists.projects ? <ModelRelayPanel projects={projects} apiKeys={apiKeys} adminApi={adminApi} /> : <div className="content" role="status">{loading ? "正在加载项目列表…" : "项目列表加载失败，请点击右上角刷新重试。"}</div>)}
+        {currentUser?.role !== "super_admin" && tab === "rate-limits" && (loadedLists.keys && loadedLists.projects ? <ModelRateLimitsPanel projects={projects} apiKeys={apiKeys} adminApi={adminApi} /> : <div className="content" role="status">{loading ? "正在加载项目和 API Key…" : "项目或 API Key 列表加载失败，请点击右上角刷新重试。"}</div>)}
         {currentUser?.role !== "super_admin" && tab === "prices" && <ModelPriceTable adminApi={adminApi} />}
         {currentUser?.role !== "super_admin" && tab === "billing" && <BillingPanel projects={projects} adminApi={adminApi} />}
         {currentUser?.role !== "super_admin" && tab === "quotas" && <QuotaPanel projects={projects} apiKeys={apiKeys} events={quotaEvents} audits={quotaAudits} adminApi={adminApi} onChanged={() => loadAll()} />}
