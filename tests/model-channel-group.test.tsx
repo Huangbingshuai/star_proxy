@@ -65,7 +65,31 @@ it('管理员按厂商筛选并编辑项目模型渠道组', async () => {
   await user.click(within(dialog).getByRole('button',{name:'保存配置'}));
   await waitFor(() => expect(api).toHaveBeenCalledWith('/api/internal/project/p/models/glm-5.2/channels', expect.objectContaining({method:'PUT'})));
   const call = api.mock.calls.find(([path,init]) => path.endsWith('/channels') && init?.method === 'PUT');
-  expect(JSON.parse(String(call?.[1]?.body))).toEqual({version:1,enabled:true,channels:[{channelId:'one',weight:2500},{channelId:'two',weight:2500},{channelId:'three',weight:4000},{channelId:'four',weight:1000}]});
+  expect(JSON.parse(String(call?.[1]?.body))).toEqual({version:1,enabled:true,routingMode:'manual',channels:[{channelId:'one',weight:2500},{channelId:'two',weight:2500},{channelId:'three',weight:4000},{channelId:'four',weight:1000}]});
+});
+
+it('自动模式展示样本回退并可切换保存手动模式', async () => {
+  const model = {model:'glm-5.2',displayName:'GLM 5.2',provider:'volcengine_ark',providers:['volcengine_ark'],modality:'text',enabled:true,version:1,routingMode:'automatic',weightUpdatedAt:'2026-12-03T00:00:00Z',channels:[{channelId:'one',name:'方舟一',provider:'volcengine_ark',status:'active',weight:3,dynamicWeight:{factor:1,effectivePercent:100,sampleCount:5,successRate:0.8,averageResponseMs:120,status:'insufficient'}}]};
+  const api = vi.fn(async (path:string, init?:RequestInit) => {
+    if (init?.method === 'PUT') return {model:{...model,routingMode:JSON.parse(String(init.body)).routingMode}};
+    if (path.includes('/provider/channels')) return {channels:[{id:'one',name:'方舟一',provider:'volcengine_ark',status:'active',credentialId:'cred'}]};
+    if (path.includes('/model/catalog') || path.endsWith('/models')) return {models:[model]};
+    return {usage:[],tasks:[]};
+  });
+  const user=userEvent.setup();
+  render(<ModelRelayPanel projects={[{name:'p',displayName:'项目'}]} apiKeys={[]} adminApi={api}/>);
+  await user.click(await screen.findByRole('button',{name:'配置GLM 5.2渠道'}));
+  const dialog=screen.getByRole('dialog');
+  expect(within(dialog).getByText(/样本不足，暂用手动基准/)).toBeInTheDocument();
+  expect(within(dialog).getByLabelText('自动权重')).toBeChecked();
+  await user.click(within(dialog).getByLabelText('手动权重'));
+  await user.click(within(dialog).getByRole('button',{name:'保存配置'}));
+  await waitFor(() => expect(api).toHaveBeenCalledWith('/api/internal/project/p/models/glm-5.2/channels',expect.objectContaining({body:expect.stringContaining('"routingMode":"manual"')})));
+  await user.click(await screen.findByRole('button',{name:'配置GLM 5.2渠道'}));
+  const reopened=screen.getByRole('dialog');
+  await user.click(within(reopened).getByLabelText('自动权重'));
+  await user.click(within(reopened).getByRole('button',{name:'保存配置'}));
+  await waitFor(() => expect(api).toHaveBeenCalledWith('/api/internal/project/p/models/glm-5.2/channels',expect.objectContaining({body:expect.stringContaining('"routingMode":"automatic"')})));
 });
 
 it('渠道组保存冲突时保留编辑并提示刷新', async () => {

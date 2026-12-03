@@ -27,7 +27,7 @@ export function modelManufacturer(id) {
 export const supplierPageId = model => 'model-' + model.id + (model.primary ? '' : '-' + model.provider);
 export function primarySupplier(model) {
   if (model.id.startsWith('vega-') || model.id.startsWith('wand-vega-vl-')) return 'vega';
-  if (model.id.startsWith('gpt-image-2.5') || model.id.endsWith('-filter-off')) return 'modeltop';
+  if (model.id.startsWith('gpt-image-2.5')) return 'modeltop';
   if (model.id === 'gpt-image-2') return 'modeltop';
   if (model.id.startsWith('dreamina-') || model.id.startsWith('dola-')) return 'byteplus_modelark';
   if (model.id.startsWith('wan')) return 'aliyun_bailian';
@@ -61,14 +61,6 @@ export function supplierModels(model) {
   ]);
   if (/^dreamina-seedance-2\.(5|0)(-fast|-mini)?$/.test(model.id)) variants = [
     { ...model, primary: true, provider: 'byteplus_modelark', supplierLabel: 'BytePlus' },
-    { ...model, primary: false, provider: 'modeltop', supplierLabel: 'ModelTop', capabilities: {
-      ...model.capabilities, seed: true, returnLastFrame: true, cancelSupported: false,
-      resolutions: model.id === 'dreamina-seedance-2.5'
-        ? model.capabilities.resolutions.filter(value => value !== '4k')
-        : model.capabilities.resolutions,
-      // This adapter doesn't accept output_format, including on 2.5.
-      outputFormats: undefined,
-    } },
   ];
   if (variants) return withGroup(variants);
   const provider = primarySupplier(model);

@@ -54,6 +54,9 @@ type ProjectModel = {
   provider: string;
   manufacturer?: string | null;
   version?: number;
+  routingMode?: "manual" | "automatic";
+  weightUpdatedAt?: string | null;
+  weightError?: boolean;
   channels?: GroupChannel[];
   providers?: string[];
   upstreamModels?: Record<string, string>;
@@ -63,7 +66,7 @@ type ProjectModel = {
   enabled: boolean;
 };
 type ChannelHealth = { state: "healthy" | "open" | "half_open"; failureCount: number; lastErrorClass?: string | null; lastFailureAt?: number | null; cooldownUntil?: number | null; probeExpiresAt?: number | null };
-type GroupChannel = { channelId: string; name: string; provider: string; status: string; weight: number; health?: ChannelHealth; capabilities?: Record<string, unknown> };
+type GroupChannel = { channelId: string; name: string; provider: string; status: string; weight: number; health?: ChannelHealth; capabilities?: Record<string, unknown>; dynamicWeight?: {factor: number; effectivePercent?: number; sampleCount: number | null; successRate?: number | null; averageResponseMs?: number | null; status: string} };
 
 function channelHealthDescription(channel: GroupChannel): string {
   if (channel.status !== "active") return "管理员已停用";
@@ -95,6 +98,14 @@ type Usage = {
   inputCharacters?: number | null;
   audioSeconds?: number | null;
   createdAt: string;
+  platformMeasurement?: {
+    status: "complete" | "pending";
+    metrics: Record<string, number | string>;
+    meterVersion: string;
+    tokenizerVersion?: string | null;
+    method: string;
+    pendingReason?: string | null;
+  } | null;
 };
 type ChannelRequestStats = {
   channelId: string;
@@ -267,6 +278,7 @@ export default function ModelRelayPanel({
   const [message, setMessage] = useState("");
   const [editingModel, setEditingModel] = useState<ProjectModel | null>(null);
   const [draftChannels, setDraftChannels] = useState<GroupChannel[]>([]);
+  const [draftMode, setDraftMode] = useState<"manual" | "automatic">("manual");
   const [fixedChannelIds, setFixedChannelIds] = useState<string[]>([]);
   const [dialogError, setDialogError] = useState("");
 
@@ -371,17 +383,18 @@ export default function ModelRelayPanel({
     setDialogError("");
     setFixedChannelIds([]);
     setDraftChannels((model.channels ?? []).map((item) => ({ ...item })));
+    setDraftMode(model.routingMode ?? "manual");
     setEditingModel(model);
   }
 
-  async function saveGroup(model: ProjectModel, group: GroupChannel[], enabled: boolean) {
+  async function saveGroup(model: ProjectModel, group: GroupChannel[], enabled: boolean, routingMode?: "manual" | "automatic") {
     setBusy(`project-model:${model.model}`);
     setError("");
     setDialogError("");
     try {
       const data = await adminApi(`/api/internal/project/${encodeURIComponent(activeProjectName)}/models/${encodeURIComponent(model.model)}/channels`, {
         method: "PUT",
-        body: JSON.stringify({ version: model.version ?? 0, enabled, channels: group.map(({channelId, weight}) => ({channelId, weight})) }),
+        body: JSON.stringify({ version: model.version ?? 0, enabled, ...(routingMode ? {routingMode} : {}), channels: group.map(({channelId, weight}) => ({channelId, weight})) }),
       });
       const updated = data.model as ProjectModel;
       setModels((current) => current.map((item) => item.model === model.model ? updated : item));
@@ -435,11 +448,25 @@ export default function ModelRelayPanel({
       {editingModel && <div className="modalBackdrop"><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-group-title">
         <header><h2 id="channel-group-title">配置模型渠道 · {editingModel.displayName}</h2><button type="button" aria-label="关闭" onClick={() => setEditingModel(null)}>×</button></header>
         <div className="channelGroupBody">
+          <fieldset className="channelRoutingMode"><legend>权重模式</legend>
+            <label><input type="radio" name="routingMode" checked={draftMode === "manual"} onChange={() => setDraftMode("manual")} />手动权重</label>
+            <label><input type="radio" name="routingMode" checked={draftMode === "automatic"} onChange={() => setDraftMode("automatic")} />自动权重</label>
+            <small>自动模式以手动权重为基准，根据最近 60 分钟成功率和响应时间调整；每 60 秒更新，少于 20 次沿用基准。</small>
+          </fieldset>
           <p className="channelGroupNotice">上方比例按当前勾选的全部渠道计算。每次请求先筛选健康且能力兼容的渠道，再按候选渠道权重重新计算比例。确认上游未受理时可安全切换，结果未知时不会重复提交。</p>
           {dialogError && <div className="formError" role="alert">{dialogError}</div>}
+          {editingModel.routingMode === "automatic" && <section className="dynamicWeightSummary" aria-label="当前自动权重">
+            <strong>已保存配置的当前生效比例</strong>
+            <small>{editingModel.weightError ? "统计暂不可用，当前使用手动基准" : editingModel.weightUpdatedAt ? `评分时间：${new Date(editingModel.weightUpdatedAt).toLocaleString()}` : "等待评分"}。修改配置后保存生效。</small>
+            {(editingModel.channels ?? []).map((item) => <div key={item.channelId} className="dynamicWeightRow">
+              <b>{item.name}</b><span>基准 {formatSharePercent(channelSharePercent(editingModel.channels ?? [], item.channelId))} → 生效 {formatSharePercent(item.dynamicWeight?.effectivePercent ?? channelSharePercent(editingModel.channels ?? [], item.channelId))} · 系数 {(item.dynamicWeight?.factor ?? 1).toFixed(2)}</span>
+              <div className="dynamicWeightTrack"><i style={{width:`${item.dynamicWeight?.effectivePercent ?? channelSharePercent(editingModel.channels ?? [], item.channelId)}%`}} /></div>
+              <small>{item.dynamicWeight?.status === "insufficient" ? "样本不足，暂用手动基准" : item.dynamicWeight?.status === "comparison_insufficient" ? "可比较渠道不足，暂用手动基准" : item.dynamicWeight?.status === "error" ? "统计不可用，暂用手动基准" : "自动调整中"} · 已知 {item.dynamicWeight?.sampleCount ?? "—"} 次 · 成功率 {item.dynamicWeight?.successRate == null ? "—" : `${(item.dynamicWeight.successRate * 100).toFixed(1)}%`} · 平均 {item.dynamicWeight?.averageResponseMs == null ? "—" : `${Math.round(item.dynamicWeight.averageResponseMs)} ms`}</small>
+            </div>)}
+          </section>}
           <section className="channelAllocationSummary" aria-label="渠道流量分配预览">
             <div className="channelAllocationHead">
-              <div><strong>流量分配</strong><small>{fixedChannelIds.length ? `已固定 ${fixedChannelIds.length} 个渠道的占比；调整未固定渠道时，其他未固定渠道按当前比例同步变化。增删渠道会解除固定。` : "可固定多个渠道的占比；至少保留一个未固定渠道用于调整"}</small></div>
+              <div><strong>手动基准分配</strong><small>{fixedChannelIds.length ? `已固定 ${fixedChannelIds.length} 个渠道的占比；调整未固定渠道时，其他未固定渠道按当前比例同步变化。增删渠道会解除固定。` : "可固定多个渠道的占比；至少保留一个未固定渠道用于调整"}</small></div>
               <div className="channelAllocationActions">
                 <span>{draftChannels.length ? `${draftChannels.length} 个渠道 · 合计 100%` : "待选择渠道"}</span>
                 {draftChannels.length > 1 && <button type="button" className="channelEqualizeButton" onClick={() => { setFixedChannelIds([]); setDraftChannels((current) => current.map((item) => ({ ...item, weight: 1 }))); }}>平均分配</button>}
@@ -507,7 +534,7 @@ export default function ModelRelayPanel({
           </div>
           {!channels.some((channel) => (editingModel.providers ?? [editingModel.provider]).includes(channel.provider)) && <p className="emptyRow">暂无支持此模型的项目渠道，请联系超级管理员创建。</p>}
         </div>
-        <footer className="channelGroupFooter"><button type="button" className="secondary" onClick={() => setEditingModel(null)}>取消</button><button type="button" className="primary" disabled={busy === `project-model:${editingModel.model}`} onClick={() => { if (!draftChannels.length || draftChannels.some((item) => !Number.isInteger(item.weight) || item.weight < 1 || item.weight > 10000)) { setDialogError("请至少选择一个渠道，并填写 1–10000 的整数权重。"); return; } void saveGroup(editingModel,draftChannels,editingModel.enabled); }}>保存配置</button></footer>
+        <footer className="channelGroupFooter"><button type="button" className="secondary" onClick={() => setEditingModel(null)}>取消</button><button type="button" className="primary" disabled={busy === `project-model:${editingModel.model}`} onClick={() => { if (!draftChannels.length || draftChannels.some((item) => !Number.isInteger(item.weight) || item.weight < 1 || item.weight > 10000)) { setDialogError("请至少选择一个渠道，并填写 1–10000 的整数权重。"); return; } void saveGroup(editingModel,draftChannels,editingModel.enabled,draftMode); }}>保存配置</button></footer>
       </section></div>}
       {error && <div className="errorBanner">{error}</div>}
       {message && (
@@ -811,6 +838,23 @@ export default function ModelRelayPanel({
                         : item.audioSeconds != null
                           ? `${item.audioSeconds} 秒音频`
                           : "未返回"}
+                <small>供应商用量（诊断）</small>
+                {item.platformMeasurement && (
+                  <small>
+                    平台计量{item.platformMeasurement.method.startsWith("shadow_") ? "（影子，未计费）" : ""}
+                    {` · ${item.platformMeasurement.meterVersion}`}
+                    {item.platformMeasurement.tokenizerVersion ? ` · ${item.platformMeasurement.tokenizerVersion}` : ""}
+                    {item.platformMeasurement.status === "pending" ? " · 待核算" : ""}
+                    {Object.entries(item.platformMeasurement.metrics).map(([name, value]) => {
+                      const labels: Record<string, string> = {
+                        input_tokens: "输入 Token", output_tokens: "输出 Token", total_tokens: "总 Token",
+                        generated_images: "图片", video_seconds: "视频秒数", audio_seconds: "音频秒数",
+                        input_characters: "输入字符",
+                      };
+                      return ` · ${labels[name] ?? name} ${value}`;
+                    })}
+                  </small>
+                )}
               </span>
               <i className={item.status}>{item.status}</i>
             </div>

@@ -710,6 +710,16 @@ label > small { color: #8b908a; font-size: 10px; font-weight: 400; line-height: 
 .channelGroupModal > header { flex: 0 0 auto; }
 .channelGroupModal > header h2 { overflow-wrap: anywhere; }
 .channelGroupBody { flex: 1 1 auto; min-height: 0; padding: 18px 22px; overflow-y: auto; }
+.channelRoutingMode { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 11px; }
+.channelRoutingMode legend { font-weight: 700; color: var(--ink); }
+.channelRoutingMode label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.channelRoutingMode input { accent-color: var(--coral); }
+.channelRoutingMode small { flex-basis: 100%; color: var(--muted); line-height: 1.5; }
+.dynamicWeightSummary { display: grid; gap: 10px; margin-bottom: 14px; padding: 14px; border: 1px solid #dce9e0; border-radius: 12px; background: #f5faf6; }
+.dynamicWeightSummary small { color: var(--muted); line-height: 1.5; }
+.dynamicWeightRow { display: grid; gap: 4px; font-size: 11px; }
+.dynamicWeightTrack { height: 7px; overflow: hidden; border-radius: 99px; background: #e5ece6; }
+.dynamicWeightTrack i { display: block; height: 100%; background: #287a66; }
 .channelGroupNotice { margin: 0 0 14px; padding: 12px 14px; border: 1px solid #f1dfcf; border-radius: 11px; background: #fff8f0; color: #865941; font-size: 12px; line-height: 1.6; }
 .channelAllocationSummary { display: grid; gap: 12px; padding: 15px; border: 1px solid #e7e7df; border-radius: 14px; background: #f8f9f5; }
 .channelAllocationHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -891,6 +901,22 @@ label > small { color: #8b908a; font-size: 10px; font-weight: 400; line-height: 
 
 /* Project billing */
 .billingPage { display: grid; gap: 16px; }
+.platformRateDrafts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; padding: 20px 24px; }
+.platformRateDrafts h3, .platformRateDrafts > p, .platformRateDrafts form { grid-column: 1 / -1; margin: 0; }
+.platformRateDrafts > p, .platformRateDrafts form > p { color: var(--muted); }
+.platformRateDrafts form { display: grid; gap: 12px; }
+.platformRateDrafts fieldset { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; padding: 0; margin: 0; border: 0; }
+.platformRateDrafts label { display: grid; gap: 6px; color: #6c625d; font-size: 11px; font-weight: 750; }
+.platformRateDrafts input, .platformRateDrafts select { width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; color: var(--ink); background: #fff; }
+.platformRateDrafts button { align-self: end; }
+.platformRateDrafts [role="alert"] { color: #b83b30; }
+.platformRateDrafts [role="status"] { color: #147a58; }
+.platformMeterCutover { grid-column: 1 / -1; display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 14px; padding: 16px; background: color-mix(in srgb, var(--surface) 76%, var(--brand) 4%); }
+.platformMeterCutover h4, .platformMeterCutover p { margin: 0; }
+.platformMeterCutover p, .platformMeterMissing { color: var(--muted); }
+.platformMeterCutover form { display: grid; grid-template-columns: minmax(220px, 1fr) auto; gap: 12px; align-items: end; }
+.platformMeterMissing { max-height: 180px; overflow: auto; margin: 0; padding-left: 22px; }
+@media (max-width: 620px) { .platformMeterCutover form { grid-template-columns: 1fr; } }
 .billingHero { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 22px 24px; background: linear-gradient(115deg,#fff 0%,#fff8f3 100%); }
 .billingHeroCopy { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .billingHeroCopy > span { display: grid; place-items: center; width: 48px; height: 48px; flex: 0 0 auto; border-radius: 16px; color: #fff; background: var(--coral); box-shadow: 0 10px 24px rgba(240,113,88,.22); }

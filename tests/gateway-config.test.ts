@@ -77,6 +77,21 @@ describe("LocalMiniDrama WeChat callback gateway", () => {
   });
 });
 
+describe("short-lived model media proxy gateway", () => {
+  it("streams media without persisting capability tokens in access logs", () => {
+    const start = nginxTemplate.indexOf("location ^~ /v1/media/ {");
+    const end = nginxTemplate.indexOf("\n    # OpenAI-compatible public model relay", start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const location = nginxTemplate.slice(start, end);
+    expect(location).toContain("access_log off;");
+    expect(location).toContain("proxy_buffering off;");
+    expect(location).toContain("proxy_next_upstream off;");
+    expect(location).toContain("proxy_read_timeout 300s;");
+    expect(start).toBeLessThan(nginxTemplate.indexOf("location ^~ /v1/ {"));
+  });
+});
+
 describe("model request body limits", () => {
   it("does not let the user edge impose a lower Base64 limit than the HTTPS gateway", () => {
     expect(nginxTemplate).toContain("client_max_body_size 210m;");

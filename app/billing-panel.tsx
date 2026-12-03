@@ -18,6 +18,7 @@ import {
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 import type { AdminApi } from "./admin-api";
+import PlatformRateDrafts from "./platform-rate-drafts";
 
 type Project = { name: string; displayName: string };
 type Prices = {
@@ -474,6 +475,7 @@ export default function BillingPanel({
           {message}
         </div>
       )}
+      {!loading && view === "overview" && <PlatformRateDrafts api={adminApi} models={rates} initialMonth={nextMonth(monthNow())} />}
       <div className="billingTabs" role="tablist">
         <button
           className={view === "overview" ? "active" : ""}

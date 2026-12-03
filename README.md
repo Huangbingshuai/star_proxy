@@ -97,12 +97,13 @@
 模型厂商和渠道接入类型分别展示。管理接口见 [项目模型渠道组](backend/ADMIN_MODEL_CHANNELS.md)。
 
 - 同一项目模型可配置多个兼容渠道和权重；每个请求仅在可用且能力兼容的渠道中按相对权重随机选择。连续渠道故障会触发临时冷却，默认三次故障、冷却 60 秒，届时由一个真实业务请求试探恢复；供应商凭证被拒绝（HTTP 401）计入故障。仅能确定上游尚未受理的连接故障会自动切换其他渠道，结果未知、读取/写入超时、HTTP 401/429/5xx 和已输出内容的流式请求不会因此重复发送。
+- 渠道组默认手动权重；普通管理员可选择自动模式，以手动权重为基准，按最近 60 分钟的已知成功率和响应时长调整，按需每 60 秒刷新。少于 20 次已知结果或统计失败时使用基准，调整系数限制为 0.5–2 倍；界面显示评分与当前配置比例。
 - 销售价按模型、计量维度和生效账期设置，项目折扣另行应用；官方渠道价格仅供参考。旧价目存在多套候选时需由管理员选择，确认前用量待核算。
-- 账单只使用上游实际返回或系统可靠记录的用量；缺失时进入待核算。普通管理员可在账单详情填写真实用量及依据，并以当前密码确认；已确认账单不修改。
+- 平台计量切换生效后，客户 usage 与销售账单共用固定版本的本地 Token/媒体计量结果；供应商 usage 仅作后台诊断。平台无法测量或缺少有效销售价时进入待核算；已确认账单不修改。
 - 凭证使用独立主密钥加密；客户不能覆盖供应商、渠道、Base URL、项目或真实上游模型ID。
 - 异步任务固定提交时的渠道、凭证版本及模型，轮换凭证不破坏旧任务查询。
 - 图片和视频支持 `Idempotency-Key`：同Key同请求复用结果，同幂等键不同请求体返回 `409`。
-- 图片和视频结果透传供应商URL，不自动转存TOS，调用方应及时保存。
+- 新生成的图片、视频和音频结果直接返回供应商 HTTPS URL，不自动转存 TOS；URL 域名和签名参数可能可见，有效期由供应商决定。服务端计量读取失败不会删除结果 URL，相关用量保持待核算。历史 `/v1/media/{token}` 链接仍可访问至过期。
 
 ### 素材与用量
 
@@ -195,7 +196,7 @@ npm run dev -- --host 127.0.0.1 --port 3001
 5. 生成并安全交付业务Key、API地址和接口文档。项目下现有有效Key共享已开通模型权限。
 6. 客户先查询模型再调用；真实生成会消耗上游额度，必须经过授权。
 
-BytePlus和ModelTop使用各自平台的独立Key，不复用国内方舟Key。映射、权限及计价见 [BytePlus](backend/BYTEPLUS_MODELARK.md)、[ModelTop](backend/MODELTOP_RELAY.md) 和 [方舟目录](backend/VOLCENGINE_MODEL_CATALOG.md)。
+BytePlus和ModelTop使用各自平台的独立Key，不复用国内方舟Key。ModelTop当前只接入三款GPT Image图片模型；Seedance视频使用其他已支持渠道。映射、权限及计价见 [BytePlus](backend/BYTEPLUS_MODELARK.md)、[ModelTop](backend/MODELTOP_RELAY.md) 和 [方舟目录](backend/VOLCENGINE_MODEL_CATALOG.md)。
 
 <details>
 <summary>可选：启动客户工具</summary>
@@ -303,13 +304,13 @@ uv run --extra test pytest --cov=app --cov-branch --cov-report=term-missing --co
 
 ### Vega 统一渠道
 
-同一个腾讯云 TokenHub 渠道使用 API Key，支持 Vega Video Lite、三款 Vega-Image，以及已映射的 DeepSeek、GLM 和 Seedream 模型。其余四款视频与三款Vega-VL停止新请求；切换前任务、资源及账单保留原渠道归属；未完成的云点播任务不再查询，返回410。TokenHub图片和视频结果为12小时临时URL。
+同一个腾讯云 TokenHub 渠道使用 API Key，支持 Vega Video Lite、三款 Vega-Image，以及已映射的 DeepSeek、GLM 和 Seedream 模型。其余四款视频与三款Vega-VL停止新请求；切换前任务、资源及账单保留原渠道归属；未完成的云点播任务不再查询，返回410。图片和视频结果直接返回 TokenHub 的 HTTPS 地址，有效期由供应商决定；服务器无法读取媒体计量时任务仍成功、用量待核算。
 
 - `.env` 无 Vega 专属新增项；启用现有 `MULTI_PROVIDER_ENABLED=true` 后，超级管理员在“供应商渠道”选择 Vega 并填写 TokenHub API Key。不要重新生成已有的 `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` 或 `provider_credentials.key`。
 - 普通管理员为项目选择 Vega 渠道并启用模型，客户使用业务 Key。视频使用 `/api/v3/contents/generations/tasks`；图片推荐 `/v1/images/tasks` 创建和查询，也支持 `/v1/images/generations` 同步兼容。腾讯云点播渠道及其素材/活体接口已移除；旧路径返回410。
 - 图片按实际返回张数计量；未返回计费所需用量时进入待核算。TokenHub 供应商成本不沿用旧云点播价格，已配置的客户销售价保留。
-- 概览 Token 优先采用供应商总量；未返回总量时汇总已有的真实输入/输出分项，并提示未返回完整 Token 的调用。完全未知时显示“—”，不将未知值当零、不按秒数估算。
-- 腾讯云 TokenHub 渠道使用 API Key；可用模型及参数限制见渠道接入说明。渠道“测试”不会自动发起付费生成。TokenHub视频计费秒数尚未核实，系统不按请求时长估算；云点播请求入口已移除，旧路径统一返回410。
+- 平台切换生效后，模型响应、后台用量和客户销售账单使用同一套本地 Token 与媒体计量；供应商 usage 只保留为诊断数据，不影响客户用量和价格。
+- 腾讯云 TokenHub 渠道使用 API Key；可用模型及参数限制见渠道接入说明。渠道“测试”不会自动发起付费生成。成功视频按本地可访问媒体测量实际时长；不可安全测量时保留成功任务并待核算，不按请求时长替代；云点播请求入口已移除，旧路径统一返回410。
 
 客户参数和示例见 [TokenHub Vega视频](backend/docs/client-api/vega.md)、[TokenHub Vega图片](backend/docs/client-api/vega-image-vl.md)，渠道配置与历史数据边界见 [Vega接入说明](backend/VEGA_RELAY.md)。已配置的客户销售价保留；视频真实秒数及TokenHub供应商成本不作估算。
 

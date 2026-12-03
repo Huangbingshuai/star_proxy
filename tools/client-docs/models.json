@@ -429,7 +429,9 @@
       "returnLastFrame": true,
       "billingMetric": "output_tokens",
       "billingUnit": 1000000,
-      "outputFormats": ["mp4"]
+      "outputFormats": [
+        "mp4"
+      ]
     },
     "summary": "异步视频"
   },
@@ -464,7 +466,9 @@
       "returnLastFrame": true,
       "billingMetric": "output_tokens",
       "billingUnit": 1000000,
-      "outputFormats": ["mp4"]
+      "outputFormats": [
+        "mp4"
+      ]
     },
     "summary": "异步视频"
   },
@@ -499,7 +503,9 @@
       "returnLastFrame": true,
       "billingMetric": "output_tokens",
       "billingUnit": 1000000,
-      "outputFormats": ["mp4"]
+      "outputFormats": [
+        "mp4"
+      ]
     },
     "summary": "异步视频"
   },
@@ -728,149 +734,6 @@
       "outputFormat": true
     },
     "summary": "文生图；最多 10 张"
-  },
-  {
-    "id": "dreamina-seedance-2.5-filter-off",
-    "name": "dreamina-seedance-2.5-filter-off",
-    "modality": "video",
-    "capabilities": {
-      "text": true,
-      "image": true,
-      "video": true,
-      "audio": true,
-      "generateAudio": true,
-      "durationMin": 4,
-      "durationMax": 30,
-      "smartDuration": true,
-      "resolutions": [
-        "480p",
-        "720p",
-        "1080p"
-      ],
-      "maxContent": 50,
-      "maxN": 1,
-      "cameraFixed": false,
-      "seed": true,
-      "serviceTiers": [
-        "default"
-      ],
-      "maxImages": 30,
-      "maxVideos": 10,
-      "maxAudios": 10,
-      "audioOnly": true,
-      "returnLastFrame": true,
-      "cancelSupported": false,
-      "billingMetric": "output_tokens",
-      "billingUnit": 1000000
-    },
-    "summary": "异步视频"
-  },
-  {
-    "id": "dreamina-seedance-2.0-filter-off",
-    "name": "dreamina-seedance-2.0-filter-off",
-    "modality": "video",
-    "capabilities": {
-      "text": true,
-      "image": true,
-      "video": true,
-      "audio": true,
-      "generateAudio": true,
-      "durationMin": 4,
-      "durationMax": 15,
-      "smartDuration": true,
-      "resolutions": [
-        "480p",
-        "720p",
-        "1080p",
-        "4k"
-      ],
-      "maxContent": 20,
-      "maxN": 1,
-      "cameraFixed": false,
-      "seed": true,
-      "serviceTiers": [
-        "default"
-      ],
-      "maxImages": 9,
-      "maxVideos": 3,
-      "maxAudios": 3,
-      "audioOnly": false,
-      "returnLastFrame": true,
-      "cancelSupported": false,
-      "billingMetric": "output_tokens",
-      "billingUnit": 1000000
-    },
-    "summary": "异步视频"
-  },
-  {
-    "id": "dreamina-seedance-2.0-fast-filter-off",
-    "name": "dreamina-seedance-2.0-fast-filter-off",
-    "modality": "video",
-    "capabilities": {
-      "text": true,
-      "image": true,
-      "video": true,
-      "audio": true,
-      "generateAudio": true,
-      "durationMin": 4,
-      "durationMax": 15,
-      "smartDuration": true,
-      "resolutions": [
-        "480p",
-        "720p"
-      ],
-      "maxContent": 20,
-      "maxN": 1,
-      "cameraFixed": false,
-      "seed": true,
-      "serviceTiers": [
-        "default"
-      ],
-      "maxImages": 9,
-      "maxVideos": 3,
-      "maxAudios": 3,
-      "audioOnly": false,
-      "returnLastFrame": true,
-      "cancelSupported": false,
-      "billingMetric": "output_tokens",
-      "billingUnit": 1000000
-    },
-    "summary": "异步视频"
-  },
-  {
-    "id": "dreamina-seedance-2.0-mini-filter-off",
-    "name": "dreamina-seedance-2.0-mini-filter-off",
-    "modality": "video",
-    "capabilities": {
-      "text": true,
-      "image": true,
-      "video": true,
-      "audio": true,
-      "generateAudio": true,
-      "durationMin": 4,
-      "durationMax": 15,
-      "smartDuration": true,
-      "resolutions": [
-        "480p",
-        "720p"
-      ],
-      "maxContent": 20,
-      "maxN": 1,
-      "cameraFixed": false,
-      "seed": true,
-      "serviceTiers": [
-        "default"
-      ],
-      "maxImages": 9,
-      "maxVideos": 3,
-      "maxAudios": 3,
-      "audioOnly": false,
-      "returnLastFrame": true,
-      "cancelSupported": false,
-      "billingMetric": "output_tokens",
-      "billingUnit": 1000000
-    },
-    "summary": "异步视频"
   },
   {
     "id": "vega-1.0-lite",

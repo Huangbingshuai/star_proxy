@@ -241,7 +241,7 @@ describe("内部控制台", () => {
     installFetch();
     const user = await login();
     await user.click(screen.getByRole("button", { name: "模型限流" }));
-    expect(await screen.findByRole("heading", { name: "模型限流总开关" })).toBeInTheDocument();
+    expect(await screen.findByRole("switch", { name: "模型限流总开关", checked: true })).toBeInTheDocument();
     expect(await screen.findByText("最近 24 小时暂无模型请求数据。")).toBeInTheDocument();
   });
 

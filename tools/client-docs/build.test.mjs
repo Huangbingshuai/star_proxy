@@ -320,6 +320,6 @@ test('模型目录按模型厂商分组并区分相同模型的渠道版本', t 
   assert.ok(folder('deepseek').querySelector('[data-page="model-deepseek-v4.1-flash"]'));
   assert.ok(folder('deepseek').querySelector('[data-page="model-deepseek-v4-pro-deepseek"]'));
   assert.ok(folder('bytedance').querySelector('[data-page="model-dreamina-seedance-2.5"]'));
-  assert.ok(folder('bytedance').querySelector('[data-page="model-dreamina-seedance-2.5-modeltop"]'));
+  assert.ok(!folder('bytedance').querySelector('[data-page="model-dreamina-seedance-2.5-modeltop"]'));
   assert.ok(folder('openai').querySelector('[data-page="model-gpt-image-2"]'));
 });

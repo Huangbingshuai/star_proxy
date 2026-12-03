@@ -17,6 +17,7 @@ export const pages = [
   ['start', '开始接入', '快速开始', 'backend/CLIENT_API.md'],
   ['basics', '开始接入', '鉴权与通用约定', 'backend/docs/client-api/basics.md'],
   ['models', '开始接入', '模型目录与价格', 'backend/docs/client-api/models.md'],
+  ['metering', '开始接入', '平台用量与计量规则', 'backend/docs/platform-meter-inventory.md'],
   ['text', '模型接口', '文本与视觉', 'backend/docs/client-api/text.md'],
   ['images', '模型接口', '图片生成', 'backend/docs/client-api/images.md'],
   ['videos', '模型接口', '异步视频', 'backend/docs/client-api/videos.md'],

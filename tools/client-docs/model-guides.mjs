@@ -65,7 +65,7 @@ function textGuide(model) {
     '逐行读取choices[].delta；reasoning_content/reasoning_details原样保留。可选请求头Tx-User-Session-Id用于同一会话缓存，服务端会先按当前项目及业务Key隔离后再传给供应商。',
     '### 返回结果', json({ model: id, choices: [{ message: { role: 'assistant', content: '视频中是一片湖泊。' } }],
       usage: { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 30, video_tokens: 60 }, completion_tokens: 20, total_tokens: 120 } }),
-    '仅使用真实Token计费；缓存Token从普通输入中扣除后按缓存价计算，不重复收费。video_tokens和reasoning_tokens属于输入/输出明细，不额外叠加。用量缺失进入待核对。详见[Vega生图与理解](vega-image-vl.md)。',
+    '成功响应中的 Token 用量由平台固定版本的本地规则从规范化请求和公开输出计算，并用于客户销售账单；供应商返回的缓存、视频 Token 或思考 Token 细分仅作诊断，不影响客户用量或价格。无法完成平台计量时会标记待核算。详见[Vega生图与理解](vega-image-vl.md)。',
   ].join('\n\n');
   if (caps.translation) return [
     '### 接口', inline('POST /v1/responses'),
@@ -79,7 +79,7 @@ function textGuide(model) {
       [inline('translation_options.source_language'), '否', '源语言；省略时自动识别'],
       [inline('stream'), '否', '仅支持 false'],
     ]),
-    '### 返回结果', '按 Responses 的 ' + inline('output') + ' 消息读取 ' + inline('output_text') + ' 内容，不使用 Chat 的 choices 结构。用量只包含实际返回的 usage。',
+    '### 返回结果', '按 Responses 的 ' + inline('output') + ' 消息读取 ' + inline('output_text') + ' 内容，不使用 Chat 的 choices 结构。成功响应中的 usage 由平台本地规则生成，不直接透传供应商 usage。',
   ].join('\n\n');
   const parts = [
     '### 接口', inline('POST /v1/chat/completions') + ' · ' + inline('POST /v1/responses'),
@@ -117,7 +117,7 @@ function imageGuide(model) {
     'TokenHub Seedream 支持文生图和参考图；每次最多生成一张，提示词不超过 600 字符。',
     '### 请求示例', curl('/v1/images/generations', { model: id, prompt: '白色背景上的蓝色陶瓷杯', size: '2K' }, { idempotency: true }),
     '### 请求参数', table([modelField(id), [inline('prompt'), '是', '1～600 个字符'], [inline('image'), '否', '参考图片 URL 或 Data URL，最多 10 张'], [inline('size'), '否', '1K、1.5K、2K 或符合限制的像素尺寸'], [inline('response_format'), '否', 'url 或 b64_json']]),
-    '使用同一幂等键和请求体恢复结果；结果 URL 可能过期。TokenHub 返回的总 Token 不拆分为输入和输出用量。',
+    '使用同一幂等键和请求体恢复结果；图片 URL 直接使用供应商 HTTPS 地址，有效期由供应商决定。usage 按平台本地计量规则返回，不读取 TokenHub usage。',
   ].join('\n\n');
   if (id.startsWith('vega-image-')) return [
     '### 接口', inline('POST /v1/images/tasks'),
@@ -131,12 +131,12 @@ function imageGuide(model) {
     ]),
     '### 查询任务', fence('bash', 'curl "$BASE_URL/v1/images/tasks/$TASK_ID" \\\n  -H "Authorization: Bearer $API_KEY"'),
     '### 返回结果', json({ id: 'img_xxx', object: 'image_task', model: id, status: 'succeeded', progress: 100,
-      result: { model: id, task_id: 'img_xxx', data: [{ url: 'https://provider.example.com/result.png' }] } }),
+      result: { model: id, task_id: 'img_xxx', data: [{ url: 'https://media.example.com/generated/image.png' }] } }),
     'status为queued/running/succeeded/failed；完成后读取result.data[].url。不能使用其他Key读取任务。凭证轮换和渠道停用后，既有任务仍固定原凭证查询。',
     '### 同步兼容接口', curl('/v1/images/generations', { model: id, prompt: '白色背景上的蓝色陶瓷杯', size: '1K' }, { idempotency: true }),
     '同步兼容接口会等待同一异步任务完成，并返回OpenAI图片结构。长任务推荐直接使用异步接口；超时保留taskId，查询原任务，勿更换幂等键重复生成。',
     '### 素材和计费', '不接受Data URL。参考图格式和大小由TokenHub校验；像素预设会转换为宽x高，实际尺寸以返回结果为准。',
-    '输出按真实返回张数计量。TokenHub图片URL有效期为12小时，请及时下载转存。本站保留已配置的客户销售价；TokenHub供应商成本不沿用云点播价格。',
+    '输出张数按平台本地规则计量。客户收到供应商 HTTPS 图片地址；域名和签名参数可能可见，有效期由供应商决定。本站保留已配置的客户销售价；TokenHub供应商成本不沿用云点播价格。',
     '完整流程见[Vega生图与理解](vega-image-vl.md)。',
   ].join('\n\n');
   const gpt = id.startsWith('gpt-image');
@@ -164,7 +164,7 @@ function imageGuide(model) {
     id === 'gpt-image-2' ? '最多 10 张，不支持自定义尺寸、透明背景或显式 output_format/output_compression。可选背景仅 auto、opaque。' : '支持透明背景、自定义尺寸、png/jpeg/webp 和输出压缩率。透明背景不能输出 JPEG。',
     'size 可选 auto、1024x1024、1536x1024、1024x1536、2048x2048、2048x1152、3840x2160、2160x3840。不能使用 1K/2K 简写。',
     ...(caps.customSizes ? ['自定义尺寸边长≤3840，均为16的倍数，宽高比≤3:1，总像素655360～8294400。background 为 auto/opaque/transparent；output_format 为 png/jpeg/webp；仅 JPEG/WebP 可设置整数 output_compression=0..100。'] : []),
-    '不接受 image、watermark、style、seed、tools、moderation 等其他渠道字段。原生返回 Base64，响应中的 usage 保留实际细分 Token，不按固定张价推算。');
+    '不接受 image、watermark、style、seed、tools、moderation 等其他渠道字段。原生返回 Base64，usage 使用平台本地计量，不依赖供应商 Token 细分。');
   else if (gpt) parts.push('当前单次只能生成 1 张；不要套用其他渠道的多图、自定义尺寸、透明背景或图片 Token 能力。示例仅使用当前已接入的同步文生图字段。其他兼容选项由服务校验，不作为本页可用能力承诺。');
   else if (overseas) parts.push(
     '参考图单张 Data URL 解码后不超过 30 MiB。' + (caps.maxN > 1 ? '参考图与结果图合计不能超过 15。' : '每次只输出 1 张，不接受组图参数。'),
@@ -174,8 +174,8 @@ function imageGuide(model) {
     '最多 ' + caps.maxInputImages + ' 张参考图，单张 Data URL 解码后不超过 10 MiB。结果数量上限为 ' + caps.maxN + '。',
     'quality、style、user 不向该模型转发；negative_prompt 不属于公开字段，负向要求应写入 prompt。其他选项仅在 /v1/models 的能力声明支持时使用。');
   if (caps.imageInput) parts.push('### 参考图示例', curl('/v1/images/generations', { ...body, image: 'https://customer.example.com/reference.jpg' }, { idempotency: true }));
-  parts.push('### 返回结果', json({ created: 1792108800, model: id, data: [modeltop ? { b64_json: 'BASE64_IMAGE_DATA' } : { url: 'https://provider.example.com/result.png' }] }),
-    '结果 URL 可能过期，请及时下载。usage 仅包含真实返回值；未返回用量不代表免费。',
+  parts.push('### 返回结果', json({ created: 1792108800, model: id, data: [modeltop ? { b64_json: 'BASE64_IMAGE_DATA' } : { url: 'https://media.example.com/generated/image.png' }] }),
+    'URL 输出直接使用供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；usage 由平台本地规则生成，不直接透传供应商 usage。',
     '完整可选字段见[图片参数速查](images.md#请求字段速查)。断线后使用同一 Key、同一幂等键及原始请求恢复，不要换键重发。');
   return parts.join('\n\n');
 }
@@ -201,8 +201,9 @@ function vegaGuide({ id }) {
     '### 查询结果', fence('bash', 'curl "$BASE_URL' + path + '/$TASK_ID" -H "Authorization: Bearer $API_KEY"'),
     '使用创建任务的同一枚业务Key轮询；queued/running为未完成，succeeded/failed为终态。供应商错误不会自动切换渠道或重复提交。',
     '### 成功结果示例', json({ id: 'vid_example', model: id, status: 'succeeded',
-      content: { video_url: 'https://provider.example.com/result.mp4', last_frame_url: 'https://provider.example.com/last-frame.jpg' } }),
-    'TokenHub查询文档未定义可计费视频秒数；本站不按请求时长估算，视频销售用量保持待核算。结果URL有效期为12小时，请及时下载转存；本站不另存TOS。',
+      content: { video_url: 'https://media.example.com/generated/video.mp4', last_frame_url: 'https://media.example.com/generated/frame.png' },
+      usage: { input_tokens: 12, output_video_seconds: 5 } }),
+    '视频输出时长由平台本地读取成功媒体后测量；无法安全读取时任务仍成功，但 usage 标为 pending 并待核算。客户收到供应商 HTTPS 地址，域名和签名参数可能可见，有效期由供应商决定；媒体不会自动保存到 TOS。',
   ].join('\n\n');
 }
 function videoGuide(model) {
@@ -210,7 +211,6 @@ function videoGuide(model) {
   if (id.startsWith('vega-')) return vegaGuide(model);
   const seedance = id.includes('seedance');
   const overseas = id.startsWith('dreamina');
-  const modeltop = model.provider === 'modeltop' || id.endsWith('-filter-off');
   const cancellable = caps.cancelSupported !== false && seedance;
   const path = '/api/v3/contents/generations/tasks';
   const body = { model: id, content: [{ type: 'text', text: '晨光下的海面，镜头缓慢推进' }],
@@ -235,7 +235,7 @@ function videoGuide(model) {
   if (seedance) parts.push('ratio 仅允许 16:9、4:3、1:1、3:4、9:16、21:9、adaptive；duration 必须为整数，不能与 frames 同时设置。execution_expires_after 为 3600～259200 的整数秒。其他可选参数见[视频参数](videos.md#参数与轮询注意事项)。');
   if (overseas) parts.push(
     '图片最多 ' + caps.maxImages + ' 张，视频最多 ' + caps.maxVideos + ' 个，音频最多 ' + caps.maxAudios + ' 段。首末帧不能与全能参考混用；2.0 系列音频需搭配图片或视频。',
-    modeltop ? '接受 seed 和 return_last_frame；不接受 camera_fixed、frames、draft、output_format 或 service_tier=flex，不开放取消、回调或联网工具。' : '不接受 seed、camera_fixed、frames、draft 或 service_tier=flex。' + (caps.returnLastFrame ? '支持 return_last_frame。' : '不支持 return_last_frame=true。'),
+    '不接受 seed、camera_fixed、frames、draft 或 service_tier=flex。' + (caps.returnLastFrame ? '支持 return_last_frame。' : '不支持 return_last_frame=true。'),
     '素材 ID 不能保证跨渠道复用，优先使用目标模型可访问的 HTTP(S) URL 或允许的 Data URL。');
   else if (id.startsWith('wan')) parts.push('最多一张 HTTP(S) 首帧图片，role 必须为 first_frame。只支持 duration、resolution、ratio、generate_audio、watermark，不支持 seed 等额外参数。');
   else if (id.startsWith('minimax')) parts.push('只接受 HTTP(S) 图片，内容总计不超过 20 项。支持 duration、resolution、ratio、seed、watermark，不支持 generate_audio 与取消任务。');
@@ -250,12 +250,12 @@ function videoGuide(model) {
     '两步必须使用不同Idempotency-Key；同一步请求重放保持相同键和完全相同的请求体。成片返回新的任务ID，查询返回draft=false及draft_task_id，后者仍是本站样片ID，不是上游ID。',
     '成片content只能包含一个draft_task；禁止重复提供文本、图片/视频/音频、duration、ratio、seed、generate_audio、frames、camera_fixed或task_type；draft须省略或为false。可重新指定watermark、return_last_frame、output_format（mp4/mov）、service_tier和execution_expires_after，不能假定它们继承样片。本站不开放callback_url、priority或safety_identifier。',
     '仅能引用当前项目和业务Key下成功且未过期的样片。更换渠道或真实模型后须恢复原绑定或重做样片，渠道禁用时不能新建成片；沿用样片原凭证版本，原凭证已失效时需核对供应商，不自动换渠道重提。',
-    '样片与成片分别按供应商实际completion_tokens结算，分别匹配480p和1080p价目；成片是否含输入视频沿用样片最初的参考素材，Draft本身不算额外参考视频。没有固定的五分之一折扣，也不估算Token。完整可复制的分步curl见[样片流程](videos.md#seedance-25-draft样片转成片)。');
+    '样片与成片分别按平台本地测得的实际输出视频秒数计入客户用量，并按对应分辨率价目结算；成片是否包含输入视频沿用样片最初的参考素材，Draft 本身不另算参考视频。供应商 Token 与费用仅作诊断，不影响客户账单。完整可复制的分步curl见[样片流程](videos.md#seedance-25-draft样片转成片)。');
   parts.push('### 创建响应', json({ id: 'vid_example' }),
     '### 查询结果', fence('bash', 'curl "$BASE_URL' + path + '/$TASK_ID" \\\n  -H "Authorization: Bearer $API_KEY"'),
     '必须使用创建任务的同一枚业务 Key，每 5～10 秒查询一次。queued / running 未完成，succeeded / failed / cancelled 为终态。',
-    '### 成功结果示例', json({ id: 'vid_example', model: id, status: 'succeeded', resolution: body.resolution, ratio: '16:9', duration: body.duration, content: { video_url: 'https://provider.example.com/result.mp4' } }),
-    '若返回 usage.completion_tokens，则是上游真实输出 Token；未返回时不能估算为零。计价指标和维度以 /v1/pricing 为准。结果链接可能过期，应及时保存。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。');
+    '### 成功结果示例', json({ id: 'vid_example', model: id, status: 'succeeded', resolution: body.resolution, ratio: '16:9', duration: body.duration, content: { video_url: 'https://media.example.com/generated/video.mp4' }, usage: { output_video_seconds: 5 } }),
+    'usage 由平台本地规则生成，并用于销售账单；计价指标和维度以 /v1/pricing 为准。媒体 URL 有效期由供应商决定，成功后请及时下载。无法安全测量的媒体会保留成功结果并待核算。resolution、ratio、duration 等维度仅在响应中提供时出现，尤其 Wan 不保证返回全部维度。');
   if (cancellable) parts.push('### 取消任务', fence('bash', 'curl -X DELETE "$BASE_URL' + path + '/$TASK_ID" \\\n  -H "Authorization: Bearer $API_KEY"'),
     '仅在项目绑定渠道支持取消时执行。成功返回 204，无响应体。');
   parts.push('公共可选参数及渠道限制见[视频参考](videos.md#渠道与模型参数)。');

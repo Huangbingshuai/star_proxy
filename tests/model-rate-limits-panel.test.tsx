@@ -17,6 +17,7 @@ const settings = {
 function createAdminApi(overrides: { monitor?: Record<string, unknown>; monitorError?: string } = {}) {
   return vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/internal/model-rate/settings" && !init?.method) return settings;
+    if (path === "/api/internal/project/customer_a/models") return { models: [{ model: "glm-5.2", enabled: true }] };
     if (path.startsWith("/api/internal/model-rate/monitor")) {
       if (overrides.monitorError) throw new Error(overrides.monitorError);
       return overrides.monitor ?? { points: [], complete: true, lastFlush: "2026-12-03T10:00:00Z" };
@@ -33,19 +34,21 @@ describe("ModelRateLimitsPanel", () => {
     render(<ModelRateLimitsPanel projects={projects} apiKeys={apiKeys} adminApi={adminApi} />);
 
     expect(await screen.findByText("最近 24 小时暂无模型请求数据。")).toBeInTheDocument();
-    expect(screen.getByText("当前生效 5 QPS · 默认 5 · 硬上限 50")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "调整GLM 5.2限流" }));
+    expect(screen.getByText("系统默认 5 QPS · 只影响当前 Key")).toBeInTheDocument();
 
     const qps = screen.getByRole("spinbutton", { name: "允许请求数（QPS）" });
     fireEvent.change(qps, { target: { value: "51" } });
-    expect(screen.getByRole("button", { name: "保存限流值" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "保存调整" })).toBeDisabled();
     fireEvent.change(qps, { target: { value: "8" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存限流值" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存调整" }));
     await waitFor(() => expect(adminApi).toHaveBeenCalledWith("/api/internal/model-rate/override", expect.objectContaining({
       method: "PUT",
       body: JSON.stringify({ keyId: "key-a", model: "glm-5.2", operation: "inference", qps: 8 }),
     })));
 
-    fireEvent.click(screen.getByRole("button", { name: "已开启" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("switch", { name: "模型限流总开关", checked: true }));
     await waitFor(() => expect(adminApi).toHaveBeenCalledWith("/api/internal/model-rate/settings", expect.objectContaining({
       method: "PUT", body: JSON.stringify({ enabled: false }),
     })));
@@ -53,11 +56,12 @@ describe("ModelRateLimitsPanel", () => {
 
   it("shows a monitoring gap and handles an empty Key list", async () => {
     const adminApi = createAdminApi({ monitor: { points: [], complete: false, lastFlush: null } });
-    render(<ModelRateLimitsPanel projects={projects} apiKeys={[]} adminApi={adminApi} />);
+    const { rerender } = render(<ModelRateLimitsPanel projects={projects} apiKeys={apiKeys} adminApi={adminApi} />);
 
-    expect(await screen.findByText("监控存在采集缺口；限流仍正常执行，缺失期间的统计无法恢复。")).toBeInTheDocument();
-    expect(screen.getByText("暂无 API Key，创建项目 Key 后可配置限流。")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "保存限流值" })).toBeDisabled();
+    expect(await screen.findByText("监控存在采集缺口；缺失期间的统计无法恢复。")).toBeInTheDocument();
+    rerender(<ModelRateLimitsPanel projects={projects} apiKeys={[]} adminApi={adminApi} />);
+    expect(screen.getByText("此项目暂无 API Key。")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "调整GLM 5.2限流" })).not.toBeInTheDocument();
   });
 
   it("reports monitoring errors without hiding the limit controls", async () => {
@@ -65,7 +69,7 @@ describe("ModelRateLimitsPanel", () => {
     render(<ModelRateLimitsPanel projects={projects} apiKeys={apiKeys} adminApi={adminApi} />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("监控服务暂不可用");
-    expect(screen.getByRole("button", { name: "已开启" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "模型限流总开关", checked: true })).toBeInTheDocument();
   });
 
   it("renders monitor timestamps with UTC offsets", async () => {
