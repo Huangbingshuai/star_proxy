@@ -1,3 +1,4 @@
+import asyncio
 import json
 import base64
 import io
@@ -9,6 +10,7 @@ import httpx
 
 from app.billing import current_month
 from app.provider_relay import _public_platform_usage
+from app.security import ApiPrincipal
 from test_provider_relay import provision, relay_client
 
 
@@ -640,6 +642,49 @@ def test_active_chat_stream_uses_platform_ids_fields_and_terminal_usage(tmp_path
         terminal = next(chunk for chunk in chunks if chunk["choices"] == [])
         assert terminal["usage"]["total_tokens"] == terminal["usage"]["prompt_tokens"] + terminal["usage"]["completion_tokens"]
         assert terminal["usage"]["prompt_tokens"] != 9999
+
+
+def test_chat_stream_records_success_before_client_closes_on_done(tmp_path):
+    with relay_client(tmp_path) as client:
+        key_id, _, _ = provision(
+            client, provider="deepseek", alias="deepseek-v4-pro", upstream_model="private-model"
+        )
+        relay = client.app.state.provider_relay
+        events = [
+            {"id": "stream-id", "model": "private-model",
+             "choices": [{"index": 0, "delta": {"content": "OK"}, "finish_reason": "stop"}],
+             "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}},
+        ]
+        body = "".join("data: " + json.dumps(event) + "\n\n" for event in events)
+        body += "data: [DONE]\n\n"
+        relay.transport = httpx.MockTransport(lambda _: httpx.Response(200, text=body))
+        principal = ApiPrincipal(id=key_id, project_name="relay_project")
+        payload = {"model": "deepseek-v4-pro", "messages": [{"role": "user", "content": "hi"}]}
+        route = relay.validate_text_operation(principal, "deepseek-v4-pro", "chat", stream=True, payload=payload)
+
+        async def consume_until_done_then_close():
+            stream = relay._text_stream_once(principal, "deepseek-v4-pro", "chat", payload, route=route)
+            try:
+                async for chunk in stream:
+                    if b"data: [DONE]" in chunk:
+                        return True
+                return False
+            finally:
+                await stream.aclose()
+
+        assert asyncio.run(consume_until_done_then_close())
+        with relay.database.connect() as connection:
+            metric = connection.execute(
+                "SELECT status,response_mode FROM provider_request_metrics WHERE model_alias=? ORDER BY rowid DESC LIMIT 1",
+                ("deepseek-v4-pro",),
+            ).fetchone()
+            usage = connection.execute(
+                "SELECT status,input_tokens,output_tokens,total_tokens FROM inference_usage "
+                "WHERE model_alias=? ORDER BY rowid DESC LIMIT 1",
+                ("deepseek-v4-pro",),
+            ).fetchone()
+        assert tuple(metric) == ("succeeded", "stream")
+        assert tuple(usage) == ("succeeded", 2, 1, 3)
 
 
 def test_active_responses_stream_normalizes_final_response_and_usage(tmp_path):

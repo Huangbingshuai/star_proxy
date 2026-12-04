@@ -2769,6 +2769,10 @@ class ProviderRelay:
                     if line.startswith("data:") and line[5:].strip() == "[DONE]":
                         if operation == "chat":
                             stream_completed = True
+                            # Persist the terminal outcome before yielding [DONE]. A client
+                            # commonly closes the stream as soon as it receives this chunk,
+                            # which can cancel this generator before the `else` block runs.
+                            metric_status = "failed" if stream_error else "succeeded"
                             try:
                                 if stream_meter is None:
                                     raise ValueError("stream meter unavailable")
@@ -2813,6 +2817,7 @@ class ProviderRelay:
                                 first_text_ms = round((time.monotonic() - metric_started) * 1000)
                             if event.get("error"):
                                 stream_error = True
+                                metric_status = "failed"
                             elif stream_meter is not None:
                                 try:
                                     await asyncio.to_thread(stream_meter.feed, event)
@@ -2824,6 +2829,7 @@ class ProviderRelay:
                             nested = event.get("response")
                             if operation == "responses" and event.get("type") == "response.completed" and isinstance(nested, dict):
                                 stream_completed = True
+                                metric_status = "failed" if stream_error else "succeeded"
                                 if isinstance(nested.get("output"), list):
                                     response_shadow = await asyncio.to_thread(self._shadow_text_measurement, operation, payload, nested)
                                     response_shadow = self._attach_text_media_metrics(response_shadow, payload, route)
@@ -2866,6 +2872,10 @@ class ProviderRelay:
                                     event, alias=alias, response_id=response_id, usage=None,
                                     item_ids=item_ids, call_ids=call_ids,
                                 )
+                        if stream_error:
+                            metric_status = "failed"
+                        elif stream_completed:
+                            metric_status = "succeeded"
                         yield f"data: {_json(event)}\n".encode("utf-8")
                     else:
                         if line.startswith("event: ") and operation == "responses":
