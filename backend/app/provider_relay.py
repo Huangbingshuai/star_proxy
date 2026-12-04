@@ -6,10 +6,13 @@ import binascii
 import hashlib
 import json
 import logging
+import math
+import mimetypes
 import os
 import random
 import re
 import ssl
+import tempfile
 import time
 import uuid
 from dataclasses import dataclass
@@ -18,6 +21,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, Awaitable, Callable
+from urllib.parse import urlsplit
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
@@ -35,10 +39,11 @@ from .platform_media_meter import (
     count_input_images,
     count_output_images,
     measure_base64_duration,
+    measure_local_duration,
     measure_remote_duration,
     input_media_sources,
 )
-from .platform_media_fetch import MediaFetchError, _target
+from .platform_media_fetch import MediaFetchError, _target, fetch_media
 from .platform_media_proxy import PlatformMediaResources, allowed_output_hosts
 from .platform_usage import platform_meter_is_active, record_platform_measurement
 from .platform_responses import (
@@ -53,6 +58,16 @@ from .token_usage import token_count, token_summary
 from . import vega
 from . import vega_image
 from . import seedance_draft
+from .maxmodel_catalog import (
+    MAXMODEL_MANUFACTURERS,
+    MAXMODEL_MODELS,
+    maxmodel_model_capabilities,
+)
+from .aliyun_bailian_catalog import (
+    ALIYUN_BAILIAN_MODELS,
+    aliyun_bailian_model,
+    aliyun_bailian_model_supports_region,
+)
 
 
 PROVIDERS = {
@@ -225,7 +240,27 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def _channel_model(alias: str, provider: str, upstream: str, capabilities: str) -> tuple[str, dict[str, Any]]:
+def _channel_model(
+    alias: str, provider: str, upstream: str, capabilities: str,
+    channel_config: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    if provider == "maxmodel":
+        model_capabilities = maxmodel_model_capabilities(alias)
+        if model_capabilities is None:
+            raise ApiError("模型不在 MaxModel 已审核目录中", 422, "model_provider_mismatch")
+        return alias, model_capabilities
+    if provider == "aliyun_bailian":
+        model = aliyun_bailian_model(alias)
+        if model is None:
+            if alias == "wan3.0-video":
+                # Retain the separately cataloged legacy video adapter while
+                # adding only same-name Qwen models from the MaxModel group.
+                return upstream, _loaded(capabilities, {})
+            raise ApiError("模型不在阿里百炼当前可调用的同名目录中", 422, "model_provider_mismatch")
+        region = str((channel_config or {}).get("region", "cn-beijing"))
+        if not aliyun_bailian_model_supports_region(alias, region):
+            raise ApiError("该阿里百炼模型未在渠道地域开放", 422, "provider_model_region_unavailable")
+        return model["upstreamModel"], model["capabilities"]
     if provider == "vega" and alias in TOKENHUB_TEXT_MODELS:
         return TOKENHUB_TEXT_MODELS[alias], {"chat": True, "responses": True, "stream": True}
     if provider == "vega" and alias in TOKENHUB_SEEDREAM_MODELS:
@@ -240,11 +275,24 @@ def _channel_model(alias: str, provider: str, upstream: str, capabilities: str) 
 
 
 def _model_providers(alias: str, default: str) -> list[str]:
-    return list(dict.fromkeys([default] + (["modeltop"] if alias in MODELTOP_MODELS else []) + (["deepseek"] if alias in DEEPSEEK_MODELS else []) + (["vega"] if alias in TOKENHUB_TEXT_MODELS or alias in TOKENHUB_SEEDREAM_MODELS else [])))
+    providers = [default]
+    if alias in MODELTOP_MODELS:
+        providers.append("modeltop")
+    if alias in DEEPSEEK_MODELS:
+        providers.append("deepseek")
+    if alias in TOKENHUB_TEXT_MODELS or alias in TOKENHUB_SEEDREAM_MODELS:
+        providers.append("vega")
+    if alias in MAXMODEL_MODELS:
+        providers.append("maxmodel")
+    if alias in ALIYUN_BAILIAN_MODELS:
+        providers.append("aliyun_bailian")
+    return list(dict.fromkeys(providers))
 
 
 def _model_manufacturer(alias: str) -> str | None:
     """Describe model ownership independently of the upstream adapter."""
+    if alias in MAXMODEL_MANUFACTURERS:
+        return MAXMODEL_MANUFACTURERS[alias]
     prefixes = (
         (("deepseek-",), "deepseek"),
         (("glm-",), "zhipu"),
@@ -725,6 +773,8 @@ class ProviderRelay:
             "lastTestError": result.get("last_test_error"),
             "createdAt": result.get("created_at"),
             "updatedAt": result.get("updated_at"),
+            "legacyRetired": bool(result.get("legacy_retired_at")),
+            "legacyRetiredAt": result.get("legacy_retired_at"),
         }
 
     def list_channels(self, project_name: str | None = None) -> list[dict[str, Any]]:
@@ -732,7 +782,7 @@ class ProviderRelay:
             SELECT c.*, pc.id AS credential_id, pc.secret_hint
             FROM provider_channels c
             LEFT JOIN provider_credentials pc ON pc.channel_id=c.id AND pc.status='active'
-            WHERE c.deleted_at IS NULL AND c.provider!='maxmodel'
+            WHERE c.deleted_at IS NULL
         """
         params: tuple[Any, ...] = ()
         if project_name:
@@ -767,8 +817,6 @@ class ProviderRelay:
         actor_id: str,
     ) -> dict[str, Any]:
         self.require_enabled()
-        if provider == "maxmodel":
-            raise ApiError("MaxModel 渠道已退役", 422, "provider_not_supported")
         canonical_project = self.database.resolve_project_name(project_name)
         if canonical_project is None:
             raise ApiError("项目不存在", 404, "project_not_found")
@@ -808,12 +856,12 @@ class ProviderRelay:
         new_id = f"pcr_{uuid.uuid4().hex}"
         with self.database.connect() as connection:
             channel = connection.execute(
-                "SELECT id,provider FROM provider_channels WHERE id=? AND deleted_at IS NULL", (channel_id,)
+                "SELECT id,provider,legacy_retired_at FROM provider_channels WHERE id=? AND deleted_at IS NULL", (channel_id,)
             ).fetchone()
             if channel is None:
                 raise ApiError("供应商渠道不存在", 404, "provider_channel_not_found")
-            if channel["provider"] == "maxmodel":
-                raise ApiError("MaxModel 渠道已退役", 422, "provider_not_supported")
+            if channel["legacy_retired_at"]:
+                raise ApiError("历史 MaxModel 渠道仅保留历史记录，不能轮换凭证", 409, "provider_channel_legacy")
             if channel["provider"] == "vega":
                 vega.tokenhub_api_key(secret)
                 secret = _json(vega.credentials(secret))
@@ -862,15 +910,15 @@ class ProviderRelay:
         with self.database.connect() as connection:
             cursor = connection.execute(
                 "UPDATE provider_channels SET status=?,updated_at=CURRENT_TIMESTAMP "
-                "WHERE id=? AND deleted_at IS NULL AND (?=0 OR provider!='maxmodel')",
+                "WHERE id=? AND deleted_at IS NULL AND (?=0 OR legacy_retired_at IS NULL)",
                 ("active" if enabled else "disabled", channel_id, int(enabled)),
             )
             if cursor.rowcount != 1:
                 if enabled and connection.execute(
-                    "SELECT 1 FROM provider_channels WHERE id=? AND deleted_at IS NULL AND provider='maxmodel'",
+                    "SELECT 1 FROM provider_channels WHERE id=? AND deleted_at IS NULL AND legacy_retired_at IS NOT NULL",
                     (channel_id,),
                 ).fetchone():
-                    raise ApiError("MaxModel 渠道已退役", 422, "provider_not_supported")
+                    raise ApiError("历史 MaxModel 渠道仅保留历史记录，不能重新启用", 409, "provider_channel_legacy")
                 raise ApiError("供应商渠道不存在", 404, "provider_channel_not_found")
             connection.execute(
                 "UPDATE channel_health SET generation=generation+1,"
@@ -923,6 +971,8 @@ class ProviderRelay:
                 "displayName": row["display_name"],
                 "provider": row["provider"],
                 "manufacturer": _model_manufacturer(row["alias"]),
+                "endpoint": MAXMODEL_MODELS.get(row["alias"], {}).get("endpoint"),
+                "directoryCapabilities": MAXMODEL_MODELS.get(row["alias"], {}).get("capabilities"),
                 "modality": row["modality"],
                 "protocol": row["protocol"],
                 "providers": _model_providers(row["alias"], row["provider"]),
@@ -950,7 +1000,7 @@ class ProviderRelay:
                 "FROM project_model_channels g JOIN provider_channels c ON c.id=g.channel_id "
                 "JOIN model_catalog m ON m.alias=g.model_alias "
                 "LEFT JOIN channel_health h ON h.project_name=g.project_name AND h.model_alias=g.model_alias AND h.channel_id=g.channel_id "
-                "WHERE g.project_name=? AND c.deleted_at IS NULL AND c.provider!='maxmodel' "
+                "WHERE g.project_name=? AND c.deleted_at IS NULL AND c.legacy_retired_at IS NULL "
                 "AND NOT (c.provider='modeltop' AND m.modality='video') ORDER BY c.name,c.id", (canonical,),
             ).fetchall()
         grouped: dict[str, list[dict[str, Any]]] = {}
@@ -1068,17 +1118,21 @@ class ProviderRelay:
                     raise ApiError("渠道或权重无效", 422, "model_binding_invalid")
                 seen.add(channel_id)
                 channel = connection.execute(
-                    "SELECT project_name,provider FROM provider_channels WHERE id=? AND deleted_at IS NULL", (channel_id,)
+                    "SELECT project_name,provider,config_json,legacy_retired_at FROM provider_channels "
+                    "WHERE id=? AND deleted_at IS NULL", (channel_id,)
                 ).fetchone()
                 if channel is None:
                     raise ApiError("渠道不存在", 404, "model_or_channel_not_found")
                 if channel["project_name"] != canonical:
                     raise ApiError("不能绑定其他项目的渠道", 403, "cross_project_channel_forbidden")
-                if channel["provider"] == "maxmodel":
-                    raise ApiError("MaxModel 渠道已退役", 422, "provider_not_supported")
+                if channel["legacy_retired_at"]:
+                    raise ApiError("历史 MaxModel 渠道仅保留历史记录，不能加入模型组", 409, "provider_channel_legacy")
                 if channel["provider"] not in _model_providers(alias, model["provider"]):
                     raise ApiError("模型与渠道不兼容", 422, "model_provider_mismatch")
-                upstream = str(_channel_model(alias, channel["provider"], model["upstream_model"], "{}")[0] or "").strip()
+                upstream = str(_channel_model(
+                    alias, channel["provider"], model["upstream_model"], "{}",
+                    _loaded(channel["config_json"], {}),
+                )[0] or "").strip()
                 if not upstream or len(upstream) > 256:
                     raise ApiError("模型目录中的上游模型ID无效", 500, "model_catalog_invalid")
                 normalized.append((channel_id, weight))
@@ -1141,7 +1195,7 @@ class ProviderRelay:
                 JOIN project_model_bindings b ON b.model_alias=m.alias AND b.project_name=? AND b.enabled=1
                 JOIN project_model_channels g ON g.project_name=b.project_name AND g.model_alias=b.model_alias
                 JOIN provider_channels c ON c.id=g.channel_id AND c.project_name=b.project_name
-                  AND c.status='active' AND c.deleted_at IS NULL AND c.provider!='maxmodel'
+                    AND c.status='active' AND c.deleted_at IS NULL AND c.legacy_retired_at IS NULL
                   AND NOT (c.provider='modeltop' AND m.modality='video')
                 JOIN provider_credentials pc ON pc.channel_id=c.id AND pc.status='active'
                 LEFT JOIN channel_health h ON h.project_name=g.project_name AND h.model_alias=g.model_alias AND h.channel_id=g.channel_id
@@ -1168,7 +1222,7 @@ class ProviderRelay:
                     vega.tokenhub_api_key(secret)
                 config = _loaded(row["config_json"], {})
                 upstream_model, capabilities = _channel_model(
-                    alias, row["provider"], row["upstream_model"], row["capabilities_json"]
+                    alias, row["provider"], row["upstream_model"], row["capabilities_json"], config
                 )
                 route = ModelRoute(
                     alias=row["alias"], display_name=row["display_name"], provider=row["provider"],
@@ -1177,7 +1231,12 @@ class ProviderRelay:
                     channel_name=row["channel_name"], channel_config=config,
                     credential_id=row["credential_id"], secret=secret,
                 )
-            except (ApiError, ValueError, TypeError):
+            except ApiError as error:
+                if error.code == "provider_model_region_unavailable":
+                    unsupported = True
+                    compatibility_errors.append(error)
+                continue
+            except (ValueError, TypeError):
                 continue
             if operation and not self._route_supports_operation(route, operation, stream=stream, multimodal=multimodal):
                 unsupported = True
@@ -1250,7 +1309,7 @@ class ProviderRelay:
                 JOIN project_model_bindings b ON b.model_alias=m.alias AND b.project_name=? AND b.enabled=1
                 JOIN project_model_channels g ON g.project_name=b.project_name AND g.model_alias=b.model_alias
                 JOIN provider_channels c ON c.id=g.channel_id AND c.project_name=b.project_name
-                  AND c.status='active' AND c.deleted_at IS NULL AND c.provider!='maxmodel'
+                  AND c.status='active' AND c.deleted_at IS NULL AND c.legacy_retired_at IS NULL
                 JOIN provider_credentials pc ON pc.channel_id=c.id AND pc.status='active'
                 WHERE m.enabled=1 ORDER BY m.alias,c.id
                 """, (principal.project_name,),
@@ -1348,11 +1407,15 @@ class ProviderRelay:
             if has_image and not route.capabilities.get("imageInput"):
                 raise ApiError("模型不支持图片输入", 422, "model_image_input_unsupported")
             if image_count:
-                maximum_images = {"deepseek": 600, "volcengine_ark": 3600}.get(route.provider)
+                maximum_images = route.capabilities.get("maxInputImages") or {
+                    "deepseek": 600, "volcengine_ark": 3600,
+                }.get(route.provider)
                 if maximum_images is None or image_count > maximum_images:
                     return False
             if image_data_sizes:
-                maximum_bytes = {"deepseek": 32 * 1024 * 1024, "volcengine_ark": 50_000_000}.get(route.provider)
+                maximum_bytes = route.capabilities.get("maxInputImageBytes") or {
+                    "deepseek": 32 * 1024 * 1024, "volcengine_ark": 50_000_000,
+                }.get(route.provider)
                 if maximum_bytes is None:
                     return False
                 if any(size > maximum_bytes for size in image_data_sizes):
@@ -1446,7 +1509,7 @@ class ProviderRelay:
         if route.provider == "deepseek":
             return "https://api.deepseek.com"
         if route.provider == "maxmodel":
-            return "https://aiapi.maxmaas.com/v1"
+            return "https://api.maxmodel.com/v1"
         if route.provider == "volcengine_ark":
             return "https://ark.cn-beijing.volces.com/api/v3"
         if route.provider == "byteplus_modelark":
@@ -1460,7 +1523,7 @@ class ProviderRelay:
             region = route.channel_config.get("region", "cn-beijing")
             if not workspace or region not in ALIYUN_REGIONS:
                 raise ApiError("阿里百炼渠道配置不完整", 503, "aliyun_channel_invalid")
-            return f"https://{workspace}.{region}.maas.aliyuncs.com/api/v1"
+            return f"https://{workspace}.{region}.maas.aliyuncs.com"
         raise ApiError("供应商适配器不存在", 503, "provider_adapter_missing")
 
     @staticmethod
@@ -1477,9 +1540,17 @@ class ProviderRelay:
                 headers["openai-organization"] = organization
             if project:
                 headers["openai-project"] = project
-        if route.provider == "aliyun_bailian":
-            headers["x-dashscope-async"] = "enable"
         return headers
+
+    @staticmethod
+    def _provider_path(route: ModelRoute, path: str) -> str:
+        if route.provider != "aliyun_bailian":
+            return path
+        if path in {"/chat/completions", "/responses", "/embeddings", "/embeddings/multimodal"}:
+            return "/compatible-mode/v1" + path
+        if path.startswith(("/services/", "/tasks/")):
+            return "/api/v1" + path
+        return path
 
     async def _request(
         self, route: ModelRoute, method: str, path: str, payload: dict[str, Any] | None = None,
@@ -1503,8 +1574,15 @@ class ProviderRelay:
                 submitted = method == "POST"
                 response = await client.request(
                     method,
-                    f"{self._base_url(route)}{path}",
-                    headers={**self._headers(route), **(extra_headers or {})},
+                    f"{self._base_url(route)}{self._provider_path(route, path)}",
+                    headers={
+                        **self._headers(route),
+                        **({"x-dashscope-async": "enable"} if (
+                            route.provider == "aliyun_bailian" and method == "POST"
+                            and path == "/services/aigc/video-generation/video-synthesis"
+                        ) else {}),
+                        **(extra_headers or {}),
+                    },
                     json=payload,
                 )
         except httpx.RequestError as error:
@@ -1529,6 +1607,8 @@ class ProviderRelay:
                     message = data["msg"][:500]
             if route.provider == "vega":
                 message = message.replace(vega.tokenhub_api_key(route.secret), "[REDACTED]")
+            elif route.provider == "maxmodel":
+                message = message.replace(route.secret, "[REDACTED]")
             raise ApiError(
                 message,
                 response.status_code if 400 <= response.status_code < 600 else 502,
@@ -1615,6 +1695,8 @@ class ProviderRelay:
             ).fetchone()
         if row is None:
             raise ApiError("供应商渠道不存在", 404, "provider_channel_not_found")
+        if row["legacy_retired_at"]:
+            raise ApiError("历史 MaxModel 渠道仅保留历史记录，不能执行测试", 409, "provider_channel_legacy")
         route = ModelRoute(
             alias="channel-test",
             display_name="channel-test",
@@ -1629,9 +1711,9 @@ class ProviderRelay:
             credential_id=row["credential_id"],
             secret=self.vault.decrypt(row["secret_ciphertext"]),
         )
-        if route.provider in {"volcengine_speech", "maxmodel", "byteplus_modelark", "modeltop", "vega"}:
+        if route.provider in {"volcengine_speech", "byteplus_modelark", "modeltop", "vega"}:
             provider_name = {
-                "volcengine_speech": "豆包语音", "maxmodel": "MaxModel",
+                "volcengine_speech": "豆包语音",
                 "byteplus_modelark": "BytePlus ModelArk",
                 "modeltop": "ModelTop",
                 "vega": "Vega（腾讯云 TokenHub）",
@@ -1957,6 +2039,113 @@ class ProviderRelay:
             headers["x-control-require-usage-tokens-return"] = "*"
         return headers
 
+    async def _maxmodel_audio_request(
+        self,
+        route: ModelRoute,
+        path: str,
+        *,
+        json_payload: dict[str, Any] | None = None,
+        form_data: dict[str, str] | None = None,
+        files: dict[str, tuple[str, bytes, str]] | None = None,
+        binary_response: bool = False,
+        connect_budget: float | None = None,
+    ) -> tuple[httpx.Response, dict[str, Any], bytes | None]:
+        if route.provider != "maxmodel" or path not in {"/audio/speech", "/audio/transcriptions"}:
+            raise ApiError("MaxModel音频请求路径无效", 500, "provider_adapter_invalid")
+        headers = self._headers(route)
+        if files:
+            headers.pop("content-type", None)
+        try:
+            async with httpx.AsyncClient(
+                timeout=self._model_timeout(generation=True, connect_budget=connect_budget),
+                transport=self.transport,
+            ) as client:
+                response = await client.post(
+                    f"{self._base_url(route)}{self._provider_path(route, path)}",
+                    headers=headers,
+                    json=json_payload,
+                    data=form_data,
+                    files=files,
+                )
+        except httpx.RequestError as error:
+            raise self._transport_error(error, submitted=True) from error
+        except ssl.SSLError as error:
+            raise self._ssl_error(submitted=True) from error
+
+        data: dict[str, Any] = {}
+        if not binary_response or response.status_code >= 400:
+            try:
+                decoded = response.json()
+            except ValueError:
+                decoded = {}
+            if isinstance(decoded, dict):
+                data = decoded
+        if response.status_code >= 400:
+            message = "MaxModel拒绝了音频请求"
+            error_data = data.get("error")
+            if isinstance(error_data, dict) and isinstance(error_data.get("message"), str):
+                message = error_data["message"][:500]
+            elif isinstance(data.get("message"), str):
+                message = data["message"][:500]
+            message = message.replace(route.secret, "[REDACTED]")
+            raise ApiError(
+                message,
+                response.status_code if 400 <= response.status_code < 600 else 502,
+                "provider_request_failed",
+                details={"upstreamRequestId": _provider_request_id(response.headers, data)},
+            )
+        if binary_response:
+            content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if not response.content or not (content_type.startswith("audio/") or content_type == "application/octet-stream"):
+                raise ApiError("MaxModel未返回有效音频", 502, "provider_response_invalid")
+            return response, data, response.content
+        if not data:
+            raise ApiError("MaxModel返回了无效音频响应", 502, "provider_response_invalid")
+        return response, data, None
+
+    def _fetch_transcription_audio(self, url: str) -> tuple[bytes, Decimal, str, str]:
+        metadata: dict[str, str] = {}
+        with tempfile.NamedTemporaryFile(prefix="maxmodel-asr-", suffix=".media") as local:
+            fetch_media(url, local, response_metadata=metadata)
+            local.flush()
+            duration = measure_local_duration(
+                Path(local.name), "audio", ffprobe_path=self.settings.ffprobe_path,
+            )
+            local.seek(0)
+            content = local.read()
+
+        content_type = metadata.get("content_type", "application/octet-stream")
+        extension_by_type = {
+            "audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/mp4": ".m4a",
+            "audio/x-m4a": ".m4a", "audio/wav": ".wav", "audio/wave": ".wav",
+            "audio/x-wav": ".wav", "audio/webm": ".webm", "audio/ogg": ".ogg",
+            "application/ogg": ".ogg", "audio/flac": ".flac", "audio/x-flac": ".flac",
+            "video/mp4": ".mp4",
+        }
+        extension = extension_by_type.get(content_type)
+        if extension is None and content_type == "application/octet-stream":
+            source_extension = Path(urlsplit(url).path).suffix.lower()
+            if source_extension in {".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".wav", ".webm", ".ogg", ".oga", ".flac"}:
+                extension = source_extension
+            elif content.startswith(b"RIFF") and content[8:12] == b"WAVE":
+                extension = ".wav"
+            elif content.startswith(b"ID3"):
+                extension = ".mp3"
+            elif content.startswith(b"OggS"):
+                extension = ".ogg"
+            elif content.startswith(b"fLaC"):
+                extension = ".flac"
+            elif content[4:8] == b"ftyp":
+                extension = ".m4a"
+            elif content.startswith(b"\x1aE\xdf\xa3"):
+                extension = ".webm"
+        if extension is None:
+            raise MediaFetchError("音频格式无法识别")
+        mime_type = content_type if content_type != "application/octet-stream" else (
+            mimetypes.guess_type("audio" + extension)[0] or "application/octet-stream"
+        )
+        return content, duration, "audio" + extension, mime_type
+
     async def _speech_request(
         self,
         route: ModelRoute,
@@ -1974,7 +2163,7 @@ class ProviderRelay:
                 transport=self.transport,
             ) as client:
                 response = await client.post(
-                    f"{self._base_url(route)}{path}",
+                    f"{self._base_url(route)}{self._provider_path(route, path)}",
                     headers=self._speech_headers(
                         route,
                         resource_id=resource_id,
@@ -2211,6 +2400,19 @@ class ProviderRelay:
             },
         }
         async def send(candidate: ModelRoute, connect_budget: float | None):
+            if candidate.provider == "maxmodel":
+                upstream = {
+                    "model": candidate.upstream_model,
+                    "input": text,
+                    "voice": voice,
+                    "response_format": "opus" if output_format == "ogg_opus" else output_format,
+                    "speed": 1 + speed / 100,
+                }
+                response, _, audio = await self._maxmodel_audio_request(
+                    candidate, "/audio/speech", json_payload=upstream,
+                    binary_response=True, connect_budget=connect_budget,
+                )
+                return audio or b"", _provider_request_id(response.headers)
             try:
                 async with httpx.AsyncClient(
                     timeout=self._model_timeout(generation=True, connect_budget=connect_budget),
@@ -2403,10 +2605,17 @@ class ProviderRelay:
         if acquire_quota is not None:
             await acquire_quota()
         route = self.resolve(principal, alias, operation="asr", resilient=True)
+        maxmodel_audio: tuple[bytes, str, str] | None = None
         try:
-            input_seconds = await asyncio.to_thread(
-                measure_remote_duration, audio_url, "audio", ffprobe_path=self.settings.ffprobe_path
-            )
+            if route.provider == "maxmodel":
+                audio_content, input_seconds, audio_filename, audio_content_type = await asyncio.to_thread(
+                    self._fetch_transcription_audio, audio_url
+                )
+                maxmodel_audio = (audio_content, audio_filename, audio_content_type)
+            else:
+                input_seconds = await asyncio.to_thread(
+                    measure_remote_duration, audio_url, "audio", ffprobe_path=self.settings.ffprobe_path
+                )
         except Exception as error:
             logger.info("输入音频无法通过平台时长校验")
             raise ApiError("无法读取并测量音频，请提供可访问且有效的音频文件", 422,
@@ -2445,12 +2654,30 @@ class ProviderRelay:
                     ).rowcount
                 if changed != 1:
                     raise ApiError("识别任务状态已改变，不能重新提交", 409, "task_route_changed")
-                return await self._speech_request(
+                if candidate.provider == "maxmodel":
+                    if maxmodel_audio is None:
+                        raise ApiError("音频上传数据不可用", 500, "audio_upload_unavailable")
+                    audio_content, audio_filename, audio_content_type = maxmodel_audio
+                    form_data = {"model": candidate.upstream_model, "response_format": "json"}
+                    if normalized["language"]:
+                        form_data["language"] = normalized["language"]
+                    response, data, _ = await self._maxmodel_audio_request(
+                        candidate,
+                        "/audio/transcriptions",
+                        form_data=form_data,
+                        files={"file": (audio_filename, audio_content, audio_content_type)},
+                        connect_budget=connect_budget,
+                    )
+                    return response, data, True
+                response, data = await self._speech_request(
                     candidate, "/api/v3/auc/bigmodel/submit", request_body,
                     request_id=upstream_id, resource_id=candidate.upstream_model,
                     connect_budget=connect_budget,
                 )
-            route, (response, _) = await self._call_resilient(principal, route, "asr", send)
+                return response, data, False
+            route, (response, result, is_synchronous) = await self._call_resilient(
+                principal, route, "asr", send
+            )
         except Exception:
             with self.database.connect() as connection:
                 connection.execute(
@@ -2459,6 +2686,50 @@ class ProviderRelay:
                     (task["id"],),
                 )
             raise
+        if is_synchronous:
+            transcription = result.get("text")
+            if not isinstance(transcription, str):
+                with self.database.connect() as connection:
+                    connection.execute(
+                        "UPDATE inference_tasks SET status='failed',progress=100,error_code='provider_response_invalid',"
+                        "error_message='录音识别服务返回了无效响应',completed_at=CURRENT_TIMESTAMP,"
+                        "updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                        (task["id"],),
+                    )
+                raise ApiError("MaxModel返回了无效转写结果", 502, "provider_response_invalid")
+            provider_id = _provider_request_id(response.headers, result)
+            provider_usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+            provider_seconds_value = provider_usage.get("seconds")
+            try:
+                provider_seconds = float(provider_seconds_value)
+                if not math.isfinite(provider_seconds) or provider_seconds < 0:
+                    provider_seconds = None
+            except (TypeError, ValueError):
+                provider_seconds = None
+            metadata = {
+                "text": transcription,
+                "duration": float(input_seconds),
+                "platformInputMetrics": platform_input_metrics,
+                "meterVersion": "asr-v1",
+            }
+            with self.database.connect() as connection:
+                connection.execute(
+                    "UPDATE inference_tasks SET status='succeeded',progress=100,metadata_json=?,"
+                    "provider_request_id=?,completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                    (_json(metadata), provider_id, task["id"]),
+                )
+            self._record_usage(
+                request_id=task["id"], task_id=task["id"], principal=principal, route=route,
+                status="succeeded", provider_request_id=provider_id, usage=provider_usage,
+                audio_seconds=provider_seconds,
+                shadow_measurement={
+                    "metrics": platform_input_metrics,
+                    "meter_version": "asr-v1", "tokenizer_version": None,
+                    "measurement_method": "shadow_media",
+                },
+                operation="transcription", meter_policy_started_at=task.get("created_at"),
+            )
+            return self._transcription_public(self.get_local_task(principal, task["id"]))
         provider_id = response.headers.get("x-tt-logid") or upstream_id
         with self.database.connect() as connection:
             connection.execute(
@@ -2745,7 +3016,7 @@ class ProviderRelay:
         try:
             async with client.stream(
                 "POST",
-                f"{self._base_url(route)}{path}",
+                f"{self._base_url(route)}{self._provider_path(route, path)}",
                 headers=self._headers(route),
                 json=upstream_payload,
             ) as response:
@@ -3231,24 +3502,31 @@ class ProviderRelay:
 
     @staticmethod
     def _maxmodel_image_response(
-        response: httpx.Response, envelope: dict[str, Any]
+        response: httpx.Response, envelope: dict[str, Any], *, secret: str | None = None,
     ) -> tuple[dict[str, Any], str | None]:
         provider_id = _provider_request_id(response.headers, envelope)
-        code = envelope.get("code")
-        try:
-            numeric_code = int(code)
-        except (TypeError, ValueError):
-            numeric_code = None
-        if numeric_code != 200:
-            message = envelope.get("msg") or envelope.get("message") or "MaxModel拒绝了图片请求"
-            status_code = numeric_code if numeric_code is not None and 400 <= numeric_code < 600 else 502
-            raise ApiError(
-                str(message)[:500],
-                status_code,
-                "provider_request_failed",
-                details={"upstreamRequestId": provider_id},
-            )
-        data = envelope.get("data")
+        if "code" in envelope:
+            try:
+                numeric_code = int(envelope.get("code"))
+            except (TypeError, ValueError):
+                numeric_code = None
+            if numeric_code != 200:
+                message = str(envelope.get("msg") or envelope.get("message") or "MaxModel拒绝了图片请求")
+                if secret:
+                    message = message.replace(secret, "[REDACTED]")
+                status_code = numeric_code if numeric_code is not None and 400 <= numeric_code < 600 else 502
+                raise ApiError(
+                    message[:500],
+                    status_code,
+                    "provider_request_failed",
+                    details={"upstreamRequestId": provider_id},
+                )
+            nested = envelope.get("data")
+            data = nested if isinstance(nested, dict) else envelope
+        else:
+            # The published API is OpenAI Images compatible and returns
+            # `created` plus the standard top-level `data` list.
+            data = envelope
         if not isinstance(data, dict) or not isinstance(data.get("data"), list):
             raise ApiError("MaxModel返回了无效图片响应", 502, "provider_response_invalid")
         return data, provider_id
@@ -3585,7 +3863,7 @@ class ProviderRelay:
             )
             provider_id: str | None = None
             if route.provider == "maxmodel":
-                data, provider_id = self._maxmodel_image_response(response, data)
+                data, provider_id = self._maxmodel_image_response(response, data, secret=route.secret)
         except (ApiError, asyncio.CancelledError) as error:
             route = task.get("_selected_route", route)
             if isinstance(error, asyncio.CancelledError):
@@ -3691,8 +3969,8 @@ class ProviderRelay:
         media_unavailable = False
         if task.get("result_url") and task.get("status") == "succeeded":
             result_url = task["result_url"]
-            if not (isinstance(result_url, str) and result_url.startswith("/v1/media/")):
-                provider = self._provider_for_task(task)
+            provider = self._provider_for_task(task)
+            if provider != "maxmodel" and not (isinstance(result_url, str) and result_url.startswith("/v1/media/")):
                 result_url = self._issue_public_media(
                     owner_id=task["id"], media_kind="video", position=0,
                     api_key_id=task["api_key_id"], project_name=task["project_name"],
@@ -3785,9 +4063,36 @@ class ProviderRelay:
             return self._volcengine_video_submit_payload(route, payload)
         if route.provider == "aliyun_bailian":
             return self._aliyun_video_submit_payload(route, payload)
+        if route.provider == "maxmodel":
+            return self._maxmodel_video_submit_payload(route, payload)
         if route.provider == "minimax":
             return self._minimax_video_submit_payload(route, payload)
         raise ApiError("该渠道不支持异步视频", 422, "video_provider_unsupported")
+
+    def _maxmodel_video_submit_payload(
+        self, route: ModelRoute, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        unsupported = sorted((set(payload) - {"model", "prompt", "metadata"}) | (set(metadata) - {"content"}))
+        if unsupported:
+            raise ApiError(
+                "MaxModel 视频接口当前仅文档化文本提示词",
+                422,
+                "video_parameter_unsupported",
+                details={"fields": unsupported},
+            )
+        prompt = payload.get("prompt")
+        content = metadata.get("content")
+        if content is not None:
+            content_prompt, images = self._external_video_content(content, "MaxModel")
+            if images:
+                raise ApiError("MaxModel 视频接口当前仅支持文生视频", 422, "video_content_unsupported")
+            if prompt and content_prompt and prompt.strip() != content_prompt:
+                raise ApiError("视频请求中的 prompt 与 content 不一致", 422, "video_content_invalid")
+            prompt = prompt or content_prompt
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ApiError("视频请求必须提供 prompt", 422, "video_input_required")
+        return "/video/generations", {"model": route.upstream_model, "prompt": prompt.strip()}
 
     def _measure_video_input_metrics(
         self, route: ModelRoute, payload: dict[str, Any], inherited_video_input: bool = False
@@ -4276,6 +4581,12 @@ class ProviderRelay:
                     upstream_id = output.get("task_id")
                 elif candidate.provider in ARK_PROVIDERS or candidate.provider == "vega":
                     upstream_id = data.get("id")
+                elif candidate.provider == "maxmodel":
+                    upstream_id = data.get("task_id")
+                    if not isinstance(upstream_id, (str, int)) or not str(upstream_id):
+                        raise ApiError("MaxModel未返回任务ID", 502, "provider_task_id_missing", details={"outcomeUnknown": True})
+                    if not re.fullmatch(r"[A-Za-z0-9_-]{1,512}", str(upstream_id)):
+                        raise ApiError("MaxModel返回了无效任务ID", 502, "provider_task_id_invalid", details={"outcomeUnknown": True})
                 else:
                     upstream_id = data.get("task_id")
                     if not upstream_id and isinstance(data.get("task"), dict):
@@ -4473,6 +4784,31 @@ class ProviderRelay:
             seconds_value = result["seconds"]
             error, error_code_value = result["error"], result["error_code"]
             metadata = result["metadata"]
+        elif route.provider == "maxmodel":
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,512}", upstream_id):
+                raise ApiError("MaxModel任务ID无效", 502, "provider_task_id_invalid")
+            response, data = await self._request(route, "GET", f"/video/generations/{upstream_id}")
+            raw_status = str(data.get("status") or "queued").strip().lower()
+            status_map = {
+                "queued": "queued", "pending": "queued", "created": "queued",
+                "running": "running", "processing": "running", "in_progress": "running",
+                "succeeded": "succeeded", "success": "succeeded", "completed": "succeeded", "complete": "succeeded",
+                "failed": "failed", "error": "failed",
+                "canceled": "canceled", "cancelled": "canceled",
+            }
+            status = status_map.get(raw_status, "running")
+            content = data.get("content") if isinstance(data.get("content"), dict) else {}
+            result_url = data.get("video_url") or data.get("url") or content.get("video_url") or content.get("url")
+            usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+            seconds_value = data.get("seconds") or data.get("duration") or usage.get("video_seconds")
+            error_data = data.get("error") if isinstance(data.get("error"), dict) else {}
+            error = error_data.get("message") or data.get("message")
+            error_code_value = str(error_data.get("code") or data.get("error_code") or "provider_task_failed")
+            metadata = {}
+            if data.get("duration") is not None:
+                metadata["duration"] = data["duration"]
+            if usage:
+                metadata["usage"] = usage
         elif route.provider == "aliyun_bailian":
             response, data = await self._request(route, "GET", f"/tasks/{upstream_id}")
             output = data.get("output") if isinstance(data.get("output"), dict) else {}
@@ -4550,6 +4886,8 @@ class ProviderRelay:
                 metadata["usage"] = usage
         else:
             raise ApiError("该渠道不支持异步视频", 422, "video_provider_unsupported")
+        if route.provider == "maxmodel" and isinstance(error, str):
+            error = error.replace(route.secret, "[REDACTED]")
         try:
             seconds = float(seconds_value) if seconds_value is not None else None
         except (TypeError, ValueError):
@@ -4611,7 +4949,11 @@ class ProviderRelay:
                 "measurement_method": "shadow_media",
                 **({} if pending_reason is None else {"pending_reason": pending_reason}),
             }
-            if isinstance(result_url, str) and result_url and not result_url.startswith("/v1/media/"):
+            if isinstance(result_url, str) and result_url and route.provider == "maxmodel":
+                # MaxModel URLs are passed through; their output host is not
+                # documented for platform-side reads or duration measurement.
+                pass
+            elif isinstance(result_url, str) and result_url and not result_url.startswith("/v1/media/"):
                 public_url = self._issue_public_media(
                     owner_id=task_id, media_kind="video", position=0,
                     api_key_id=task["api_key_id"], project_name=task["project_name"],

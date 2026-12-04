@@ -237,7 +237,8 @@ class _PinnedConnection(http.client.HTTPSConnection):
 
 def fetch_media(url: str, destination: BinaryIO, *, max_bytes: int = 100 * 1024 * 1024,
                 timeout_seconds: float = 30, max_redirects: int = 3,
-                allowed_hosts: frozenset[str] | None = None) -> int:
+                allowed_hosts: frozenset[str] | None = None,
+                response_metadata: dict[str, str] | None = None) -> int:
     """Write a bounded media response to a caller-owned temporary file."""
     if max_bytes <= 0 or timeout_seconds <= 0 or max_redirects < 0:
         raise MediaFetchError("媒体读取参数无效")
@@ -265,6 +266,8 @@ def fetch_media(url: str, destination: BinaryIO, *, max_bytes: int = 100 * 1024 
                 content_type = (response.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
                 if not (content_type.startswith(("audio/", "video/")) or content_type == "application/octet-stream"):
                     raise MediaFetchError("媒体类型不受支持")
+                if response_metadata is not None:
+                    response_metadata["content_type"] = content_type
                 encoding = (response.getheader("Content-Encoding") or "identity").lower().strip()
                 if encoding != "identity":
                     raise MediaFetchError("媒体编码不受支持")

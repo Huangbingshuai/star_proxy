@@ -142,7 +142,7 @@ def test_base_url_and_header_guards(tmp_path: Path) -> None:
         headers = relay._headers(openai)
         assert headers["openai-organization"] == "org" and headers["openai-project"] == "proj"
         maxmodel = ModelRoute(provider="maxmodel", channel_config={}, **base)
-        assert relay._base_url(maxmodel) == "https://aiapi.maxmaas.com/v1"
+        assert relay._base_url(maxmodel) == "https://api.maxmodel.com/v1"
         assert relay._headers(maxmodel)["authorization"] == "Bearer secret-value"
         assert error_code(lambda: relay._base_url(ModelRoute(provider="unknown", channel_config={}, **base))) == "provider_adapter_missing"
         bad_ali = ModelRoute(provider="aliyun_bailian", channel_config={}, **base)
@@ -298,15 +298,31 @@ async def test_channel_test_success_and_failure_persist_result(tmp_path: Path) -
         assert relay.get_channel(channel["id"])["lastTestStatus"] == "failed"
 
         maxmodel = relay.create_channel(
-            project_name="test-channel", name="modeltop", provider="modeltop", config={},
-            secret="modeltop-secret-abcdefgh", actor_id="owner"
+            project_name="test-channel", name="maxmodel", provider="maxmodel", config={},
+            secret="maxmodel-secret-abcdefgh", actor_id="owner"
         )
         paths.clear()
-        manual = await relay.test_channel(maxmodel["id"])
-        assert manual["status"] == "manual"
-        assert "真实测试" in manual["message"]
-        assert paths == []
-        assert relay.get_channel(maxmodel["id"])["lastTestStatus"] == "manual"
+        def maxmodel_success(request: httpx.Request) -> httpx.Response:
+            paths.append(request.url.path)
+            assert request.headers["authorization"] == "Bearer maxmodel-secret-abcdefgh"
+            return httpx.Response(200, json={"data": [{"id": "gpt-4o-mini"}]})
+
+        relay.transport = httpx.MockTransport(maxmodel_success)
+        assert (await relay.test_channel(maxmodel["id"]))["status"] == "success"
+        assert paths == ["/v1/models"]
+
+        paths.clear()
+        def maxmodel_failure(request: httpx.Request) -> httpx.Response:
+            paths.append(request.url.path)
+            assert request.headers["authorization"] == "Bearer maxmodel-secret-abcdefgh"
+            return httpx.Response(401, json={"error": {"message": "invalid maxmodel-secret-abcdefgh"}})
+
+        relay.transport = httpx.MockTransport(maxmodel_failure)
+        failed_maxmodel = await relay.test_channel(maxmodel["id"])
+        assert failed_maxmodel["status"] == "failed"
+        assert failed_maxmodel["message"] == "invalid [REDACTED]"
+        assert relay.get_channel(maxmodel["id"])["lastTestError"] == "invalid [REDACTED]"
+        assert paths == ["/v1/models"]
 
         with pytest.raises(ApiError) as missing:
             await relay.test_channel("missing")

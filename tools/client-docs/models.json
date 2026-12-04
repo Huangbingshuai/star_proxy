@@ -10,7 +10,8 @@
       "imageInput": true,
       "vision": true
     },
-    "summary": "文本对话、图片理解"
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "deepseek-v4-pro",
@@ -21,7 +22,8 @@
       "responses": true,
       "stream": true
     },
-    "summary": "文本对话"
+    "summary": "文本对话",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "glm-5.2",
@@ -32,7 +34,8 @@
       "responses": true,
       "stream": true
     },
-    "summary": "文本对话"
+    "summary": "文本对话",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seedream-5.0-pro",
@@ -45,7 +48,8 @@
       "maxInputImageBytes": 10485760,
       "maxN": 1
     },
-    "summary": "生图、参考图改图；最多 10 张参考图，单次 1 张结果"
+    "summary": "生图、参考图改图；最多 10 张参考图，单次 1 张结果",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seedream-5.0-lite",
@@ -61,7 +65,8 @@
       "outputFormat": true,
       "webSearch": true
     },
-    "summary": "生图、参考图改图、组图；最多 10 张参考图、15 张结果"
+    "summary": "生图、参考图改图、组图；最多 10 张参考图、15 张结果",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seedream-5.0",
@@ -76,7 +81,8 @@
       "outputFormat": true,
       "webSearch": true
     },
-    "summary": "生图、参考图改图；最多 10 张参考图，单次 1 张结果"
+    "summary": "生图、参考图改图；最多 10 张参考图，单次 1 张结果",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seedream-4.5",
@@ -90,7 +96,8 @@
       "sequentialImages": true,
       "maxN": 15
     },
-    "summary": "生图、参考图改图、组图；最多 10 张参考图、15 张结果"
+    "summary": "生图、参考图改图、组图；最多 10 张参考图、15 张结果",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seedream-4.0",
@@ -104,7 +111,8 @@
       "sequentialImages": true,
       "maxN": 15
     },
-    "summary": "生图、参考图改图、组图；最多 10 张参考图、15 张结果"
+    "summary": "生图、参考图改图、组图；最多 10 张参考图、15 张结果",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seed-2.1-pro",
@@ -117,7 +125,8 @@
       "imageInput": true,
       "vision": true
     },
-    "summary": "文本、识图"
+    "summary": "文本、识图",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seed-2.1-turbo",
@@ -130,7 +139,8 @@
       "imageInput": true,
       "vision": true
     },
-    "summary": "文本、识图"
+    "summary": "文本、识图",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seed-2.0-pro",
@@ -143,7 +153,8 @@
       "imageInput": true,
       "vision": true
     },
-    "summary": "文本、识图"
+    "summary": "文本、识图",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seed-2.0-lite",
@@ -156,7 +167,8 @@
       "imageInput": true,
       "vision": true
     },
-    "summary": "文本、识图"
+    "summary": "文本、识图",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seed-2.0-mini",
@@ -169,7 +181,8 @@
       "imageInput": true,
       "vision": true
     },
-    "summary": "文本、识图"
+    "summary": "文本、识图",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seed-evolving",
@@ -182,7 +195,8 @@
       "imageInput": true,
       "vision": true
     },
-    "summary": "文本、识图、Coding 与 Agent"
+    "summary": "文本、识图、Coding 与 Agent",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seed-character",
@@ -193,7 +207,8 @@
       "responses": true,
       "stream": true
     },
-    "summary": "文本对话、角色扮演"
+    "summary": "文本对话、角色扮演",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seed-2.0-code",
@@ -206,7 +221,8 @@
       "imageInput": true,
       "vision": true
     },
-    "summary": "文本、识图、编程"
+    "summary": "文本、识图、编程",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seed-translation",
@@ -218,7 +234,8 @@
       "stream": false,
       "translation": true
     },
-    "summary": "文本翻译"
+    "summary": "文本翻译",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seedance-2.5",
@@ -250,7 +267,8 @@
         "mov"
       ]
     },
-    "summary": "异步视频"
+    "summary": "异步视频",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seedance-2.0",
@@ -273,7 +291,8 @@
       "maxContent": 20,
       "maxN": 1
     },
-    "summary": "异步视频"
+    "summary": "异步视频",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seedance-2.0-fast",
@@ -295,7 +314,8 @@
       "maxContent": 20,
       "maxN": 1
     },
-    "summary": "异步视频"
+    "summary": "异步视频",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seedance-2.0-mini",
@@ -316,7 +336,8 @@
       "maxContent": 20,
       "maxN": 1
     },
-    "summary": "异步视频"
+    "summary": "异步视频",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seedance-1.0-pro",
@@ -335,7 +356,8 @@
       ],
       "maxN": 1
     },
-    "summary": "异步视频"
+    "summary": "异步视频",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seedance-1.0-pro-fast",
@@ -354,7 +376,8 @@
       ],
       "maxN": 1
     },
-    "summary": "异步视频"
+    "summary": "异步视频",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "dreamina-seedance-2.5",
@@ -387,14 +410,15 @@
       "maxAudios": 10,
       "audioOnly": true,
       "returnLastFrame": true,
-      "billingMetric": "output_tokens",
-      "billingUnit": 1000000,
       "outputFormats": [
         "mp4",
         "mov"
-      ]
+      ],
+      "billingMetric": "output_tokens",
+      "billingUnit": 1000000
     },
-    "summary": "异步视频"
+    "summary": "异步视频",
+    "defaultProvider": "byteplus_modelark"
   },
   {
     "id": "dreamina-seedance-2.0",
@@ -427,13 +451,14 @@
       "maxAudios": 3,
       "audioOnly": false,
       "returnLastFrame": true,
-      "billingMetric": "output_tokens",
-      "billingUnit": 1000000,
       "outputFormats": [
         "mp4"
-      ]
+      ],
+      "billingMetric": "output_tokens",
+      "billingUnit": 1000000
     },
-    "summary": "异步视频"
+    "summary": "异步视频",
+    "defaultProvider": "byteplus_modelark"
   },
   {
     "id": "dreamina-seedance-2.0-fast",
@@ -464,13 +489,14 @@
       "maxAudios": 3,
       "audioOnly": false,
       "returnLastFrame": true,
-      "billingMetric": "output_tokens",
-      "billingUnit": 1000000,
       "outputFormats": [
         "mp4"
-      ]
+      ],
+      "billingMetric": "output_tokens",
+      "billingUnit": 1000000
     },
-    "summary": "异步视频"
+    "summary": "异步视频",
+    "defaultProvider": "byteplus_modelark"
   },
   {
     "id": "dreamina-seedance-2.0-mini",
@@ -501,13 +527,14 @@
       "maxAudios": 3,
       "audioOnly": false,
       "returnLastFrame": true,
-      "billingMetric": "output_tokens",
-      "billingUnit": 1000000,
       "outputFormats": [
         "mp4"
-      ]
+      ],
+      "billingMetric": "output_tokens",
+      "billingUnit": 1000000
     },
-    "summary": "异步视频"
+    "summary": "异步视频",
+    "defaultProvider": "byteplus_modelark"
   },
   {
     "id": "dola-seedream-5.0-pro",
@@ -534,7 +561,8 @@
       ],
       "billingPixelThreshold": 2610000
     },
-    "summary": "生图、参考图改图；单次 1 张结果"
+    "summary": "生图、参考图改图；单次 1 张结果",
+    "defaultProvider": "byteplus_modelark"
   },
   {
     "id": "dola-seedream-5.0-flash",
@@ -559,7 +587,8 @@
         "standard"
       ]
     },
-    "summary": "生图、参考图改图；单次 1 张结果"
+    "summary": "生图、参考图改图；单次 1 张结果",
+    "defaultProvider": "byteplus_modelark"
   },
   {
     "id": "dola-seedream-5.0-lite",
@@ -585,7 +614,8 @@
         "standard"
       ]
     },
-    "summary": "生图、参考图改图、组图；最多 15 张结果"
+    "summary": "生图、参考图改图、组图；最多 15 张结果",
+    "defaultProvider": "byteplus_modelark"
   },
   {
     "id": "wan3.0-video",
@@ -595,7 +625,8 @@
       "image": true,
       "maxN": 1
     },
-    "summary": "异步视频"
+    "summary": "异步视频",
+    "defaultProvider": "aliyun_bailian"
   },
   {
     "id": "minimax-h3",
@@ -605,28 +636,8 @@
       "image": true,
       "maxN": 1
     },
-    "summary": "异步视频"
-  },
-  {
-    "id": "gpt-image-2",
-    "name": "GPT Image 2",
-    "modality": "image",
-    "capabilities": {
-      "generations": true,
-      "maxN": 10,
-      "billingMetric": "image_tokens",
-      "billingUnit": 1000000,
-      "imageTokenBilling": true,
-      "qualityLevels": [
-        "auto",
-        "low",
-        "medium",
-        "high"
-      ],
-      "customSizes": false,
-      "outputFormat": false
-    },
-    "summary": "生图；ModelTop最多10张"
+    "summary": "异步视频",
+    "defaultProvider": "minimax"
   },
   {
     "id": "doubao-embedding-vision",
@@ -647,7 +658,8 @@
       "billingMetric": "input_tokens",
       "billingUnit": 1000000
     },
-    "summary": "文本、图片和视频多模态向量化"
+    "summary": "文本、图片和视频多模态向量化",
+    "defaultProvider": "volcengine_ark"
   },
   {
     "id": "doubao-seed-tts-2.0",
@@ -663,7 +675,8 @@
       "billingMetric": "characters",
       "billingUnit": 10000
     },
-    "summary": "语音合成"
+    "summary": "语音合成",
+    "defaultProvider": "volcengine_speech"
   },
   {
     "id": "doubao-seedasr-2.0",
@@ -675,7 +688,8 @@
       "billingMetric": "audio_second",
       "billingUnit": 3600
     },
-    "summary": "异步录音识别"
+    "summary": "异步录音识别",
+    "defaultProvider": "volcengine_speech"
   },
   {
     "id": "doubao-seed-audio-1.0",
@@ -687,7 +701,30 @@
       "billingMetric": "audio_second",
       "billingUnit": 60
     },
-    "summary": "音频生成"
+    "summary": "音频生成",
+    "defaultProvider": "volcengine_speech"
+  },
+  {
+    "id": "gpt-image-2",
+    "name": "gpt-image-2",
+    "modality": "image",
+    "capabilities": {
+      "generations": true,
+      "maxN": 10,
+      "billingMetric": "image_tokens",
+      "billingUnit": 1000000,
+      "imageTokenBilling": true,
+      "qualityLevels": [
+        "auto",
+        "low",
+        "medium",
+        "high"
+      ],
+      "customSizes": false,
+      "outputFormat": false
+    },
+    "summary": "生图；ModelTop最多10张",
+    "defaultProvider": "modeltop"
   },
   {
     "id": "gpt-image-2.5-flare",
@@ -710,7 +747,8 @@
       "customSizes": true,
       "outputFormat": true
     },
-    "summary": "文生图；最多 10 张"
+    "summary": "文生图；最多 10 张",
+    "defaultProvider": "modeltop"
   },
   {
     "id": "gpt-image-2.5-sunburst",
@@ -733,7 +771,8 @@
       "customSizes": true,
       "outputFormat": true
     },
-    "summary": "文生图；最多 10 张"
+    "summary": "文生图；最多 10 张",
+    "defaultProvider": "modeltop"
   },
   {
     "id": "vega-1.0-lite",
@@ -755,13 +794,14 @@
         "4K"
       ],
       "defaultResolution": "768P",
+      "cancelSupported": false,
       "seed": false,
       "returnLastFrame": true,
-      "cancelSupported": false,
       "billingMetric": "video_second",
       "billingUnit": 1
     },
-    "summary": "TokenHub异步视频；Vega Video Lite"
+    "summary": "TokenHub异步视频；Vega Video Lite",
+    "defaultProvider": "vega"
   },
   {
     "id": "vega-image-1.0-lite",
@@ -785,7 +825,8 @@
       "billingUnit": 1,
       "inputFreeCount": null
     },
-    "summary": "TokenHub异步文生图与参考生图；临时URL有效期12小时"
+    "summary": "TokenHub异步文生图与参考生图；临时URL有效期12小时",
+    "defaultProvider": "vega"
   },
   {
     "id": "vega-image-1.0-flash",
@@ -809,7 +850,8 @@
       "billingUnit": 1,
       "inputFreeCount": null
     },
-    "summary": "TokenHub异步文生图与参考生图；临时URL有效期12小时"
+    "summary": "TokenHub异步文生图与参考生图；临时URL有效期12小时",
+    "defaultProvider": "vega"
   },
   {
     "id": "vega-image-1.0-pro",
@@ -833,6 +875,1867 @@
       "billingUnit": 1,
       "inputFreeCount": 3
     },
-    "summary": "TokenHub异步文生图与参考生图；临时URL有效期12小时"
+    "summary": "TokenHub异步文生图与参考生图；临时URL有效期12小时",
+    "defaultProvider": "vega"
+  },
+  {
+    "id": "claude-fable-5",
+    "name": "Claude Fable 5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-fable-5-1",
+    "name": "Claude Fable 5.1",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-fable-5-2",
+    "name": "Claude Fable 5.2",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-haiku-4-5-20251001",
+    "name": "Claude Haiku 4.5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-haiku-5-5",
+    "name": "Claude Haiku 5.5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-opus-4-5-20251101",
+    "name": "Claude Opus 4.5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-opus-4-6",
+    "name": "Claude Opus 4.6",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-opus-4-7",
+    "name": "Claude Opus 4.7",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-opus-4-8",
+    "name": "Claude Opus 4.8",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-opus-5",
+    "name": "Claude Opus 5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-opus-5-5",
+    "name": "Claude Opus 5.5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-sonnet-4-5-20250929",
+    "name": "Claude Sonnet 4.5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-sonnet-4-6",
+    "name": "Claude Sonnet 4.6",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-sonnet-5",
+    "name": "Claude Sonnet 5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "claude-sonnet-5-5",
+    "name": "Claude Sonnet 5.5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "deepseek-chat",
+    "name": "DeepSeek Chat",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "deepseek-reasoner",
+    "name": "DeepSeek Reasoner",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "reasoning"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "reasoning": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "deepseek-v4-flash",
+    "name": "DeepSeek V4 Flash",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "doubao-1-5-pro-32k",
+    "name": "Doubao 1.5 Pro 32k",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "doubao-seed-1-6",
+    "name": "Doubao Seed 1.6",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "doubao-seed-1-8",
+    "name": "Doubao Seed 1.8",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "doubao-seed-2-0-lite",
+    "name": "Doubao Seed 2.0 Lite",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "doubao-seed-2-0-mini",
+    "name": "Doubao Seed 2.0 mini",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "doubao-seed-2-0-pro",
+    "name": "Doubao Seed 2.0 Pro",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "doubao-seedance-2-0",
+    "name": "Doubao Seedance 2.0",
+    "modality": "video",
+    "capabilities": {
+      "maxmodelEndpoint": "video",
+      "maxmodelDirectoryCapabilities": [
+        "video-generation"
+      ],
+      "videoGeneration": true,
+      "asyncTasks": true,
+      "cancelSupported": false
+    },
+    "summary": "异步视频生成",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "doubao-seedream-4-0",
+    "name": "Doubao Seedream 4.0",
+    "modality": "image",
+    "capabilities": {
+      "maxmodelEndpoint": "image",
+      "maxmodelDirectoryCapabilities": [
+        "image-generation"
+      ],
+      "generations": true
+    },
+    "summary": "图片生成",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "ernie-5.1",
+    "name": "ERNIE 5.1",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "ernie-x1-32k",
+    "name": "ERNIE X1 32k",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "reasoning"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "reasoning": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-2.5-flash",
+    "name": "Gemini 2.5 Flash",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-2.5-flash-lite",
+    "name": "Gemini 2.5 Flash Lite",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-2.5-pro",
+    "name": "Gemini 2.5 Pro",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-3.1-flash-lite",
+    "name": "Gemini 3.1 Flash Lite",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-3.1-pro-preview",
+    "name": "Gemini 3.1 Pro Preview",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-3.5-flash",
+    "name": "Gemini 3.5 Flash",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-3.5-flash-lite",
+    "name": "Gemini 3.5 Flash Lite",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-3.6-flash",
+    "name": "Gemini 3.6 Flash",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-3.7-flash",
+    "name": "Gemini 3.7 Flash",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-3.8-flash",
+    "name": "Gemini 3.8 Flash",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-3-pro-image-preview",
+    "name": "Gemini 3 Pro Image Preview",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "image-generation"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "imageGeneration": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-4-argon",
+    "name": "Gemini 4 Argon",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-4-carbon",
+    "name": "Gemini 4 Carbon",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gemini-embedding-001",
+    "name": "Gemini Embedding 001",
+    "modality": "embedding",
+    "capabilities": {
+      "maxmodelEndpoint": "embedding",
+      "maxmodelDirectoryCapabilities": [
+        "embedding"
+      ],
+      "embeddings": true
+    },
+    "summary": "文本向量化",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "glm-4.5",
+    "name": "GLM 4.5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "glm-4.5-air",
+    "name": "GLM 4.5 AIR",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "glm-4.5v",
+    "name": "GLM 4.5v",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "glm-4.6",
+    "name": "GLM 4.6",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "glm-4.6v",
+    "name": "GLM 4.6v",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "glm-4.7",
+    "name": "GLM 4.7",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "glm-4.7-flashx",
+    "name": "GLM 4.7 Flashx",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "glm-5",
+    "name": "GLM 5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "glm-5.1",
+    "name": "GLM 5.1",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "glm-5-turbo",
+    "name": "GLM 5 Turbo",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "glm-5v-turbo",
+    "name": "GLM 5v Turbo",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-4.1",
+    "name": "GPT 4.1",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-4.1-mini",
+    "name": "GPT 4.1 mini",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-4o",
+    "name": "GPT 4o",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-4o-mini",
+    "name": "GPT 4o mini",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-4o-mini-tts",
+    "name": "GPT 4o mini TTS",
+    "modality": "audio",
+    "capabilities": {
+      "maxmodelEndpoint": "tts",
+      "maxmodelDirectoryCapabilities": [
+        "tts"
+      ],
+      "speech": true
+    },
+    "summary": "语音合成",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-4o-transcribe",
+    "name": "GPT 4o Transcribe",
+    "modality": "audio",
+    "capabilities": {
+      "maxmodelEndpoint": "transcription",
+      "maxmodelDirectoryCapabilities": [
+        "transcription"
+      ],
+      "transcriptions": true
+    },
+    "summary": "录音识别",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5",
+    "name": "GPT 5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5.1",
+    "name": "GPT 5.1",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5.2",
+    "name": "GPT 5.2",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5.2-pro",
+    "name": "GPT 5.2 Pro",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "responses",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": false,
+      "responses": true,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5.3-codex",
+    "name": "GPT 5.3 Codex",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "responses",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": false,
+      "responses": true,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5.4",
+    "name": "GPT 5.4",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5.4-mini",
+    "name": "GPT 5.4 mini",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5.4-nano",
+    "name": "GPT 5.4 nano",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5.4-pro",
+    "name": "GPT 5.4 Pro",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "responses",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": false,
+      "responses": true,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5.5",
+    "name": "GPT 5.5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5.5-pro",
+    "name": "GPT 5.5 Pro",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "responses",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": false,
+      "responses": true,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5.6-luna",
+    "name": "GPT 5.6 Luna",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5.6-sol",
+    "name": "GPT 5.6 SOL",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5.6-terra",
+    "name": "GPT 5.6 Terra",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5-mini",
+    "name": "GPT 5 mini",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5-nano",
+    "name": "GPT 5 nano",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-5-pro",
+    "name": "GPT 5 Pro",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "responses",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": false,
+      "responses": true,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-6.1-sol",
+    "name": "GPT 6.1 SOL",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-6-astra",
+    "name": "GPT 6 Astra",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-image-1.5",
+    "name": "GPT Image 1.5",
+    "modality": "image",
+    "capabilities": {
+      "maxmodelEndpoint": "image",
+      "maxmodelDirectoryCapabilities": [
+        "image-generation"
+      ],
+      "generations": true
+    },
+    "summary": "图片生成",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "gpt-image-1-mini",
+    "name": "GPT Image 1 mini",
+    "modality": "image",
+    "capabilities": {
+      "maxmodelEndpoint": "image",
+      "maxmodelDirectoryCapabilities": [
+        "image-generation"
+      ],
+      "generations": true
+    },
+    "summary": "图片生成",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "grok-4",
+    "name": "Grok 4",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "grok-4.20-0309-non-reasoning",
+    "name": "Grok 4.20.0309 NON Reasoning",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "grok-4.20-0309-reasoning",
+    "name": "Grok 4.20.0309 Reasoning",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "grok-4.3",
+    "name": "Grok 4.3",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "grok-4.5",
+    "name": "Grok 4.5",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "grok-4.6",
+    "name": "Grok 4.6",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "grok-4.7",
+    "name": "Grok 4.7",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "grok-code-fast-1",
+    "name": "Grok Code Fast 1",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "grok-imagine-image",
+    "name": "Grok Imagine Image",
+    "modality": "image",
+    "capabilities": {
+      "maxmodelEndpoint": "image",
+      "maxmodelDirectoryCapabilities": [
+        "image-generation"
+      ],
+      "generations": true
+    },
+    "summary": "图片生成",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "o3",
+    "name": "o3",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "reasoning"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "reasoning": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "qwen3.7-max",
+    "name": "Qwen3.7 Max",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "qwen3.7-plus",
+    "name": "Qwen3.7 Plus",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "qwen3.8-flash",
+    "name": "Qwen3.8 Flash",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "qwen3.8-max",
+    "name": "Qwen3.8 Max",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "qwen3-coder-flash",
+    "name": "Qwen3 Coder Flash",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "qwen3-vl-plus",
+    "name": "Qwen3 VL Plus",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [
+        "vision"
+      ],
+      "chat": true,
+      "responses": false,
+      "stream": true,
+      "vision": true,
+      "imageInput": true,
+      "maxInputImages": 1
+    },
+    "summary": "文本对话、图片理解",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "qwen-flash",
+    "name": "Qwen Flash",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "qwen-image-edit",
+    "name": "Qwen Image Edit",
+    "modality": "image",
+    "capabilities": {
+      "maxmodelEndpoint": "image",
+      "maxmodelDirectoryCapabilities": [
+        "image-generation"
+      ],
+      "generations": true,
+      "imageInput": true
+    },
+    "summary": "图片生成、参考图输入",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "qwen-image-max",
+    "name": "Qwen Image Max",
+    "modality": "image",
+    "capabilities": {
+      "maxmodelEndpoint": "image",
+      "maxmodelDirectoryCapabilities": [
+        "image-generation"
+      ],
+      "generations": true
+    },
+    "summary": "图片生成",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "qwen-image-plus",
+    "name": "Qwen Image Plus",
+    "modality": "image",
+    "capabilities": {
+      "maxmodelEndpoint": "image",
+      "maxmodelDirectoryCapabilities": [
+        "image-generation"
+      ],
+      "generations": true
+    },
+    "summary": "图片生成",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "qwen-max",
+    "name": "Qwen Max",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "qwen-plus",
+    "name": "Qwen Plus",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "qwen-turbo",
+    "name": "Qwen Turbo",
+    "modality": "text",
+    "capabilities": {
+      "maxmodelEndpoint": "chat",
+      "maxmodelDirectoryCapabilities": [],
+      "chat": true,
+      "responses": false,
+      "stream": true
+    },
+    "summary": "文本对话",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "text-embedding-3-large",
+    "name": "Text Embedding 3 Large",
+    "modality": "embedding",
+    "capabilities": {
+      "maxmodelEndpoint": "embedding",
+      "maxmodelDirectoryCapabilities": [
+        "embedding"
+      ],
+      "embeddings": true
+    },
+    "summary": "文本向量化",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "text-embedding-3-small",
+    "name": "Text Embedding 3 Small",
+    "modality": "embedding",
+    "capabilities": {
+      "maxmodelEndpoint": "embedding",
+      "maxmodelDirectoryCapabilities": [
+        "embedding"
+      ],
+      "embeddings": true
+    },
+    "summary": "文本向量化",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "text-embedding-v3",
+    "name": "Text Embedding V3",
+    "modality": "embedding",
+    "capabilities": {
+      "maxmodelEndpoint": "embedding",
+      "maxmodelDirectoryCapabilities": [
+        "embedding"
+      ],
+      "embeddings": true
+    },
+    "summary": "文本向量化",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "text-embedding-v4",
+    "name": "Text Embedding V4",
+    "modality": "embedding",
+    "capabilities": {
+      "maxmodelEndpoint": "embedding",
+      "maxmodelDirectoryCapabilities": [
+        "embedding"
+      ],
+      "embeddings": true
+    },
+    "summary": "文本向量化",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "tts-1",
+    "name": "TTS 1",
+    "modality": "audio",
+    "capabilities": {
+      "maxmodelEndpoint": "tts",
+      "maxmodelDirectoryCapabilities": [
+        "tts"
+      ],
+      "speech": true
+    },
+    "summary": "语音合成",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "tts-1-hd",
+    "name": "TTS 1 HD",
+    "modality": "audio",
+    "capabilities": {
+      "maxmodelEndpoint": "tts",
+      "maxmodelDirectoryCapabilities": [
+        "tts"
+      ],
+      "speech": true
+    },
+    "summary": "语音合成",
+    "defaultProvider": "maxmodel"
+  },
+  {
+    "id": "whisper-1",
+    "name": "Whisper 1",
+    "modality": "audio",
+    "capabilities": {
+      "maxmodelEndpoint": "transcription",
+      "maxmodelDirectoryCapabilities": [
+        "transcription"
+      ],
+      "transcriptions": true
+    },
+    "summary": "录音识别",
+    "defaultProvider": "maxmodel"
   }
 ]

@@ -88,7 +88,7 @@ test('supplier then model navigation includes duplicate aliases without a channe
   const window = reader(t);
   const { document } = window;
   assert.ok(supplierCatalog.length > 0);
-  assert.ok(supplierCatalog.every(variant => variant.provider !== "maxmodel"));
+  assert.ok(supplierCatalog.some(variant => variant.provider === "maxmodel"));
   for (const variant of supplierCatalog) {
       const id = supplierPageId(variant);
       window.location.hash = '#' + id;
@@ -114,7 +114,7 @@ test('supplier then model navigation includes duplicate aliases without a channe
       }
   }
   assert.equal(document.querySelectorAll('.supplier-folder').length, supplierGroups.length);
-  assert.equal(document.querySelectorAll('.supplier-folder').length, 7);
+  assert.equal(document.querySelectorAll('.supplier-folder').length, 11);
   assert.equal(document.querySelector('.speech-folder'), null);
   const volcanoModelLinks = [...document.querySelectorAll('.supplier-folder[data-supplier="bytedance"] > div > .page-link')];
   assert.equal(volcanoModelLinks.filter(link => document.getElementById(link.dataset.page).dataset.provider === 'volcengine_speech').length, 3);

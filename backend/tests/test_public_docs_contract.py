@@ -59,9 +59,10 @@ def test_each_model_has_its_own_reference_and_public_metadata() -> None:
     assert len(metadata) == len(expected)
     catalog = {row[0]: row for row in BUILTIN_MODEL_CATALOG}
     for row in metadata:
-        assert set(row) == {"id", "name", "modality", "capabilities", "summary"}
+        assert set(row) == {"id", "name", "modality", "capabilities", "summary", "defaultProvider"}
         assert row["capabilities"] == catalog[row["id"]][6]
         assert row["modality"] == catalog[row["id"]][3]
+        assert row["defaultProvider"] == catalog[row["id"]][2]
     for block in re.split(r"^### `[^`]+`$", reference, flags=re.M)[1:]:
         assert "```bash" in block
         assert "参数" in block

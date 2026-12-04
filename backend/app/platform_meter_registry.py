@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .platform_tokenizer import TOKENIZER_VERSION
+from .maxmodel_catalog import MAXMODEL_MODEL_CATALOG
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,41 @@ RULES["doubao-seedasr-2.0", "transcription"] = _rule(
 RULES["doubao-seed-audio-1.0", "audio_generation"] = _rule(
     "doubao-seed-audio-1.0", "audio_generation", "audio-v1", "local-duration-v1",
     ("input_tokens", "audio_second"), ("audio_second",))
+
+
+for _alias, _, _, _modality, _, _, _capabilities in MAXMODEL_MODEL_CATALOG:
+    if _modality == "text":
+        for _operation in ("chat", "responses"):
+            if not _capabilities.get(_operation) or (_alias, _operation) in RULES:
+                continue
+            _vision = bool(_capabilities.get("imageInput"))
+            RULES[_alias, _operation] = _rule(
+                _alias, _operation, "text-v2", "image-items-v1" if _vision else None,
+                ("input_tokens", "output_tokens", "image") if _vision else ("input_tokens", "output_tokens"),
+                ("input_tokens", "output_tokens"),
+            )
+    elif _modality == "image" and (_alias, "image") not in RULES:
+        RULES[_alias, "image"] = _rule(
+            _alias, "image", "image-v1", "image-items-v1", ("input_tokens", "image"), ("image",)
+        )
+    elif _modality == "video" and (_alias, "video") not in RULES:
+        RULES[_alias, "video"] = _rule(
+            _alias, "video", "video-v1", "local-duration-v1",
+            ("input_tokens", "image", "video_second", "audio_second"), ("video_second",),
+        )
+    elif _modality == "embedding" and (_alias, "embeddings") not in RULES:
+        RULES[_alias, "embeddings"] = _rule(
+            _alias, "embeddings", "embedding-v1", None, ("input_tokens",), ("input_tokens",)
+        )
+    elif _modality == "audio" and _capabilities.get("speech") and (_alias, "tts") not in RULES:
+        RULES[_alias, "tts"] = _rule(
+            _alias, "tts", "tts-v1", "unicode-characters-v1", ("characters",), ("characters",)
+        )
+    elif _modality == "audio" and _capabilities.get("transcriptions") and (_alias, "transcription") not in RULES:
+        RULES[_alias, "transcription"] = _rule(
+            _alias, "transcription", "asr-v1", "local-duration-v1",
+            ("audio_second",), ("audio_second",), tokenizer=False,
+        )
 
 
 def get_meter_rule(alias: str, operation: str) -> MeterRule | None:

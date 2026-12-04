@@ -12,6 +12,7 @@ from .modeltop import MODELTOP_MODEL_CATALOG, MODELTOP_RATES, MODELTOP_RATE_VERS
 from .vega import VEGA_MODEL_CATALOG, VEGA_RATES, VEGA_VERSION
 from .vega_image import MODEL_CATALOG as VEGA_IMAGE_CATALOG, RATES as VEGA_IMAGE_RATES
 from .vega_vl import MODEL_CATALOG as VEGA_VL_CATALOG, RATES as VEGA_VL_RATES
+from .maxmodel_catalog import MAXMODEL_MODEL_CATALOG
 
 from .official_rates import (
     BYTEPLUS_RATE_EFFECTIVE_MONTH,
@@ -86,6 +87,13 @@ BUILTIN_MODEL_CATALOG = (
 BUILTIN_MODEL_CATALOG += tuple(row for row in MODELTOP_MODEL_CATALOG if row[0] not in {item[0] for item in BUILTIN_MODEL_CATALOG})
 BUILTIN_MODEL_CATALOG += VEGA_MODEL_CATALOG
 BUILTIN_MODEL_CATALOG += VEGA_IMAGE_CATALOG + VEGA_VL_CATALOG
+_existing_model_aliases = {item[0] for item in BUILTIN_MODEL_CATALOG}
+_MAXMODEL_ONLY_MODEL_ALIASES = {
+    row[0] for row in MAXMODEL_MODEL_CATALOG if row[0] not in _existing_model_aliases
+}
+BUILTIN_MODEL_CATALOG += tuple(
+    row for row in MAXMODEL_MODEL_CATALOG if row[0] not in _existing_model_aliases
+)
 
 BUILTIN_MODEL_ALIAS_MIGRATIONS = (
     ("seedream-5.0-pro", "doubao-seedream-5.0-pro"),
@@ -137,7 +145,6 @@ BUILTIN_DISABLED_MODEL_ALIASES = frozenset({
 # unusable placeholders in upgraded databases.
 BUILTIN_REMOVED_MODEL_ALIASES = frozenset({
     "doubao-seed-code",
-    "glm-4.7",
     "qwen3-32b",
     "qwen3-14b",
     "qwen3-8b",
@@ -494,6 +501,7 @@ CREATE TABLE IF NOT EXISTS provider_channels (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     deleted_at TEXT,
+    legacy_retired_at TEXT,
     FOREIGN KEY(project_name) REFERENCES projects(name) ON DELETE RESTRICT,
     UNIQUE(project_name, name)
 );
@@ -1366,6 +1374,8 @@ class Database:
             }
             if provider_channel_columns and "deleted_at" not in provider_channel_columns:
                 connection.execute("ALTER TABLE provider_channels ADD COLUMN deleted_at TEXT")
+            if provider_channel_columns and "legacy_retired_at" not in provider_channel_columns:
+                connection.execute("ALTER TABLE provider_channels ADD COLUMN legacy_retired_at TEXT")
             model_catalog_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(model_catalog)").fetchall()
             }
@@ -1424,12 +1434,17 @@ class Database:
             connection.execute(
                 "INSERT OR IGNORE INTO system_monitor_state(id) VALUES (1)"
             )
-            # Retain legacy MaxModel rows for task and billing references while
-            # preventing them from receiving new inference requests.
-            connection.execute(
-                "UPDATE provider_channels SET status='disabled',updated_at=CURRENT_TIMESTAMP "
-                "WHERE provider='maxmodel' AND status!='disabled'"
-            )
+            # Mark only channels that existed before this migration. Future
+            # MaxModel channels keep a NULL marker across every later startup.
+            maxmodel_channel_migration = "maxmodel-existing-channels-history-v1"
+            if not connection.execute(
+                "SELECT 1 FROM app_migrations WHERE id=?", (maxmodel_channel_migration,)
+            ).fetchone():
+                connection.execute(
+                    "UPDATE provider_channels SET status='disabled',legacy_retired_at=CURRENT_TIMESTAMP,"
+                    "updated_at=CURRENT_TIMESTAMP WHERE provider='maxmodel' AND legacy_retired_at IS NULL"
+                )
+                connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (maxmodel_channel_migration,))
             # The legacy image2.0 alias originally used direct OpenAI access.
             # Clear those bindings before the alias migration so an existing
             # OpenAI key can never be sent to MaxModel by mistake. Bindings that
@@ -1442,6 +1457,11 @@ class Database:
                     "DELETE FROM project_model_bindings WHERE model_alias='image2.0'"
                 )
             for alias, display_name, provider, modality, protocol, upstream_model, capabilities in BUILTIN_MODEL_CATALOG:
+                # Some official snapshot IDs were formerly retired aliases. Let
+                # the one-time history-preserving alias migrations run first;
+                # the current MaxModel IDs are reintroduced below afterward.
+                if alias in _MAXMODEL_ONLY_MODEL_ALIASES:
+                    continue
                 connection.execute(
                     "INSERT INTO model_catalog "
                     "(alias,display_name,provider,modality,protocol,upstream_model,capabilities_json) "
@@ -1564,6 +1584,20 @@ class Database:
                         (canonical_alias, legacy_alias),
                     )
                 connection.execute("DELETE FROM model_catalog WHERE alias=?", (legacy_alias,))
+            for alias, display_name, provider, modality, protocol, upstream_model, capabilities in MAXMODEL_MODEL_CATALOG:
+                if alias not in _MAXMODEL_ONLY_MODEL_ALIASES:
+                    continue
+                connection.execute(
+                    "INSERT INTO model_catalog "
+                    "(alias,display_name,provider,modality,protocol,upstream_model,capabilities_json,enabled) "
+                    "VALUES (?,?,?,?,?,?,?,1) ON CONFLICT(alias) DO UPDATE SET "
+                    "display_name=excluded.display_name,provider=excluded.provider,"
+                    "modality=excluded.modality,protocol=excluded.protocol,"
+                    "upstream_model=excluded.upstream_model,capabilities_json=excluded.capabilities_json,"
+                    "enabled=1,updated_at=CURRENT_TIMESTAMP",
+                    (alias, display_name, provider, modality, protocol, upstream_model,
+                     json.dumps(capabilities, separators=(",", ":"))),
+                )
             group_migration = "project-model-channel-groups-v1"
             if not connection.execute("SELECT 1 FROM app_migrations WHERE id=?", (group_migration,)).fetchone():
                 if "channel_id" in binding_columns:

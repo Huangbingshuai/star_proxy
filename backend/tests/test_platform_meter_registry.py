@@ -16,7 +16,9 @@ def test_all_builtin_model_operations_have_explicit_rules():
         elif modality == "video":
             expected = {"video"}
         elif modality == "embedding":
-            expected = {"embeddings", "embeddings_multimodal"}
+            expected = {"embeddings"} if capabilities.get("embeddings") else set()
+            if capabilities.get("multimodal"):
+                expected.add("embeddings_multimodal")
         else:
             expected = {{"speech_tts": "tts", "speech_asr": "transcription",
                          "speech_audio_generation": "audio_generation"}[protocol]}

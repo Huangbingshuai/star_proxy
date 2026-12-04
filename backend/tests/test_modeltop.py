@@ -149,7 +149,7 @@ def test_same_model_switches_channel_price_and_capabilities_without_duplicate_al
         billing.set_project_terms("relay_project",month,True,10000,SUPER_ACTOR)
         listed=relay.project_models("relay_project")
         model=next(m for m in listed if m["model"]=="gpt-image-2")
-        assert model["providers"]==["modeltop"]
+        assert model["providers"]==["modeltop", "maxmodel"]
         assert sum(m["id"]=="gpt-image-2" for m in relay.catalog())==1
         calls=[]
         def handler(request):

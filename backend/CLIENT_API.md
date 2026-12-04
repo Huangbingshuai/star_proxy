@@ -79,6 +79,8 @@ curl "$BASE_URL/v1/chat/completions" \
 | 向量 | [doubao-embedding-vision](docs/client-api/model-reference.md#doubao-embedding-vision) |
 | 语音与音频 | [语音合成](docs/client-api/model-reference.md#doubao-seed-tts-20) · [录音识别](docs/client-api/model-reference.md#doubao-seedasr-20) · [音频生成](docs/client-api/model-reference.md#doubao-seed-audio-10) |
 | 腾讯云 TokenHub Vega模型 | [Vega-Image 参数](docs/client-api/vega-image-vl.md) · [Vega Video Lite](docs/client-api/vega.md) |
+| MaxModel | [当前 113 个模型目录、厂商组与 endpoint 对照](MAXMODEL_MODEL_CATALOG.md) |
+| 阿里百炼 Qwen 同名模型 | `qwen3.7-max`、`qwen3.7-plus`、`qwen3.8-flash`、`qwen3.8-max`、`qwen3-coder-flash`、`qwen3-vl-plus`、`qwen-flash`、`qwen-max`、`qwen-plus`、`text-embedding-v3`、`text-embedding-v4`；仅当前官方可调用地域开放，详见[目录和能力](MAXMODEL_MODEL_CATALOG.md#阿里百炼当前可直连的同名模型) |
 
 [查看全部模型的独立接口参考](docs/client-api/model-reference.md) · [查询可用模型与价格](docs/client-api/models.md)
 

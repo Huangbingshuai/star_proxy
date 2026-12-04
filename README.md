@@ -85,7 +85,7 @@
 | 模块 | 能力 | 边界 |
 |---|---|---|
 | 客户与Key | 火山ProjectName校验、项目隔离、多Key、启停和子额度 | Bearer Key与管理员Session不能互相替代 |
-| 模型中转 | 火山方舟、DeepSeek 官方、BytePlus ModelArk、豆包语音、阿里百炼、MiniMax、ModelTop等适配 | 默认关闭；未绑定可用渠道的模型不可调用 |
+| 模型中转 | 火山方舟、DeepSeek 官方、BytePlus ModelArk、豆包语音、MaxModel、阿里百炼、MiniMax、ModelTop等适配 | MaxModel 有 113 个静态目录模型；阿里百炼开放当前可调用的 11 个同名模型；未绑定可用渠道的项目模型不可调用 |
 | 多模态API | Chat、Responses、图片、异步视频、向量、语音合成/识别和音频生成 | 按模型能力选接口，不是全模型全协议兼容 |
 | 素材 | 图片/视频/音频、URL登记、素材组、TOS中转及清理 | 上传与登记分两步，assetId不代表已可用 |
 | 风控 | QPM、写并发、每日上传量、素材数、存储及项目/Key额度 | 查询QPM超量告警，写QPM可拒绝；空额度默认不限额 |
@@ -236,6 +236,8 @@ curl "$BASE_URL/v1/pricing" -H "Authorization: Bearer $API_KEY"
 | 素材上传、登记与管理 | `/api/asset/*`、`/api/asset-group/*` |
 
 使用 `/v1/models` 返回的公开id，不猜测上游Model ID。专用翻译模型不能一律按流式Chat调用。
+
+MaxModel 当前完整模型 ID、厂商组、endpoint 及阿里百炼同名模型能力见[模型目录](backend/MAXMODEL_MODEL_CATALOG.md)。
 
 模型 QPS 限流默认开启，按项目、API Key、模型和操作隔离。文本/向量默认 5 QPS，Lite/Mini/Flash/Fast 变体 10，图片/语音 2，视频创建 1，异步查询 5，任务取消 2；普通管理员可在“模型限流”页面按 Key 调整，硬上限分别为文本/向量 50、图片/语音/查询/取消 20、视频创建 10 QPS。本地 429 会返回 `Retry-After`，客户端应按该值等待；限流不代表供应商账号配额。限流器只在一个 API 进程的内存中运行，监控按分钟聚合保留 30 天，进程重启后瞬时桶从满额开始。详细规则见[客户 API 错误说明](backend/docs/client-api/errors.md#模型-qps-限流)和[部署影响](backend/DEPLOYMENT.md#模型-qps-限流)。
 

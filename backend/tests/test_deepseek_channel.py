@@ -93,7 +93,7 @@ def test_v41_flash_replaces_legacy_alias_and_preserves_project_group_and_history
     with database.connect() as connection:
         connection.execute("INSERT INTO projects(name,display_name) VALUES ('legacy','Legacy')")
         connection.execute("INSERT INTO provider_channels(id,project_name,name,provider) VALUES ('ark','legacy','Ark','volcengine_ark')")
-        connection.execute("INSERT INTO model_catalog(alias,display_name,provider,modality,protocol,upstream_model) VALUES ('deepseek-v4-flash','DeepSeek V4 Flash','volcengine_ark','text','openai_text','deepseek-v4-flash-260425')")
+        connection.execute("UPDATE model_catalog SET display_name='DeepSeek V4 Flash',provider='volcengine_ark',modality='text',protocol='openai_text',upstream_model='deepseek-v4-flash-260425' WHERE alias='deepseek-v4-flash'")
         connection.execute("INSERT INTO project_model_bindings(project_name,model_alias,enabled,updated_by,version) VALUES ('legacy','deepseek-v4-flash',1,'admin',4)")
         connection.execute("INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight) VALUES ('legacy','deepseek-v4-flash','ark',7)")
         connection.execute("INSERT INTO billing_model_rates(id,model_alias,metric,resolution,effective_month,unit_size,unit_price_micros,created_by) VALUES ('old-rate','deepseek-v4-flash','input_tokens','','2026-10',1000000,2000000,'admin')")
@@ -105,7 +105,7 @@ def test_v41_flash_replaces_legacy_alias_and_preserves_project_group_and_history
     with database.connect() as connection:
         assert connection.execute("SELECT version FROM project_model_bindings WHERE project_name='legacy' AND model_alias='deepseek-v4.1-flash'").fetchone()[:] == (4,)
         assert connection.execute("SELECT channel_id,weight FROM project_model_channels WHERE project_name='legacy' AND model_alias='deepseek-v4.1-flash'").fetchone()[:] == ('ark',7)
-        assert connection.execute("SELECT enabled FROM model_catalog WHERE alias='deepseek-v4-flash'").fetchone()[0] == 0
+        assert connection.execute("SELECT provider,enabled FROM model_catalog WHERE alias='deepseek-v4-flash'").fetchone()[:] == ('maxmodel',1)
         assert connection.execute("SELECT unit_price_micros FROM billing_model_rates WHERE id='old-rate'").fetchone()[0] == 2000000
         assert connection.execute("SELECT model_alias FROM request_logs WHERE api_key_id='legacy-key'").fetchone()[0] == 'deepseek-v4-flash'
         assert connection.execute("SELECT COUNT(*) FROM model_catalog WHERE alias='deepseek-v4.1-flash' AND enabled=1").fetchone()[0] == 1
@@ -116,7 +116,7 @@ def test_v41_flash_fresh_catalog_does_not_seed_sales_price_or_legacy_alias(tmp_p
     database.initialize()
     with database.connect() as connection:
         assert connection.execute("SELECT upstream_model,enabled FROM model_catalog WHERE alias='deepseek-v4.1-flash'").fetchone()[:] == ('deepseek-v4-1-flash-261017',1)
-        assert connection.execute("SELECT COUNT(*) FROM model_catalog WHERE alias='deepseek-v4-flash'").fetchone()[0] == 0
+        assert connection.execute("SELECT provider,upstream_model,enabled FROM model_catalog WHERE alias='deepseek-v4-flash'").fetchone()[:] == ('maxmodel','deepseek-v4-flash',1)
         assert connection.execute("SELECT COUNT(*) FROM billing_sales_rates WHERE model_alias='deepseek-v4.1-flash'").fetchone()[0] == 0
 
 @pytest.mark.parametrize('alias', ['deepseek-v4-pro', 'deepseek-v4.1-flash', 'glm-5.2'])

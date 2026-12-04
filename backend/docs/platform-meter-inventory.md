@@ -67,6 +67,116 @@
 | `vega-image-1.0-lite` | 同步图片 JSON / 异步图片任务 JSON | 有效输入图片数、成功输出图片数；尺寸/质量维度按模型价目配置 | `image-v1` |
 | `vega-image-1.0-pro` | 同步图片 JSON / 异步图片任务 JSON | 有效输入图片数、成功输出图片数；尺寸/质量维度按模型价目配置 | `image-v1` |
 | `wan3.0-video` | 视频异步创建/查询 JSON | 实际输出秒数；有输入视频时为输入秒数；分辨率及输入类型按模型价目配置 | `video-v1` |
+| `claude-fable-5` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-fable-5-1` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-fable-5-2` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-haiku-4-5-20251001` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-haiku-5-5` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-opus-4-5-20251101` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-opus-4-6` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-opus-4-7` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-opus-4-8` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-opus-5` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-opus-5-5` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-sonnet-4-5-20250929` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-sonnet-4-6` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-sonnet-5` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `claude-sonnet-5-5` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `deepseek-chat` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `deepseek-reasoner` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `deepseek-v4-flash` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `doubao-1-5-pro-32k` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `doubao-seed-1-6` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `doubao-seed-1-8` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `doubao-seed-2-0-lite` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `doubao-seed-2-0-mini` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `doubao-seed-2-0-pro` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `doubao-seedance-2-0` | 视频异步创建/查询 JSON | 提示文本 Token、输入图片项数和本地测得的实际视频秒数；维度按模型价目配置 | `video-v1` |
+| `doubao-seedream-4-0` | 同步图片 JSON | 有效输入图片数、成功输出图片数；尺寸/质量维度按模型价目配置 | `image-v1` |
+| `ernie-5.1` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `ernie-x1-32k` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-2.5-flash` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-2.5-flash-lite` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-2.5-pro` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-3.1-flash-lite` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-3.1-pro-preview` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-3.5-flash` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-3.5-flash-lite` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-3.6-flash` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-3.7-flash` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-3.8-flash` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-3-pro-image-preview` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-4-argon` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-4-carbon` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gemini-embedding-001` | Embeddings JSON | 文本输入 Token；图片数/视频输入秒数按平台价目配置 | `embedding-v1` |
+| `glm-4.5` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `glm-4.5-air` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `glm-4.5v` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `glm-4.6` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `glm-4.6v` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `glm-4.7` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `glm-4.7-flashx` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `glm-5` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `glm-5.1` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `glm-5-turbo` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `glm-5v-turbo` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-4.1` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-4.1-mini` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-4o` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-4o-mini` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-4o-mini-tts` | 语音合成二进制 | 规范化输入字符数和文本 Token；销售维度按 characters 配置 | `tts-v1` |
+| `gpt-4o-transcribe` | 录音识别异步任务 JSON | 本地测量输入音频秒数；无法测量时进入待核算 | `asr-v1` |
+| `gpt-5` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5.1` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5.2` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5.2-pro` | Responses JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5.3-codex` | Responses JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5.4` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5.4-mini` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5.4-nano` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5.4-pro` | Responses JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5.5` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5.5-pro` | Responses JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5.6-luna` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5.6-sol` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5.6-terra` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5-mini` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5-nano` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-5-pro` | Responses JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-6.1-sol` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-6-astra` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `gpt-image-1.5` | 同步图片 JSON | 有效输入图片数、成功输出图片数；尺寸/质量维度按模型价目配置 | `image-v1` |
+| `gpt-image-1-mini` | 同步图片 JSON | 有效输入图片数、成功输出图片数；尺寸/质量维度按模型价目配置 | `image-v1` |
+| `grok-4` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `grok-4.20-0309-non-reasoning` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `grok-4.20-0309-reasoning` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `grok-4.3` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `grok-4.5` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `grok-4.6` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `grok-4.7` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `grok-code-fast-1` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `grok-imagine-image` | 同步图片 JSON | 有效输入图片数、成功输出图片数；尺寸/质量维度按模型价目配置 | `image-v1` |
+| `o3` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `qwen3.7-max` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `qwen3.7-plus` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `qwen3.8-flash` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `qwen3.8-max` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `qwen3-coder-flash` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `qwen3-vl-plus` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `qwen-flash` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `qwen-image-edit` | 同步图片 JSON | 有效输入图片数、成功输出图片数；尺寸/质量维度按模型价目配置 | `image-v1` |
+| `qwen-image-max` | 同步图片 JSON | 有效输入图片数、成功输出图片数；尺寸/质量维度按模型价目配置 | `image-v1` |
+| `qwen-image-plus` | 同步图片 JSON | 有效输入图片数、成功输出图片数；尺寸/质量维度按模型价目配置 | `image-v1` |
+| `qwen-max` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `qwen-plus` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `qwen-turbo` | Chat JSON / SSE | 文本输入/输出 Token；图片和媒体输入按计量规则保留独立指标 | `text-v2` |
+| `text-embedding-3-large` | Embeddings JSON | 文本输入 Token；图片数/视频输入秒数按平台价目配置 | `embedding-v1` |
+| `text-embedding-3-small` | Embeddings JSON | 文本输入 Token；图片数/视频输入秒数按平台价目配置 | `embedding-v1` |
+| `text-embedding-v3` | Embeddings JSON | 文本输入 Token；图片数/视频输入秒数按平台价目配置 | `embedding-v1` |
+| `text-embedding-v4` | Embeddings JSON | 文本输入 Token；图片数/视频输入秒数按平台价目配置 | `embedding-v1` |
+| `tts-1` | 语音合成二进制 | 规范化输入字符数和文本 Token；销售维度按 characters 配置 | `tts-v1` |
+| `tts-1-hd` | 语音合成二进制 | 规范化输入字符数和文本 Token；销售维度按 characters 配置 | `tts-v1` |
+| `whisper-1` | 录音识别异步任务 JSON | 本地测量输入音频秒数；无法测量时进入待核算 | `asr-v1` |
 
 ## 实施约束
 

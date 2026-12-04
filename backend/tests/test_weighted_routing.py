@@ -1,5 +1,8 @@
 from pathlib import Path
 
+import httpx
+import pytest
+
 from app.security import ApiPrincipal
 from test_provider_relay import provision, relay_client
 
@@ -136,21 +139,20 @@ def test_active_group_member_remains_usable_when_former_primary_is_disabled(tmp_
         assert selected.channel_id == second["id"]
 
 
-def test_retired_maxmodel_channel_cannot_be_created(tmp_path: Path) -> None:
-    from app.errors import ApiError
-    import pytest
+def test_new_maxmodel_channel_can_be_created_and_listed(tmp_path: Path) -> None:
     from conftest import create_project
 
     with relay_client(tmp_path) as client:
-        create_project(client, "retired-provider")
+        create_project(client, "maxmodel-provider")
         relay = client.app.state.provider_relay
-        with pytest.raises(ApiError) as exc:
-            relay.create_channel(
-                project_name="retired-provider", name="old", provider="maxmodel",
-                config={}, secret="provider-secret-abcdefgh", actor_id="owner",
-            )
-        assert exc.value.status_code == 422
-        assert relay.list_channels("retired-provider") == []
+        channel = relay.create_channel(
+            project_name="maxmodel-provider", name="new", provider="maxmodel",
+            config={}, secret="provider-secret-abcdefgh", actor_id="owner",
+        )
+        assert channel["provider"] == "maxmodel"
+        assert channel["status"] == "active"
+        assert channel["legacyRetired"] is False
+        assert relay.list_channels("maxmodel-provider")[0]["id"] == channel["id"]
 
 
 def test_retired_maxmodel_channel_cannot_be_reenabled(tmp_path: Path) -> None:
@@ -163,28 +165,66 @@ def test_retired_maxmodel_channel_cannot_be_reenabled(tmp_path: Path) -> None:
         relay = client.app.state.provider_relay
         with client.app.state.database.connect() as connection:
             connection.execute(
-                "INSERT INTO provider_channels(id,project_name,name,provider,status) VALUES (?,?,?,?,?)",
+                "INSERT INTO provider_channels(id,project_name,name,provider,status,legacy_retired_at) VALUES (?,?,?,?,?,CURRENT_TIMESTAMP)",
                 ("legacy-max", "retired-provider", "old", "maxmodel", "disabled"),
             )
         with pytest.raises(ApiError) as exc:
             relay.set_channel_status("legacy-max", True)
-        assert exc.value.status_code == 422
+        assert exc.value.status_code == 409
         with client.app.state.database.connect() as connection:
             assert connection.execute("SELECT status FROM provider_channels WHERE id='legacy-max'").fetchone()[0] == "disabled"
 
 
-def test_retired_maxmodel_cannot_receive_new_requests(tmp_path: Path) -> None:
-    from app.errors import ApiError
-    import pytest
-
+@pytest.mark.asyncio
+async def test_new_maxmodel_channel_is_a_route_candidate_with_mock_transport(tmp_path: Path) -> None:
     with relay_client(tmp_path) as client:
-        key_id, _, channel = provision(
+        key_id, _, _ = provision(
             client, provider="modeltop", alias="gpt-image-2", upstream_model="gpt-image-2",
         )
+        relay = client.app.state.provider_relay
+        channel = relay.create_channel(
+            project_name="relay_project", name="MaxModel", provider="maxmodel",
+            config={}, secret="maxmodel-provider-secret", actor_id="owner",
+        )
+        relay.set_model_channel_group(
+            "relay_project", "gpt-image-2", [{"channelId": channel["id"], "weight": 1}],
+            True, 1, "admin",
+        )
+        relay.set_channel_status(channel["id"], False)
+        relay.set_channel_status(channel["id"], True)
+        relay.rotate_channel_secret(channel["id"], "rotated-maxmodel-secret", "owner")
+        route = relay.resolve(ApiPrincipal(key_id, "relay_project"), "gpt-image-2")
+        assert route.provider == "maxmodel"
+        assert relay._base_url(route) == "https://api.maxmodel.com/v1"
+
+        calls = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            return httpx.Response(200, json={"data": []})
+
+        relay.transport = httpx.MockTransport(respond)
+        response, _ = await relay._request(route, "GET", "/models")
+        assert response.status_code == 200
+        assert [(request.url.host, request.url.path) for request in calls] == [
+            ("api.maxmodel.com", "/v1/models")
+        ]
+        assert calls[0].headers["authorization"] == f"Bearer {route.secret}"
+
+        legacy = relay.create_channel(
+            project_name="relay_project", name="legacy", provider="maxmodel",
+            config={}, secret="legacy-provider-secret", actor_id="owner",
+        )
         with client.app.state.database.connect() as connection:
-            connection.execute("UPDATE provider_channels SET provider='maxmodel' WHERE id=?", (channel["id"],))
-        with pytest.raises(ApiError):
-            client.app.state.provider_relay.resolve(ApiPrincipal(key_id, "relay_project"), "gpt-image-2")
+            connection.execute(
+                "UPDATE provider_channels SET status='disabled',legacy_retired_at=CURRENT_TIMESTAMP WHERE id=?",
+                (legacy["id"],),
+            )
+        from app.errors import ApiError
+        with pytest.raises(ApiError) as error:
+            await relay.test_channel(legacy["id"])
+        assert getattr(error.value, "code", None) == "provider_channel_legacy"
+        assert len(calls) == 1
 
 
 def test_retired_maxmodel_cannot_be_bound(tmp_path: Path) -> None:
@@ -195,7 +235,7 @@ def test_retired_maxmodel_cannot_be_bound(tmp_path: Path) -> None:
         _, _, channel = provision(client, provider="modeltop", alias="gpt-image-2", upstream_model="gpt-image-2")
         relay = client.app.state.provider_relay
         with client.app.state.database.connect() as connection:
-            connection.execute("UPDATE provider_channels SET provider='maxmodel' WHERE id=?", (channel["id"],))
+            connection.execute("UPDATE provider_channels SET provider='maxmodel',legacy_retired_at=CURRENT_TIMESTAMP WHERE id=?", (channel["id"],))
         with pytest.raises(ApiError):
             relay.set_model_channel_group(
                 "relay_project", "gpt-image-2", [{"channelId": channel["id"], "weight": 1, "primary": True}],
@@ -210,6 +250,7 @@ def test_retired_maxmodel_migration_preserves_task_and_disables_channel(tmp_path
         key_id, _, channel = provision(client, provider="modeltop", alias="gpt-image-2", upstream_model="gpt-image-2")
         database = client.app.state.database
         with database.connect() as connection:
+            connection.execute("DELETE FROM app_migrations WHERE id='maxmodel-existing-channels-history-v1'")
             connection.execute("UPDATE provider_channels SET provider='maxmodel' WHERE id=?", (channel["id"],))
             credential_id = connection.execute("SELECT id FROM provider_credentials WHERE channel_id=?", (channel["id"],)).fetchone()[0]
             connection.execute(
@@ -231,7 +272,8 @@ def test_retired_maxmodel_migration_preserves_task_and_disables_channel(tmp_path
         Database(database.path).initialize()
         Database(database.path).initialize()
         with database.connect() as connection:
-            assert connection.execute("SELECT status FROM provider_channels WHERE id=?", (channel["id"],)).fetchone()[0] == "disabled"
+            assert tuple(connection.execute("SELECT status,legacy_retired_at FROM provider_channels WHERE id=?", (channel["id"],)).fetchone())[0] == "disabled"
+            assert connection.execute("SELECT legacy_retired_at FROM provider_channels WHERE id=?", (channel["id"],)).fetchone()[0]
             assert tuple(connection.execute("SELECT channel_id,credential_id FROM inference_tasks WHERE id='old-task'").fetchone()) == (channel["id"], credential_id)
             assert connection.execute("SELECT channel_id FROM inference_usage WHERE id='old-usage'").fetchone()[0] == channel["id"]
             assert tuple(connection.execute("SELECT status,total_micros FROM billing_statements WHERE id='old-bill'").fetchone()) == ("confirmed", 300000)
@@ -241,12 +283,12 @@ def test_retired_maxmodel_migration_preserves_task_and_disables_channel(tmp_path
         assert client.app.state.provider_relay._task_route(task).provider == "maxmodel"
 
 
-def test_catalog_keeps_image_model_without_retired_provider(tmp_path: Path) -> None:
+def test_catalog_keeps_image_model_with_supported_maxmodel_provider(tmp_path: Path) -> None:
     with relay_client(tmp_path) as client:
         relay = client.app.state.provider_relay
         model = next(item for item in relay.catalog() if item["id"] == "gpt-image-2")
         assert model["provider"] == "modeltop"
-        assert model["providers"] == ["modeltop"]
+        assert model["providers"] == ["modeltop", "maxmodel"]
 
 
 def test_retired_maxmodel_hidden_from_current_channel_list(tmp_path: Path) -> None:
@@ -256,10 +298,11 @@ def test_retired_maxmodel_hidden_from_current_channel_list(tmp_path: Path) -> No
         create_project(client, "retired-provider")
         with client.app.state.database.connect() as connection:
             connection.execute(
-                "INSERT INTO provider_channels(id,project_name,name,provider,status) VALUES (?,?,?,?,?)",
+                "INSERT INTO provider_channels(id,project_name,name,provider,status,legacy_retired_at) VALUES (?,?,?,?,?,CURRENT_TIMESTAMP)",
                 ("legacy-max", "retired-provider", "old", "maxmodel", "disabled"),
             )
-        assert client.app.state.provider_relay.list_channels("retired-provider") == []
+        channels = client.app.state.provider_relay.list_channels("retired-provider")
+        assert len(channels) == 1 and channels[0]["legacyRetired"] is True
 
 
 def test_retired_maxmodel_cached_image_remains_accessible_without_new_request(tmp_path: Path) -> None:
@@ -279,7 +322,7 @@ def test_retired_maxmodel_cached_image_remains_accessible_without_new_request(tm
         first = client.post("/v1/images/generations", headers=headers, json=payload)
         assert first.status_code == 200
         with client.app.state.database.connect() as connection:
-            connection.execute("UPDATE provider_channels SET provider='maxmodel' WHERE id=?", (channel["id"],))
+            connection.execute("UPDATE provider_channels SET provider='maxmodel',legacy_retired_at=CURRENT_TIMESTAMP WHERE id=?", (channel["id"],))
         Database(client.app.state.database.path).initialize()
         repeated = client.post("/v1/images/generations", headers=headers, json=payload)
         assert repeated.status_code == 200
@@ -300,7 +343,7 @@ def test_retired_maxmodel_cannot_rotate_credentials_or_appear_in_model_groups(tm
         _, _, channel = provision(client, provider="modeltop", alias="gpt-image-2", upstream_model="gpt-image-2")
         relay = client.app.state.provider_relay
         with client.app.state.database.connect() as connection:
-            connection.execute("UPDATE provider_channels SET provider='maxmodel' WHERE id=?", (channel["id"],))
+            connection.execute("UPDATE provider_channels SET provider='maxmodel',legacy_retired_at=CURRENT_TIMESTAMP WHERE id=?", (channel["id"],))
         with pytest.raises(ApiError):
             relay.rotate_channel_secret(channel["id"], "replacement-secret-abcdefgh", "owner")
         model = next(item for item in relay.project_models("relay_project") if item["model"] == "gpt-image-2")

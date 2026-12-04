@@ -204,8 +204,11 @@ def test_redirect_is_rechecked_and_media_is_bounded(monkeypatch):
 
     monkeypatch.setattr(fetch, "_PinnedConnection", FakeConnection)
     result = io.BytesIO()
-    assert fetch.fetch_media("https://first.test/file", result, max_bytes=10) == 5
+    metadata = {}
+    assert fetch.fetch_media("https://first.test/file", result, max_bytes=10,
+                             response_metadata=metadata) == 5
     assert result.getvalue() == b"media"
+    assert metadata == {"content_type": "video/mp4"}
     assert hosts == ["first.test", "second.test"]
 
 

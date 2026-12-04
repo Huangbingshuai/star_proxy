@@ -62,7 +62,16 @@ def mock_provider(provider, calls):
     def handle(request):
         calls.append(request)
         path = request.url.path
-        body = json.loads(request.content) if request.content else {}
+        try:
+            body = json.loads(request.content) if request.content else {}
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            body = {}
+        if provider == "maxmodel" and path.endswith("/audio/speech"):
+            return httpx.Response(200, content=b"mock-mp3", headers={"Content-Type": "audio/mpeg"})
+        if provider == "maxmodel" and path.endswith("/audio/transcriptions") and request.method == "POST":
+            return httpx.Response(200, json={"text": "hello"})
+        if provider == "maxmodel" and "/audio/transcriptions/" in path:
+            return httpx.Response(200, json={"id": path.rsplit("/", 1)[-1], "status": "succeeded", "text": "hello"})
         if provider == "vega" and path.startswith("/v1/wand/vega-"):
             if request.method == "POST":
                 return httpx.Response(200, json={"id": "mock-tokenhub-task", "task_id": "mock-tokenhub-task"})
@@ -121,6 +130,13 @@ def mock_provider(provider, calls):
 @pytest.mark.parametrize(("alias", "provider"), CASES, ids=[a + ":" + p for a, p in CASES])
 def test_every_model_html_example_reaches_correct_adapter(tmp_path, alias, provider, monkeypatch):
     monkeypatch.setattr("app.provider_relay.measure_remote_duration", lambda *_args, **_kwargs: 4.125)
+    if provider == "maxmodel" and alias in {"gpt-4o-transcribe", "whisper-1"}:
+        from decimal import Decimal
+        def fetch_audio(_url, destination, *, response_metadata):
+            destination.write(b"ID3mock-audio")
+            response_metadata.update(content_type="audio/mpeg")
+        monkeypatch.setattr("app.provider_relay.fetch_media", fetch_audio)
+        monkeypatch.setattr("app.provider_relay.measure_local_duration", lambda *_args, **_kwargs: Decimal("1"))
     pages = articles()
     default = next(row[2] for row in BUILTIN_MODEL_CATALOG if row[0] == alias)
     page_id = "model-" + alias + ("-" + provider if provider != default else "")
@@ -279,7 +295,7 @@ def test_supplier_documentation_capabilities_match_effective_backend_catalogue()
     source = "import {supplierCatalog} from './tools/client-docs/build.mjs'; console.log(JSON.stringify(supplierCatalog));"
     variants = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", source], cwd=DOCUMENT.parents[1]))
     assert {(variant["id"], variant["provider"]) for variant in variants} == set(CASES)
-    assert all(variant["provider"] != "maxmodel" for variant in variants)
+    assert any(variant["provider"] == "maxmodel" for variant in variants)
     catalog = {row[0]: row for row in BUILTIN_MODEL_CATALOG}
     for variant in variants:
         assert variant["provider"] in _model_providers(variant["id"], catalog[variant["id"]][2])

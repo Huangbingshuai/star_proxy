@@ -6,6 +6,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -17,6 +18,9 @@ from app.errors import ApiError
 from app.billing import current_month
 from app.database import Database
 from app.main import create_app
+from app.maxmodel_catalog import MAXMODEL_MANUFACTURERS
+from app.platform_media_fetch import MediaFetchError
+from app.provider_relay import ProviderRelay
 from app.security import ApiPrincipal
 from conftest import ADMIN_HEADERS, build_settings, create_key, create_project
 from test_billing import SUPER_ACTOR
@@ -84,8 +88,11 @@ def test_legacy_relay_constraints_upgrade_preserves_rows(tmp_path: Path) -> None
         )
     Database(path).initialize()
     with sqlite3.connect(path) as connection:
+        # Additional built-in catalogs may be introduced by independent changes;
+        # this legacy migration only requires the existing catalog upgrade rows.
+        assert connection.execute("SELECT COUNT(*) FROM model_catalog WHERE modality IN ('embedding','audio')").fetchone()[0] >= 4
+    with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT provider FROM provider_channels WHERE id='old-channel'").fetchone()[0] == "volcengine_ark"
-        assert connection.execute("SELECT COUNT(*) FROM model_catalog WHERE modality IN ('embedding','audio')").fetchone()[0] == 4
         assert connection.execute("SELECT metric FROM billing_model_rates WHERE id='old-rate'").fetchone()[0] == "input_tokens"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         provider_sql = connection.execute("SELECT sql FROM sqlite_master WHERE name='provider_channels'").fetchone()[0]
@@ -482,6 +489,236 @@ def test_speech_tts_uses_separate_key_and_returns_audio(tmp_path: Path) -> None:
         assert usage == 2
 
 
+def test_maxmodel_chat_responses_and_embedding_use_official_paths_and_real_usage(tmp_path: Path) -> None:
+    calls: list[tuple[str, str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert request.headers["authorization"].startswith("Bearer secret-maxmodel-")
+        calls.append((request.url.path, body["model"], body))
+        if request.url.path == "/v1/chat/completions":
+            return httpx.Response(200, headers={"x-request-id": "max-chat"}, json={
+                "id": "upstream-chat", "object": "chat.completion", "created": 1,
+                "model": body["model"],
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "hello"},
+                             "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4},
+            })
+        if request.url.path == "/v1/responses":
+            return httpx.Response(200, headers={"x-request-id": "max-response"}, json={
+                "id": "upstream-response", "object": "response", "created_at": 1,
+                "status": "completed", "model": body["model"],
+                "output": [{"id": "msg_1", "type": "message", "role": "assistant",
+                            "content": [{"type": "output_text", "text": "hello", "annotations": []}]}],
+                "usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7},
+            })
+        assert request.url.path == "/v1/embeddings"
+        return httpx.Response(200, headers={"x-request-id": "max-embedding"}, json={
+            "object": "list", "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2]}],
+            "model": body["model"],
+        })
+
+    with relay_client(tmp_path) as client:
+        chat_key, chat_secret, _ = provision(
+            client, provider="maxmodel", alias="gpt-4o-mini", upstream_model="upstream-chat-model",
+            project_name="maxmodel-chat",
+        )
+        responses_key, responses_secret, _ = provision(
+            client, provider="maxmodel", alias="gpt-5.5-pro", upstream_model="upstream-responses-model",
+            project_name="maxmodel-responses",
+        )
+        embedding_key, embedding_secret, _ = provision(
+            client, provider="maxmodel", alias="text-embedding-3-small", upstream_model="upstream-embedding-model",
+            project_name="maxmodel-embedding",
+        )
+        client.app.state.provider_relay.transport = httpx.MockTransport(handler)
+
+        chat = client.post("/v1/chat/completions", headers={"Authorization": f"Bearer {chat_secret}"},
+                           json={"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hi"}]})
+        responses = client.post("/v1/responses", headers={"Authorization": f"Bearer {responses_secret}"},
+                                json={"model": "gpt-5.5-pro", "input": "hi"})
+        embedding = client.post("/v1/embeddings", headers={"Authorization": f"Bearer {embedding_secret}"},
+                                json={"model": "text-embedding-3-small", "input": "hi"})
+
+        assert chat.status_code == responses.status_code == embedding.status_code == 200
+        assert chat.json()["model"] == "gpt-4o-mini"
+        assert responses.json()["model"] == "gpt-5.5-pro"
+        assert responses.json()["object"] == "response"
+        assert embedding.json()["model"] == "text-embedding-3-small"
+        assert [path for path, _, _ in calls] == [
+            "/v1/chat/completions", "/v1/responses", "/v1/embeddings",
+        ]
+        assert [model for _, model, _ in calls] == [
+            "gpt-4o-mini", "gpt-5.5-pro", "text-embedding-3-small",
+        ]
+        with client.app.state.database.connect() as connection:
+            usage = {
+                row["model_alias"]: (row["input_tokens"], row["output_tokens"], row["total_tokens"])
+                for row in connection.execute(
+                    "SELECT model_alias,input_tokens,output_tokens,total_tokens FROM inference_usage"
+                )
+            }
+        assert usage["gpt-4o-mini"] == (3, 1, 4)
+        assert usage["gpt-5.5-pro"] == (5, 2, 7)
+        assert usage["text-embedding-3-small"] == (None, None, None)
+
+
+def test_maxmodel_tts_uses_openai_audio_path_and_redacts_provider_errors(tmp_path: Path) -> None:
+    success = True
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal success
+        assert request.url.path == "/v1/audio/speech"
+        assert request.headers["authorization"] == "Bearer secret-maxmodel-abcdefgh"
+        body = json.loads(request.content)
+        assert body == {
+            "model": "gpt-4o-mini-tts", "input": "你好", "voice": "alloy",
+            "response_format": "mp3", "speed": 1.0,
+        }
+        if not success:
+            return httpx.Response(401, json={"error": {"message": "invalid secret-maxmodel-abcdefgh"}})
+        return httpx.Response(200, headers={"content-type": "audio/mpeg", "x-request-id": "tts-up"},
+                              content=b"mock-mp3")
+
+    with relay_client(tmp_path) as client:
+        _, secret, _ = provision(
+            client, provider="maxmodel", alias="gpt-4o-mini-tts", upstream_model="upstream-tts",
+            project_name="maxmodel-tts",
+        )
+        client.app.state.provider_relay.transport = httpx.MockTransport(handler)
+        headers = {"Authorization": f"Bearer {secret}"}
+        payload = {"model": "gpt-4o-mini-tts", "input": "你好", "voice": "alloy"}
+        response = client.post("/v1/audio/speech", headers=headers, json=payload)
+        assert response.status_code == 200
+        assert response.content == b"mock-mp3"
+        assert response.headers["content-type"].startswith("audio/mpeg")
+
+        success = False
+        failed = client.post("/v1/audio/speech", headers=headers, json=payload)
+        assert failed.status_code == 502
+        assert "secret-maxmodel-abcdefgh" not in failed.text
+        assert failed.json()["error"]["message"] == "模型服务暂时不可用"
+        with client.app.state.database.connect() as connection:
+            usage = connection.execute(
+                "SELECT input_tokens,output_tokens,total_tokens,audio_seconds FROM inference_usage"
+            ).fetchone()
+        assert tuple(usage) == (None, None, None, None)
+
+
+def test_maxmodel_transcription_uploads_safe_multipart_and_keeps_unknown_usage_null(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from decimal import Decimal
+    from app import provider_relay as provider_relay_module
+
+    fetches: list[str] = []
+    def fake_fetch(url, destination, *, response_metadata=None, **_kwargs):
+        fetches.append(url)
+        destination.write(b"ID3mock-audio")
+        if response_metadata is not None:
+            response_metadata["content_type"] = "audio/mpeg"
+        return 13
+
+    monkeypatch.setattr(provider_relay_module, "fetch_media", fake_fetch)
+    monkeypatch.setattr(provider_relay_module, "measure_local_duration", lambda *_args, **_kwargs: Decimal("1.25"))
+    calls: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/audio/transcriptions"
+        assert request.headers["authorization"] == "Bearer secret-maxmodel-abcdefgh"
+        assert request.headers["content-type"].startswith("multipart/form-data; boundary=")
+        body = request.content
+        assert b'name="model"' in body and b"whisper-1" in body
+        assert b'name="language"' in body and b"en" in body
+        assert b'filename="audio.mp3"' in body and b"Content-Type: audio/mpeg" in body
+        assert b"ID3mock-audio" in body
+        calls.append(body)
+        return httpx.Response(200, headers={"x-request-id": "asr-up"}, json={"text": "recognized"})
+
+    with relay_client(tmp_path) as client:
+        _, secret, _ = provision(
+            client, provider="maxmodel", alias="whisper-1", upstream_model="upstream-whisper",
+            project_name="maxmodel-asr",
+        )
+        client.app.state.provider_relay.transport = httpx.MockTransport(handler)
+        headers = {"Authorization": f"Bearer {secret}", "Idempotency-Key": "asr-once"}
+        payload = {"model": "whisper-1", "url": "https://cdn.example.test/audio", "language": "en"}
+        submitted = client.post("/v1/audio/transcriptions", headers=headers, json=payload)
+        assert submitted.status_code == 202
+        assert submitted.json()["status"] == "succeeded"
+        assert submitted.json()["text"] == "recognized"
+        assert submitted.json()["duration"] == 1.25
+        duplicate = client.post("/v1/audio/transcriptions", headers=headers, json=payload)
+        assert duplicate.json()["id"] == submitted.json()["id"]
+        conflict = client.post("/v1/audio/transcriptions", headers=headers,
+                               json={**payload, "language": "fr"})
+        assert conflict.status_code == 409
+        refreshed = client.get(f"/v1/audio/transcriptions/{submitted.json()['id']}",
+                               headers={"Authorization": f"Bearer {secret}"})
+        assert refreshed.json()["text"] == "recognized"
+        assert calls and len(calls) == 1
+        assert fetches == ["https://cdn.example.test/audio"]
+        with client.app.state.database.connect() as connection:
+            usage = connection.execute(
+                "SELECT input_tokens,output_tokens,total_tokens,audio_seconds FROM inference_usage"
+            ).fetchone()
+        assert tuple(usage) == (None, None, None, None)
+
+
+@pytest.mark.parametrize(("url", "content_type", "content", "extension"), [
+    ("https://cdn.example/audio.mp3", "application/octet-stream", b"ID3audio", ".mp3"),
+    ("https://cdn.example/audio.unknown", "application/octet-stream", b"RIFF1234WAVEdata", ".wav"),
+    ("https://cdn.example/audio.unknown", "application/octet-stream", b"ID3audio", ".mp3"),
+    ("https://cdn.example/audio.unknown", "application/octet-stream", b"OggSaudio", ".ogg"),
+    ("https://cdn.example/audio.unknown", "application/octet-stream", b"fLaCaudio", ".flac"),
+    ("https://cdn.example/audio.unknown", "application/octet-stream", b"0000ftypaudio", ".m4a"),
+    ("https://cdn.example/audio.unknown", "application/octet-stream", b"\x1aE\xdf\xa3audio", ".webm"),
+    ("https://cdn.example/audio.unknown", "audio/mpeg", b"mock-audio", ".mp3"),
+    ("https://cdn.example/audio.unknown", "application/octet-stream", b"unknown", None),
+])
+def test_maxmodel_transcription_download_detects_audio_formats(
+    monkeypatch, url, content_type, content, extension,
+):
+    from decimal import Decimal
+    from app import provider_relay as provider_relay_module
+
+    def fake_fetch(_url, destination, *, response_metadata):
+        destination.write(content)
+        response_metadata["content_type"] = content_type
+
+    monkeypatch.setattr(provider_relay_module, "fetch_media", fake_fetch)
+    monkeypatch.setattr(provider_relay_module, "measure_local_duration", lambda *_args, **_kwargs: Decimal("1.5"))
+    relay = SimpleNamespace(settings=SimpleNamespace(ffprobe_path=None))
+    if extension is None:
+        with pytest.raises(MediaFetchError):
+            ProviderRelay._fetch_transcription_audio(relay, url)
+        return
+
+    result, duration, filename, mime_type = ProviderRelay._fetch_transcription_audio(relay, url)
+    assert result == content
+    assert duration == Decimal("1.5")
+    assert filename == "audio" + extension
+    assert mime_type != "application/octet-stream"
+
+
+@pytest.mark.parametrize(("payload", "expected_code"), [
+    ({"model": "whisper-1", "duration": 6}, "video_parameter_unsupported"),
+    ({"model": "whisper-1", "metadata": {"ratio": "16:9"}}, "video_parameter_unsupported"),
+    ({"model": "whisper-1", "metadata": {"content": [
+        {"type": "image_url", "image_url": {"url": "https://cdn.example/image.png"}},
+    ]}}, "video_content_unsupported"),
+    ({"model": "whisper-1", "prompt": "A", "metadata": {"content": [
+        {"type": "text", "text": "B"},
+    ]}}, "video_content_invalid"),
+    ({"model": "whisper-1"}, "video_input_required"),
+])
+def test_maxmodel_video_payload_rejects_undocumented_fields_and_content(payload, expected_code):
+    route = SimpleNamespace(upstream_model="upstream-video")
+    with pytest.raises(ApiError) as error:
+        ProviderRelay._maxmodel_video_submit_payload(ProviderRelay, route, payload)
+    assert error.value.code == expected_code
+
+
 def test_seed_audio_and_async_asr_protocols(tmp_path: Path, monkeypatch) -> None:
     from decimal import Decimal
     from app import provider_relay as provider_relay_module
@@ -830,6 +1067,45 @@ def test_image_idempotency_prevents_duplicates_and_conflicts(tmp_path: Path) -> 
     assert calls == task_count == usage == 1
 
 
+def test_maxmodel_images_normalize_openai_response_pass_urls_and_idempotency(tmp_path: Path) -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert request.url == httpx.URL("https://api.maxmodel.com/v1/images/generations")
+        assert request.headers["authorization"] == "Bearer secret-maxmodel-abcdefgh"
+        payload = json.loads(request.content)
+        assert payload == {"model": "gpt-image-2", "prompt": "cat"}
+        return httpx.Response(200, json={
+            "created": 1,
+            "data": [{"url": "https://cdn.example.com/image.png", "revised_prompt": "cat"}],
+        })
+
+    with relay_client(tmp_path) as client:
+        _, secret, _ = provision(
+            client, provider="maxmodel", alias="gpt-image-2", upstream_model="ignored-image-model",
+            project_name="maxmodel-image",
+        )
+        client.app.state.provider_relay.transport = httpx.MockTransport(handler)
+        headers = {"Authorization": f"Bearer {secret}", "Idempotency-Key": "same-maxmodel-image"}
+        payload = {"model": "gpt-image-2", "prompt": "cat"}
+        first = client.post("/v1/images/generations", headers=headers, json=payload)
+        duplicate = client.post("/v1/images/generations", headers=headers, json=payload)
+        conflict = client.post("/v1/images/generations", headers=headers,
+                               json={"model": "gpt-image-2", "prompt": "dog"})
+        with client.app.state.database.connect() as connection:
+            task_count = connection.execute("SELECT COUNT(*) FROM inference_tasks").fetchone()[0]
+            usage = connection.execute("SELECT generated_images FROM inference_usage").fetchone()[0]
+
+    assert first.status_code == duplicate.status_code == 200
+    assert first.json() == duplicate.json()
+    assert first.json()["data"][0]["url"] == "https://cdn.example.com/image.png"
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "idempotency_key_conflict"
+    assert calls == task_count == usage == 1
+
+
 @pytest.mark.parametrize(
     ("body", "expected_code"),
     [
@@ -846,6 +1122,177 @@ def test_maxmodel_envelope_errors_are_not_reported_as_success(
     with pytest.raises(ApiError) as caught:
         ProviderRelay._maxmodel_image_response(httpx.Response(200), body)
     assert caught.value.code == expected_code
+
+
+def test_maxmodel_image_envelope_error_redacts_credential() -> None:
+    from app.errors import ApiError
+    from app.provider_relay import ProviderRelay
+
+    with pytest.raises(ApiError) as caught:
+        ProviderRelay._maxmodel_image_response(
+            httpx.Response(200),
+            {"code": 401, "msg": "invalid secret-maxmodel-abcdefgh"},
+            secret="secret-maxmodel-abcdefgh",
+        )
+    assert caught.value.message == "invalid [REDACTED]"
+
+
+def test_maxmodel_video_submit_poll_passes_url_idempotently_and_keeps_unknown_usage_null(tmp_path: Path) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert request.url.host == "api.maxmodel.com"
+        assert request.headers["authorization"] == "Bearer secret-maxmodel-abcdefgh"
+        if request.method == "POST":
+            assert request.url.path == "/v1/video/generations"
+            assert json.loads(request.content) == {
+                "model": "doubao-seedance-2-0",
+                "prompt": "ocean sunrise",
+            }
+            return httpx.Response(200, json={"task_id": "mm-video-1", "status": "queued"})
+        assert request.url.path == "/v1/video/generations/mm-video-1"
+        return httpx.Response(200, json={
+            "status": "completed",
+            "content": {"video_url": "https://result.example.invalid/video.mp4"},
+        })
+
+    with relay_client(tmp_path) as client:
+        _, secret, _ = provision(
+            client, provider="maxmodel", alias="doubao-seedance-2-0", upstream_model="ignored-model"
+        )
+        client.app.state.provider_relay.transport = httpx.MockTransport(handler)
+        headers = {
+            "Authorization": f"Bearer {secret}",
+            "Idempotency-Key": "maxmodel-video-success-1",
+        }
+        payload = {"model": "doubao-seedance-2-0", "content": [{"type": "text", "text": "ocean sunrise"}]}
+        created = client.post("/api/v3/contents/generations/tasks", headers=headers, json=payload)
+        replayed = client.post("/api/v3/contents/generations/tasks", headers=headers, json=payload)
+        finished = client.get(
+            f"/api/v3/contents/generations/tasks/{created.json()['id']}", headers=headers
+        )
+        cancel = client.delete(
+            f"/api/v3/contents/generations/tasks/{created.json()['id']}", headers=headers
+        )
+        with client.app.state.database.connect() as connection:
+            row = connection.execute(
+                "SELECT status,video_seconds FROM inference_usage WHERE model_alias='doubao-seedance-2-0'"
+            ).fetchone()
+
+    assert created.status_code == replayed.status_code == 200
+    assert created.json() == replayed.json()
+    assert finished.status_code == 200
+    assert finished.json()["status"] == "succeeded"
+    assert finished.json()["content"]["video_url"] == "https://result.example.invalid/video.mp4"
+    assert "result.example.invalid" in finished.text
+    assert cancel.status_code == 422
+    assert cancel.json()["error"]["code"] == "video_cancel_unsupported"
+    assert row["status"] == "succeeded" and row["video_seconds"] is None
+    assert [(request.method, request.url.path) for request in requests] == [
+        ("POST", "/v1/video/generations"),
+        ("GET", "/v1/video/generations/mm-video-1"),
+    ]
+
+
+def test_maxmodel_video_failure_redacts_task_error_and_unknown_submit_is_not_replayed(tmp_path: Path) -> None:
+    requests: list[httpx.Request] = []
+    all_channel_secrets = {"secret-maxmodel-abcdefgh", "second-maxmodel-abcdefgh"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.method == "POST":
+            if json.loads(request.content)["prompt"] == "failure":
+                return httpx.Response(200, json={"task_id": "mm-failed-1", "status": "queued"})
+            return httpx.Response(200, json={"status": "queued"})
+        request_secret = request.headers["authorization"].removeprefix("Bearer ")
+        return httpx.Response(200, json={
+            "status": "failed",
+            "error": {"code": "provider_failed", "message": f"failed with {request_secret}"},
+        })
+
+    with relay_client(tmp_path) as client:
+        _, secret, primary = provision(
+            client, provider="maxmodel", alias="doubao-seedance-2-0", upstream_model="ignored-model"
+        )
+        relay = client.app.state.provider_relay
+        second = relay.create_channel(
+            project_name="relay_project", name="maxmodel-video-secondary", provider="maxmodel",
+            config={}, secret="second-maxmodel-abcdefgh", actor_id="owner",
+        )
+        binding = next(item for item in relay.project_models("relay_project") if item["model"] == "doubao-seedance-2-0")
+        relay.set_model_channel_group(
+            "relay_project", "doubao-seedance-2-0",
+            [{"channelId": primary["id"], "weight": 1}, {"channelId": second["id"], "weight": 1}],
+            True, binding["version"], "admin",
+        )
+        client.app.state.provider_relay.transport = httpx.MockTransport(handler)
+        headers = {"Authorization": f"Bearer {secret}", "Idempotency-Key": "maxmodel-video-failure-1"}
+        failed = client.post("/api/v3/contents/generations/tasks", headers=headers, json={
+            "model": "doubao-seedance-2-0", "content": [{"type": "text", "text": "failure"}],
+        })
+        failed_task = client.get(
+            f"/api/v3/contents/generations/tasks/{failed.json()['id']}", headers=headers
+        )
+        unknown_headers = {**headers, "Idempotency-Key": "maxmodel-video-unknown-1"}
+        unknown_payload = {"model": "doubao-seedance-2-0", "content": [{"type": "text", "text": "unknown"}]}
+        unknown_first = client.post("/api/v3/contents/generations/tasks", headers=unknown_headers, json=unknown_payload)
+        unknown_replay = client.post("/api/v3/contents/generations/tasks", headers=unknown_headers, json=unknown_payload)
+        with client.app.state.database.connect() as connection:
+            error_message = connection.execute(
+                "SELECT error_message FROM inference_tasks WHERE upstream_task_id='mm-failed-1'"
+            ).fetchone()[0]
+
+    assert failed.status_code == failed_task.status_code == 200
+    assert failed_task.json()["status"] == "failed"
+    assert all(secret not in failed_task.text for secret in all_channel_secrets)
+    assert all(secret not in error_message for secret in all_channel_secrets)
+    assert "[REDACTED]" in error_message
+    assert unknown_first.status_code == 502
+    assert unknown_first.json()["error"]["code"] == "provider_task_id_missing"
+    assert unknown_replay.status_code == 200
+    assert unknown_replay.json()["id"]
+    assert [request.method for request in requests].count("POST") == 2
+    assert [request.method for request in requests].count("GET") == 1
+
+
+def test_maxmodel_requires_project_binding_and_filters_incompatible_operations_before_upstream(tmp_path: Path) -> None:
+    upstream_calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        upstream_calls.append(request)
+        return httpx.Response(200, json={})
+
+    with relay_client(tmp_path) as client:
+        create_project(client, "maxmodel-permission")
+        _, secret = create_key(client, "maxmodel-permission", "key")
+        relay = client.app.state.provider_relay
+        relay.create_channel(
+            project_name="maxmodel-permission", name="unbound", provider="maxmodel",
+            config={}, secret="unbound-maxmodel-abcdefgh", actor_id="owner",
+        )
+        video = relay.create_channel(
+            project_name="maxmodel-permission", name="video", provider="maxmodel",
+            config={}, secret="video-maxmodel-abcdefgh", actor_id="owner",
+        )
+        relay.set_model_channel_group(
+            "maxmodel-permission", "doubao-seedance-2-0",
+            [{"channelId": video["id"], "weight": 1}], True, 0, "admin",
+        )
+        relay.transport = httpx.MockTransport(handler)
+        headers = {"Authorization": f"Bearer {secret}"}
+        unbound = client.post("/v1/chat/completions", headers=headers, json={
+            "model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hi"}],
+        })
+        incompatible = client.post("/v1/chat/completions", headers=headers, json={
+            "model": "doubao-seedance-2-0", "messages": [{"role": "user", "content": "hi"}],
+        })
+
+    assert unbound.status_code == 403
+    assert unbound.json()["error"]["code"] == "model_not_allowed"
+    assert incompatible.status_code == 422
+    assert incompatible.json()["error"]["code"] == "model_modality_mismatch"
+    assert upstream_calls == []
 
 
 @pytest.mark.parametrize(
@@ -1354,8 +1801,8 @@ def test_aliyun_video_is_restored_on_ark_compatible_contract(tmp_path: Path) -> 
         requests.append(request)
         assert request.url.host == "workspace-a.cn-beijing.maas.aliyuncs.com"
         assert request.headers["authorization"] == "Bearer secret-aliyun_bailian-abcdefgh"
-        assert request.headers["x-dashscope-async"] == "enable"
         if request.method == "POST":
+            assert request.headers["x-dashscope-async"] == "enable"
             payload = json.loads(request.content)
             assert payload == {
                 "model": "wan3.0-video",
@@ -1373,6 +1820,7 @@ def test_aliyun_video_is_restored_on_ark_compatible_contract(tmp_path: Path) -> 
                 },
             }
             return httpx.Response(200, json={"output": {"task_id": "ali-task-1"}})
+        assert "x-dashscope-async" not in request.headers
         return httpx.Response(
             200,
             json={
@@ -1443,6 +1891,192 @@ def test_aliyun_video_is_restored_on_ark_compatible_contract(tmp_path: Path) -> 
         "/api/v1/services/aigc/video-generation/video-synthesis",
         "/api/v1/tasks/ali-task-1",
     ]
+
+
+def test_aliyun_qwen_chat_uses_workspace_openai_compatible_path_and_model_id(tmp_path: Path) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        body = json.loads(request.content)
+        assert request.url.host == "workspace-a.cn-beijing.maas.aliyuncs.com"
+        assert request.url.path == "/compatible-mode/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer secret-aliyun_bailian-abcdefgh"
+        assert "x-dashscope-async" not in request.headers
+        assert body["model"] == "qwen3.8-max"
+        return httpx.Response(200, json={
+            "id": "chatcmpl-ali-qwen",
+            "object": "chat.completion",
+            "model": body["model"],
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "你好"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3},
+        })
+
+    with relay_client(tmp_path) as client:
+        _, secret, _ = provision(
+            client,
+            provider="aliyun_bailian",
+            alias="qwen3.8-max",
+            upstream_model="must-not-be-used",
+            config={"workspaceId": "workspace-a", "region": "cn-beijing"},
+        )
+        relay = client.app.state.provider_relay
+        relay.transport = httpx.MockTransport(handler)
+        response = client.post("/v1/chat/completions", headers={"Authorization": f"Bearer {secret}"}, json={
+            "model": "qwen3.8-max", "messages": [{"role": "user", "content": "你好"}],
+        })
+
+    assert response.status_code == 200
+    assert response.json()["model"] == "qwen3.8-max"
+    assert response.json()["choices"][0]["message"]["content"] == "你好"
+    assert len(requests) == 1
+
+
+def test_aliyun_responses_and_embedding_use_their_official_compatible_endpoints(tmp_path: Path) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        body = json.loads(request.content)
+        assert request.url.host == "workspace-a.cn-beijing.maas.aliyuncs.com"
+        assert request.headers["authorization"] == "Bearer secret-aliyun_bailian-abcdefgh"
+        assert "x-dashscope-async" not in request.headers
+        if request.url.path.endswith("/responses"):
+            assert request.url.path == "/compatible-mode/v1/responses"
+            assert body["model"] == "qwen3.7-max"
+            return httpx.Response(200, json={
+                "id": "resp-ali-qwen", "object": "response", "status": "completed",
+                "output": [{"id": "msg-ali", "type": "message", "role": "assistant",
+                            "content": [{"type": "output_text", "text": "ok"}]}],
+                "usage": {"input_tokens": 2, "output_tokens": 1, "total_tokens": 3},
+            })
+        assert request.url.path == "/compatible-mode/v1/embeddings"
+        assert body["model"] == "text-embedding-v4"
+        return httpx.Response(200, json={
+            "object": "list", "model": body["model"],
+            "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2]}],
+            "usage": {"prompt_tokens": 2, "total_tokens": 2},
+        })
+
+    with relay_client(tmp_path) as client:
+        _, secret, _ = provision(
+            client,
+            provider="aliyun_bailian",
+            alias="qwen3.7-max",
+            upstream_model="must-not-be-used",
+            config={"workspaceId": "workspace-a", "region": "cn-beijing"},
+        )
+        relay = client.app.state.provider_relay
+        second = relay.create_channel(
+            project_name="relay_project", name="aliyun-embedding", provider="aliyun_bailian",
+            config={"workspaceId": "workspace-a", "region": "cn-beijing"},
+            secret="secret-aliyun_bailian-abcdefgh", actor_id="owner",
+        )
+        embedding_model = next(item for item in relay.project_models("relay_project") if item["model"] == "text-embedding-v4")
+        relay.set_model_channel_group(
+            "relay_project", "text-embedding-v4", [{"channelId": second["id"], "weight": 1}],
+            True, embedding_model["version"], "admin",
+        )
+        relay.transport = httpx.MockTransport(handler)
+        headers = {"Authorization": f"Bearer {secret}"}
+        response = client.post("/v1/responses", headers=headers, json={"model": "qwen3.7-max", "input": "你好"})
+        embedding = client.post("/v1/embeddings", headers=headers, json={"model": "text-embedding-v4", "input": "你好"})
+
+    assert response.status_code == embedding.status_code == 200
+    assert response.json()["model"] == "qwen3.7-max"
+    assert embedding.json()["model"] == "text-embedding-v4"
+    assert embedding.json()["data"][0]["embedding"] == [0.1, 0.2]
+    assert [request.url.path for request in requests] == [
+        "/compatible-mode/v1/responses", "/compatible-mode/v1/embeddings",
+    ]
+
+
+def test_aliyun_visual_capability_is_limited_to_verified_models_and_chat(tmp_path: Path) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        payload = json.loads(request.content)
+        assert request.url.path == "/compatible-mode/v1/chat/completions"
+        assert payload["model"] == "qwen3-vl-plus"
+        assert payload["messages"][0]["content"][1] == {
+            "type": "image_url", "image_url": {"url": "https://images.example.invalid/cat.jpg"},
+        }
+        return httpx.Response(200, json={
+            "id": "chatcmpl-ali-vision", "object": "chat.completion", "model": payload["model"],
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "猫"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3},
+        })
+
+    with relay_client(tmp_path) as client:
+        _, secret, channel = provision(
+            client, provider="aliyun_bailian", alias="qwen3-vl-plus", upstream_model="ignored",
+            config={"workspaceId": "workspace-a", "region": "cn-beijing"},
+        )
+        relay = client.app.state.provider_relay
+        max_model = next(item for item in relay.project_models("relay_project") if item["model"] == "qwen3.7-max")
+        relay.set_model_channel_group(
+            "relay_project", "qwen3.7-max", [{"channelId": channel["id"], "weight": 1}],
+            True, max_model["version"], "admin",
+        )
+        relay.transport = httpx.MockTransport(handler)
+        headers = {"Authorization": f"Bearer {secret}"}
+        vision = client.post("/v1/chat/completions", headers=headers, json={
+            "model": "qwen3-vl-plus",
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "这是什么"},
+                {"type": "image_url", "image_url": {"url": "https://images.example.invalid/cat.jpg"}},
+            ]}],
+        })
+        unsupported_responses = client.post("/v1/responses", headers=headers, json={
+            "model": "qwen3-vl-plus", "input": "hello",
+        })
+        unsupported_image = client.post("/v1/chat/completions", headers=headers, json={
+            "model": "qwen3.7-max",
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "这是什么"},
+                {"type": "image_url", "image_url": {"url": "https://images.example.invalid/cat.jpg"}},
+            ]}],
+        })
+
+    assert vision.status_code == 200
+    assert unsupported_responses.status_code == 422
+    assert unsupported_responses.json()["error"]["code"] == "model_operation_unsupported"
+    assert unsupported_image.status_code == 422
+    assert unsupported_image.json()["error"]["code"] == "model_image_input_unsupported"
+    assert len(requests) == 1
+
+
+def test_aliyun_model_group_rejects_retired_aliases_and_unavailable_region(tmp_path: Path) -> None:
+    with relay_client(tmp_path) as client:
+        create_project(client, "aliyun-region")
+        relay = client.app.state.provider_relay
+        aliyun = relay.create_channel(
+            project_name="aliyun-region", name="qwen-max-sg", provider="aliyun_bailian",
+            config={"workspaceId": "workspace-a", "region": "ap-southeast-1"},
+            secret="secret-aliyun_bailian-abcdefgh", actor_id="owner",
+        )
+        with pytest.raises(ApiError) as region_error:
+            relay.set_model_channel_group(
+                "aliyun-region", "qwen-max", [{"channelId": aliyun["id"], "weight": 1}], True, 0, "admin",
+            )
+        assert region_error.value.code == "provider_model_region_unavailable"
+
+        retired = relay.create_channel(
+            project_name="aliyun-region", name="ali-retired", provider="aliyun_bailian",
+            config={"workspaceId": "workspace-a", "region": "cn-beijing"},
+            secret="secret-aliyun_bailian-retired", actor_id="owner",
+        )
+        with pytest.raises(ApiError) as retired_error:
+            relay.set_model_channel_group(
+                "aliyun-region", "qwen-turbo", [{"channelId": retired["id"], "weight": 1}], True, 0, "admin",
+            )
+        assert retired_error.value.code == "model_provider_mismatch"
+        with pytest.raises(ApiError) as endpoint_error:
+            relay._validate_provider_config(
+                "aliyun_bailian", {"workspaceId": "workspace-a", "region": "cn-beijing", "baseUrl": "https://example.com"},
+            )
+        assert endpoint_error.value.code == "provider_config_field_forbidden"
 
 
 def test_response_only_model_rejects_chat_and_stream_before_upstream(tmp_path: Path) -> None:
@@ -1637,7 +2271,6 @@ def test_schema_migration_is_idempotent_and_catalog_has_no_default_bindings(tmp_
                 ("doubao-seed-1.8", "Doubao Seed 1.8", "volcengine_ark", "text", "openai_text", "retired", "{}"),
                 ("doubao-seed-1.6-vision", "Doubao Seed 1.6 Vision", "volcengine_ark", "text", "openai_text", "retired", "{}"),
                 ("doubao-seed-code", "Doubao Seed Code", "volcengine_ark", "text", "openai_text", "retired", "{}"),
-                ("glm-4.7", "GLM 4.7", "volcengine_ark", "text", "openai_text", "retired", "{}"),
                 ("qwen3-32b", "Qwen3 32B", "volcengine_ark", "text", "openai_text", "unavailable", "{}"),
                 ("qwen3-14b", "Qwen3 14B", "volcengine_ark", "text", "openai_text", "unavailable", "{}"),
                 ("qwen3-8b", "Qwen3 8B", "volcengine_ark", "text", "openai_text", "unavailable", "{}"),
@@ -1659,12 +2292,12 @@ def test_schema_migration_is_idempotent_and_catalog_has_no_default_bindings(tmp_
         ))
         removed_count = connection.execute(
             "SELECT COUNT(*) FROM model_catalog WHERE alias IN ("
-            "'doubao-seed-code','glm-4.7','qwen3-32b','qwen3-14b','qwen3-8b','qwen3-0.6b')"
+            "'doubao-seed-code','qwen3-32b','qwen3-14b','qwen3-8b','qwen3-0.6b')"
         ).fetchone()[0]
         bindings = connection.execute("SELECT COUNT(*) FROM project_model_bindings").fetchone()[0]
         permissions = connection.execute("SELECT COUNT(*) FROM api_key_model_permissions").fetchone()[0]
 
-    assert aliases == sorted([
+    expected_existing_aliases = [
         "deepseek-v4.1-flash", "deepseek-v4-pro", "glm-5.2",
         "gpt-image-2", "minimax-h3", "doubao-seedream-5.0-pro",
         "doubao-seedream-5.0-lite", "doubao-seedream-5.0", "doubao-seedream-4.5", "doubao-seedream-4.0",
@@ -1680,7 +2313,9 @@ def test_schema_migration_is_idempotent_and_catalog_has_no_default_bindings(tmp_
         "doubao-seedasr-2.0", "doubao-seed-audio-1.0",
         "vega-1.0-lite",
         "vega-image-1.0-lite", "vega-image-1.0-flash", "vega-image-1.0-pro",
-    ])
+    ]
+    assert aliases == sorted(set(expected_existing_aliases) | set(MAXMODEL_MANUFACTURERS))
+    assert len(set(aliases) & set(MAXMODEL_MANUFACTURERS)) == 113
     with app.state.database.connect() as connection:
         upstream_models = dict(
             connection.execute(
@@ -1694,7 +2329,7 @@ def test_schema_migration_is_idempotent_and_catalog_has_no_default_bindings(tmp_
                 "WHERE alias LIKE 'doubao-seedream-%' AND enabled=1"
             )
         }
-    assert upstream_models == {
+    expected_upstream_models = {
         "deepseek-v4.1-flash": "deepseek-v4-1-flash-261017",
         "deepseek-v4-pro": "deepseek-v4-pro-ga-260813",
         "glm-5.2": "glm-5-2-260617",
@@ -1739,10 +2374,15 @@ def test_schema_migration_is_idempotent_and_catalog_has_no_default_bindings(tmp_
         "vega-image-1.0-flash": "wand-vega-image-flash",
         "vega-image-1.0-pro": "wand-vega-image-pro",
     }
+    expected_upstream_models.update({
+        alias: alias for alias in MAXMODEL_MANUFACTURERS if alias not in expected_upstream_models
+    })
+    assert upstream_models == expected_upstream_models
     assert seedream_capabilities
     assert all(
-        capabilities["maxInputImageBytes"] == 10 * 1024 * 1024
-        for capabilities in seedream_capabilities.values()
+        capabilities.get("maxInputImageBytes") == 10 * 1024 * 1024
+        for alias, capabilities in seedream_capabilities.items()
+        if alias not in MAXMODEL_MANUFACTURERS
     )
     assert bindings == permissions == 0
     assert removed_count == 0

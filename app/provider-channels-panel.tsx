@@ -15,6 +15,8 @@ import {
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { AdminApiError, type AdminApi } from "./admin-api";
+import { manufacturerLabels } from "./model-manufacturer";
+import { getProviderIconPath } from "./model-icon-library";
 
 type Provider =
   | "vega"
@@ -29,7 +31,6 @@ type Provider =
   | "minimax";
 type ProjectOption = { name: string; displayName: string };
 type ChannelModel = { id: string; displayName: string; manufacturer?: string | null; provider: string; providers?: string[] };
-const manufacturerLabels: Record<string, string> = { bytedance: "字节跳动", deepseek: "DeepSeek", zhipu: "智谱", openai: "OpenAI", tencent: "腾讯", alibaba: "阿里巴巴", minimax: "MiniMax" };
 type Channel = {
   id: string;
   projectName: string;
@@ -37,6 +38,8 @@ type Channel = {
   provider: Provider;
   config: Record<string, string>;
   status: "active" | "disabled";
+  legacyRetired?: boolean;
+  legacyRetiredAt?: string | null;
   secretHint?: string | null;
   lastTestStatus?: "success" | "failed" | "manual" | null;
   lastTestLatencyMs?: number | null;
@@ -72,6 +75,13 @@ const emptyForm = {
   currentPassword: "",
   totpCode: "",
 };
+
+function ManufacturerIcon({ manufacturer }: { manufacturer: string }) {
+  const icon = getProviderIconPath(manufacturer);
+  if (!icon) return null;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={icon} width={16} height={16} alt="" aria-hidden="true" />;
+}
 
 function channelConfig(form: typeof emptyForm) {
   if (form.provider === "vega") return {};
@@ -412,8 +422,8 @@ export default function ProviderChannelsPanel({
                   {providerLabels[channel.provider]} · {channel.projectName}
                 </small>
               </div>
-              <i className={channel.status}>
-                {channel.status === "active" ? "启用" : "禁用"}
+              <i className={channel.legacyRetired ? "disabled" : channel.status}>
+                {channel.legacyRetired ? "仅历史" : channel.status === "active" ? "启用" : "禁用"}
               </i>
             </header>
             <dl>
@@ -452,7 +462,7 @@ export default function ProviderChannelsPanel({
               <button
                 className="secondary"
                 onClick={() => void testChannel(channel)}
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || Boolean(channel.legacyRetired)}
               >
                 {busy === `test-${channel.id}` ? (
                   <LoaderCircle size={13} className="spin" />
@@ -464,7 +474,7 @@ export default function ProviderChannelsPanel({
               <button
                 className="secondary"
                 onClick={() => { setModalError(null); setRotateTarget(channel); }}
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || Boolean(channel.legacyRetired)}
               >
                 <RotateCcw size={13} />
                 轮换
@@ -472,7 +482,7 @@ export default function ProviderChannelsPanel({
               <button
                 className="secondary"
                 onClick={() => { setModalError(null); setConfirmTarget({ channel, kind: "status" }); }}
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || Boolean(channel.legacyRetired)}
               >
                 {channel.status === "active" ? "禁用" : "启用"}
               </button>
@@ -494,7 +504,7 @@ export default function ProviderChannelsPanel({
         )}
       </div>}
 
-      {catalogChannel && <div className="modalBackdrop"><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-supported-title"><header><h2 id="channel-supported-title">{catalogChannel.name} · 支持的模型</h2><button type="button" aria-label="关闭" onClick={() => setCatalogChannel(null)}>×</button></header><div className="channelGroupBody"><p className="muted">目录按模型厂商展示；具体账号能否访问仍取决于上游授权。</p>{catalog.filter((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)).map((model) => <div className="channelSupportedRow" key={model.id}><b>{model.id}</b><span>{manufacturerLabels[model.manufacturer || ""] || "未分类"}</span></div>)}{!catalog.some((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)) && <p className="emptyRow">暂无已验证支持的目录模型。</p>}</div></section></div>}
+      {catalogChannel && <div className="modalBackdrop"><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-supported-title"><header><h2 id="channel-supported-title">{catalogChannel.name} · 支持的模型</h2><button type="button" aria-label="关闭" onClick={() => setCatalogChannel(null)}>×</button></header><div className="channelGroupBody"><p className="muted">目录按模型厂商展示；具体账号能否访问仍取决于上游授权。</p>{catalog.filter((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)).map((model) => { const manufacturer = model.manufacturer || "unknown"; return <div className="channelSupportedRow" key={model.id}><ManufacturerIcon manufacturer={manufacturer} /><b>{model.id}</b><span>{manufacturerLabels[manufacturer] || manufacturerLabels.unknown}</span></div>; })}{!catalog.some((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)) && <p className="emptyRow">暂无已验证支持的目录模型。</p>}</div></section></div>}
 
       {showCreate && (
         <div className="modalBackdrop">
@@ -535,7 +545,7 @@ export default function ProviderChannelsPanel({
                     })
                   }
                 >
-                  {Object.entries(providerLabels).filter(([value]) => value !== "maxmodel").map(([value, label]) => (
+                  {Object.entries(providerLabels).map(([value, label]) => (
                     <option key={value} value={value}>
                       {label}
                     </option>

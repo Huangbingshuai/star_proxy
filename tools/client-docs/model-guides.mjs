@@ -81,32 +81,47 @@ function textGuide(model) {
     ]),
     '### 返回结果', '按 Responses 的 ' + inline('output') + ' 消息读取 ' + inline('output_text') + ' 内容，不使用 Chat 的 choices 结构。成功响应中的 usage 由平台本地规则生成，不直接透传供应商 usage。',
   ].join('\n\n');
-  const parts = [
-    '### 接口', inline('POST /v1/chat/completions') + ' · ' + inline('POST /v1/responses'),
-    '### 请求示例', curl('/v1/chat/completions', { model: id, messages: [{ role: 'user', content: '用一句话介绍你自己' }], stream: false }),
-    '### 请求参数', table([modelField(id),
-      [inline('messages'), 'Chat 必填', '消息数组，包含 role 和 content'],
-      [inline('input'), 'Responses 必填', '文本或结构化输入；不要同时套用 Chat 消息体'],
-      [inline('stream'), '否', '布尔值；true 为 SSE，false 为同步 JSON'],
-      [inline('stream_options'), '否', 'Chat 流式用量可使用 ' + inline('{"include_usage":true}')],
-      [inline('max_completion_tokens') + ' / ' + inline('max_tokens'), '否', 'Chat 输出上限，具体支持情况由模型决定'],
-      [inline('max_output_tokens'), '否', 'Responses 输出上限，具体支持情况由模型决定'],
-      [inline('temperature') + ' / ' + inline('top_p'), '否', '采样参数，模型支持范围以实际能力为准'],
-    ]),
-    '顶层可接收字段完整列表见[文本通用参数](text.md#chat-completions)。未列入白名单的字段返回 422。',
-    '### 流式调用', curl('/v1/chat/completions', { model: id, messages: [{ role: 'user', content: '用一句话描述春天' }], stream: true, stream_options: { include_usage: true } }, { stream: true }),
-    '逐段消费 ' + inline('choices[].delta') + '。不能等待整个响应完成后才解析，也不能将中断当作完整成功。',
-    '### Responses 调用', curl('/v1/responses', { model: id, input: '列出三条产品发布检查项', stream: false }),
-  ];
-  if (caps.imageInput) parts.push('### 图片理解', curl('/v1/chat/completions', { model: id, messages: [{ role: 'user', content: [
+  const hasChat = caps.chat === true;
+  const hasResponses = caps.responses === true;
+  const endpoints = [hasChat && inline('POST /v1/chat/completions'), hasResponses && inline('POST /v1/responses')].filter(Boolean);
+  const parts = ['### 接口', endpoints.join(' · ')];
+  if (hasChat) parts.push('### Chat 示例', curl('/v1/chat/completions', { model: id, messages: [{ role: 'user', content: '用一句话介绍你自己' }], stream: false }));
+  if (hasResponses) parts.push('### Responses 示例', curl('/v1/responses', { model: id, input: '列出三条产品发布检查项', stream: false }));
+  parts.push('### 请求参数', table([modelField(id),
+    ...(hasChat ? [[inline('messages'), '是', '消息数组，包含 role 和 content']] : []),
+    ...(hasResponses ? [[inline('input'), '是', '文本或结构化输入；不要同时套用 Chat 消息体']] : []),
+    [inline('stream'), '否', caps.stream ? '布尔值；true 为 SSE，false 为同步 JSON' : '仅支持 false'],
+    ...(hasChat ? [[inline('stream_options'), '否', 'Chat 流式用量可使用 ' + inline('{"include_usage":true}')]] : []),
+    ...(hasChat ? [[inline('max_completion_tokens') + ' / ' + inline('max_tokens'), '否', 'Chat 输出上限，具体支持情况由模型决定']] : []),
+    ...(hasResponses ? [[inline('max_output_tokens'), '否', 'Responses 输出上限，具体支持情况由模型决定']] : []),
+    [inline('temperature') + ' / ' + inline('top_p'), '否', '采样参数，模型支持范围以实际能力为准'],
+  ]));
+  parts.push('顶层可接收字段完整列表见[文本通用参数](text.md#chat-completions)。未列入白名单的字段返回 422。');
+  if (caps.stream) {
+    const endpoint = hasChat ? '/v1/chat/completions' : '/v1/responses';
+    const body = hasChat
+      ? { model: id, messages: [{ role: 'user', content: '用一句话描述春天' }], stream: true, stream_options: { include_usage: true } }
+      : { model: id, input: '用一句话描述春天', stream: true };
+    parts.push('### 流式调用', curl(endpoint, body, { stream: true }),
+      hasChat ? '逐段消费 ' + inline('choices[].delta') + '。不能等待整个响应完成后才解析，也不能将中断当作完整成功。'
+        : '按 Responses SSE 事件逐段读取；不能等待整个响应完成后才解析，也不能将中断当作完整成功。');
+  }
+  if (caps.imageInput && hasChat) parts.push('### 图片理解', curl('/v1/chat/completions', { model: id, messages: [{ role: 'user', content: [
     { type: 'text', text: '描述图片中的商品' },
     { type: 'image_url', image_url: { url: 'https://customer.example.com/product.jpg' } },
   ] }], stream: false }));
+  else if (caps.imageInput && hasResponses) parts.push('### 图片理解', curl('/v1/responses', { model: id, input: [{ role: 'user', content: [
+    { type: 'input_text', text: '描述图片中的商品' },
+    { type: 'input_image', image_url: 'https://customer.example.com/product.jpg' },
+  ] }], stream: false }));
   else parts.push('### 输入限制', '该模型当前不接受图片输入；需要识图时选择 /v1/models 中 imageInput=true 的模型。');
-  parts.push('### 返回结果', json({ id: 'chatcmpl_example', object: 'chat.completion', model: id, choices: [
+  parts.push('### 返回结果', hasChat ? json({ id: 'chatcmpl_example', object: 'chat.completion', model: id, choices: [
     { index: 0, message: { role: 'assistant', content: '你好。' }, finish_reason: 'stop' },
-  ], usage: { prompt_tokens: 8, completion_tokens: 3, total_tokens: 11 } }),
-  '以上内容与用量为结构示例，不是价格或实际计费承诺。Responses 从 output 中读取文本；字段区别见[读取结果](text.md#读取结果)。');
+  ], usage: { prompt_tokens: 8, completion_tokens: 3, total_tokens: 11 } }) : json({
+    id: 'resp_example', object: 'response', model: id,
+    output: [{ type: 'message', content: [{ type: 'output_text', text: '你好。' }] }],
+    usage: { input_tokens: 8, output_tokens: 3, total_tokens: 11 },
+  }), '以上内容与用量为结构示例，不是价格或实际计费承诺。Responses 从 output 中读取文本；字段区别见[读取结果](text.md#读取结果)。');
   return parts.join('\n\n');
 }
 
@@ -209,6 +224,17 @@ function vegaGuide({ id }) {
 function videoGuide(model) {
   const { id, capabilities: caps } = model;
   if (id.startsWith('vega-')) return vegaGuide(model);
+  if (model.provider === 'maxmodel') return [
+    '### 接口', inline('POST /api/v3/contents/generations/tasks') + '\n\n' + inline('GET /api/v3/contents/generations/tasks/{taskId}'),
+    'MaxModel 视频目录当前仅接入文生视频；创建请求只接受文本提示词，不支持上游取消。',
+    '### 创建示例', curl('/api/v3/contents/generations/tasks', { model: id, content: [{ type: 'text', text: '晨光下的海面，镜头缓慢推进' }] }, { idempotency: true }),
+    '### 请求参数', table([modelField(id), [inline('prompt'), '是', '视频生成的文本提示词']]),
+    '### 查询任务', fence('bash', 'curl "$BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \\\n  -H "Authorization: Bearer $API_KEY"'),
+    '使用创建任务的同一枚业务 Key 轮询；任务状态和视频 URL 按 MaxModel 返回字段归一化。供应商没有返回的 usage 保持未知。',
+    '### 成功结果', json({ id: 'vid_example', model: id, status: 'succeeded',
+      content: { video_url: 'https://media.example.com/generated/video.mp4' } }),
+    '### 取消限制', 'MaxModel 文档未定义视频取消接口；平台不会尝试未确认的上游路径。',
+  ].join('\n\n');
   const seedance = id.includes('seedance');
   const overseas = id.startsWith('dreamina');
   const cancellable = caps.cancelSupported !== false && seedance;
@@ -262,12 +288,55 @@ function videoGuide(model) {
   return parts.join('\n\n');
 }
 
+function embeddingGuide(model) {
+  const id = model.id;
+  return [
+    '### 接口', inline('POST /v1/embeddings'),
+    '### 请求示例', curl('/v1/embeddings', { model: id, input: '星辰平台模型目录' }),
+    '### 请求参数', table([modelField(id), [inline('input'), '是', '待向量化的文本字符串或文本数组'],
+      [inline('encoding_format'), '否', 'float 或 base64；默认 float'],
+      [inline('dimensions'), '否', '仅当当前渠道模型支持时设置向量维度'],
+    ]),
+    '### 返回结果', json({ object: 'list', model: id, data: [{ object: 'embedding', index: 0, embedding: [0.01, -0.02] }],
+      usage: { prompt_tokens: 4, total_tokens: 4 } }),
+    '成功用量由平台按固定规则计算；未知供应商用量保持未知，不代表零用量或免费。',
+  ].join('\n\n');
+}
+
+function maxmodelAudioGuide(model) {
+  const id = model.id;
+  if (model.capabilities.speech) return [
+    '### 接口', inline('POST /v1/audio/speech'),
+    '### 请求示例', curl('/v1/audio/speech', { model: id, input: '你好，欢迎使用星辰平台。', voice: 'alloy', response_format: 'mp3' }),
+    '### 请求参数', table([modelField(id), [inline('input'), '是', '待合成文本'], [inline('voice'), '是', '供应商支持的音色 ID'],
+      [inline('response_format'), '否', '音频格式，默认 mp3'], [inline('speed'), '否', '语速参数，按当前模型能力设置']]),
+    '成功时响应为音频二进制。供应商没有返回的音频用量保持未知；平台不会估算为零。',
+  ].join('\n\n');
+  if (model.capabilities.transcriptions) return [
+    '### 接口与请求参数', inline('POST /v1/audio/transcriptions'),
+    '请求参数：模型 ID 与可访问的 HTTPS 音频 URL。',
+    '后端会安全下载 HTTPS 音频 URL，再以标准 multipart 文件上传 MaxModel。',
+    '### 请求示例', curl('/v1/audio/transcriptions', { model: id, url: 'https://customer.example.com/audio.mp3' }, { idempotency: true }),
+    '### 查询任务', fence('bash', 'curl "$BASE_URL/v1/audio/transcriptions/$TASK_ID" \\\n  -H "Authorization: Bearer $API_KEY"'),
+    '### 查询结果', '使用同一业务 Key 查询创建的任务；只在终态成功后读取识别文本。任务幂等键与请求体保持不变。',
+    '### 响应结果', '成功查询返回归一化的识别文本；供应商没有返回的 usage 保持未知。',
+  ].join('\n\n');
+  return [
+    '### 接口', inline('POST /v1/audio/generations'),
+    '### 请求示例', curl('/v1/audio/generations', { model: id, prompt: '轻柔的雨声与远处的雷声' }, { idempotency: true }),
+    '### 请求参数', table([modelField(id), [inline('prompt'), '是', '音频生成描述'], [inline('duration'), '否', '按模型能力支持的时长设置'],
+      [inline('format'), '否', '供应商支持的输出格式']]),
+    '成功用量只记录平台能够确认的真实媒体时长；未知 usage 保持未知。',
+  ].join('\n\n');
+}
+
 export function modelGuide(model, refs) {
   let body;
   if (model.modality === 'text') body = textGuide(model);
   else if (model.modality === 'image') body = imageGuide(model);
   else if (model.modality === 'video') body = videoGuide(model);
-  else if (model.modality === 'embedding') body = refs.embeddings.replace(/^# .+\n/, '').replace(/^\[文档首页\].+\n/m, '').replace(/^## /gm, '### ').replace('### 请求字段', '### 请求参数');
+  else if (model.modality === 'embedding') body = embeddingGuide(model);
+  else if (model.provider === 'maxmodel') body = maxmodelAudioGuide(model);
   else {
     const heading = model.capabilities.speech ? '## 语音合成' : model.capabilities.transcriptions ? '## 创建录音识别任务' : '## 音频生成';
     body = '### 接口与参数\n\n' + section(refs.audio, heading);
