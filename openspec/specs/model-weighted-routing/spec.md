@@ -6,17 +6,6 @@
 
 ## Requirements
 
-### Requirement: 退役 MaxModel 渠道
-系统 MUST 禁止创建、启用、绑定或向 MaxModel 发送新推理请求，并移除管理界面的该渠道选项；系统 SHALL 保留历史渠道、任务、用量和账单关联。
-
-#### Scenario: 旧渠道与历史记录
-- **WHEN** 旧数据库包含 MaxModel 渠道及其历史任务、用量或账单
-- **THEN** 系统保留历史记录和归属，不向该渠道发送新请求或自动转移凭证
-
-#### Scenario: 创建新渠道
-- **WHEN** 客户端尝试创建、启用或绑定 MaxModel 渠道
-- **THEN** 系统明确拒绝且不创建或修改渠道配置
-
 ### Requirement: 将受支持的 Vega 模型迁移到 TokenHub
 系统 MUST 使用腾讯云 TokenHub 官方 API Key 接口处理 Vega 视频 Lite 与 Vega 图片 Lite、Flash、Pro 新请求。系统 MUST 移除云点播 TC3 请求适配、VOD 素材/活体运行操作和旧供应商查询；切换前已完成的任务可读取本地缓存，未完成旧任务及旧资源路径 MUST 返回 HTTP 410 `legacy_vod_retired`，且 MUST NOT 联系云点播或转投 TokenHub。系统 MUST 禁止其余四款 Vega 视频模型及三款 Vega-VL 模型的新请求，同时保留历史任务、资源、凭证版本记录、用量、冻结账单及客户销售价。
 
