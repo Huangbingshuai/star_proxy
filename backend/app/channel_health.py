@@ -18,6 +18,8 @@ class FailureClassification:
 
 
 def classify_failure(error: ApiError) -> FailureClassification:
+    if error.code == "provider_channel_capacity_limited":
+        return FailureClassification(None)
     if error.code in {"provider_unreachable", "provider_connect_timeout", "provider_response_timeout", "provider_tls_error"}:
         phase = error.details.get("phase")
         if phase == "pool":

@@ -15,6 +15,7 @@ import ssl
 import tempfile
 import time
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -55,6 +56,7 @@ from .platform_responses import (
 )
 from .security import ApiPrincipal
 from .token_usage import token_count, token_summary
+from .provider_capacity import ChannelCapacityCoordinator, ChannelCapacityLease, validate_capacity_limit
 from . import vega
 from . import vega_image
 from . import seedance_draft
@@ -557,6 +559,9 @@ class ModelRoute:
     channel_config: dict[str, Any]
     credential_id: str
     secret: str
+    max_qps: int | None = None
+    max_concurrency: int | None = None
+    capacity_lease: ChannelCapacityLease | None = None
 
 
 class ProviderRelay:
@@ -590,11 +595,59 @@ class ProviderRelay:
         self.model_rate = ModelRateService(database)
         self.channel_health = ChannelHealth(database, threshold=settings.model_channel_failure_threshold,
                                             cooldown_seconds=settings.model_channel_cooldown_seconds)
+        self.channel_capacity = ChannelCapacityCoordinator()
         self.vault = CredentialVault(settings, database.path)
         self.media_resources = PlatformMediaResources(database, self.vault)
         self.transport: httpx.AsyncBaseTransport | None = None
         self._image_jobs: set[asyncio.Task] = set()
         self.dynamic_weights = DynamicWeights(database)
+
+    def _release_capacity_reservation(self, route: ModelRoute) -> None:
+        lease = route.capacity_lease
+        if lease is None:
+            return
+        lease.release()
+        if route.capacity_lease is lease:
+            object.__setattr__(route, "capacity_lease", None)
+
+    def _begin_capacity_dispatch(self, route: ModelRoute) -> ChannelCapacityLease:
+        lease = route.capacity_lease
+        if lease is not None and (lease.released or lease.expired):
+            self._release_capacity_reservation(route)
+            lease = None
+        if lease is None:
+            lease = self.channel_capacity.reserve_specific(
+                route.channel_id,
+                max_qps=validate_capacity_limit(route.max_qps, "最大 QPS"),
+                max_concurrency=validate_capacity_limit(route.max_concurrency, "最大并发数"),
+            )
+            object.__setattr__(route, "capacity_lease", lease)
+        try:
+            lease.mark_started()
+        except RuntimeError:
+            # A concurrent reservation may have pruned an expired provisional lease
+            # between the fast expiry check and this lock acquisition.
+            if not lease.released:
+                raise
+            self._release_capacity_reservation(route)
+            lease = self.channel_capacity.reserve_specific(
+                route.channel_id,
+                max_qps=validate_capacity_limit(route.max_qps, "最大 QPS"),
+                max_concurrency=validate_capacity_limit(route.max_concurrency, "最大并发数"),
+            )
+            object.__setattr__(route, "capacity_lease", lease)
+            lease.mark_started()
+        return lease
+
+    @asynccontextmanager
+    async def _capacity_dispatch(self, route: ModelRoute):
+        lease = self._begin_capacity_dispatch(route)
+        try:
+            yield
+        finally:
+            lease.release()
+            if route.capacity_lease is lease:
+                object.__setattr__(route, "capacity_lease", None)
 
     @staticmethod
     def _platform_meter_operation(operation: str, *, multimodal: bool = False) -> str:
@@ -765,6 +818,8 @@ class ProviderRelay:
             "provider": result["provider"],
             "config": _loaded(result.get("config_json"), {}),
             "status": result["status"],
+            "maxQps": result.get("max_qps"),
+            "maxConcurrency": result.get("max_concurrency"),
             "secretHint": result.get("secret_hint"),
             "credentialId": result.get("credential_id"),
             "lastTestStatus": result.get("last_test_status"),
@@ -815,8 +870,12 @@ class ProviderRelay:
         config: dict[str, Any],
         secret: str,
         actor_id: str,
+        max_qps: int | None = None,
+        max_concurrency: int | None = None,
     ) -> dict[str, Any]:
         self.require_enabled()
+        max_qps = validate_capacity_limit(max_qps, "最大 QPS")
+        max_concurrency = validate_capacity_limit(max_concurrency, "最大并发数")
         canonical_project = self.database.resolve_project_name(project_name)
         if canonical_project is None:
             raise ApiError("项目不存在", 404, "project_not_found")
@@ -837,8 +896,10 @@ class ProviderRelay:
             try:
                 connection.execute(
                     "INSERT INTO provider_channels "
-                    "(id,project_name,name,provider,config_json,created_by) VALUES (?,?,?,?,?,?)",
-                    (channel_id, canonical_project, normalized_name, provider, _json(normalized_config), actor_id),
+                    "(id,project_name,name,provider,config_json,created_by,max_qps,max_concurrency) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (channel_id, canonical_project, normalized_name, provider, _json(normalized_config), actor_id,
+                     max_qps, max_concurrency),
                 )
                 connection.execute(
                     "INSERT INTO provider_credentials "
@@ -849,6 +910,26 @@ class ProviderRelay:
                 if "UNIQUE constraint" in str(error):
                     raise ApiError("项目中已存在同名渠道", 409, "provider_channel_exists") from error
                 raise
+        return self.get_channel(channel_id) or {}
+
+    def update_channel_capacity(self, channel_id: str, updates: dict[str, int | None]) -> dict[str, Any]:
+        allowed_columns = {"max_qps": "最大 QPS", "max_concurrency": "最大并发数"}
+        if not updates or any(key not in allowed_columns for key in updates):
+            raise ApiError("至少需要提交一个渠道容量字段", 422, "provider_channel_capacity_update_invalid")
+        normalized = {
+            key: validate_capacity_limit(value, allowed_columns[key])
+            for key, value in updates.items()
+        }
+        assignments = ",".join(f"{column}=?" for column in normalized)
+        values = (*normalized.values(), channel_id)
+        with self.database.connect() as connection:
+            cursor = connection.execute(
+                f"UPDATE provider_channels SET {assignments},updated_at=CURRENT_TIMESTAMP "
+                "WHERE id=? AND deleted_at IS NULL",
+                values,
+            )
+            if cursor.rowcount != 1:
+                raise ApiError("供应商渠道不存在", 404, "provider_channel_not_found")
         return self.get_channel(channel_id) or {}
 
     def rotate_channel_secret(self, channel_id: str, secret: str, actor_id: str) -> dict[str, Any]:
@@ -1187,7 +1268,8 @@ class ProviderRelay:
                 """
                   SELECT m.alias,m.display_name,m.provider AS model_provider,m.modality,m.protocol,m.capabilities_json,
                        m.upstream_model,g.weight,b.routing_mode,c.provider,c.id AS channel_id,c.name AS channel_name,c.config_json,
-                         pc.id AS credential_id,pc.secret_ciphertext,h.state AS health_state,
+                         pc.id AS credential_id,pc.secret_ciphertext,c.max_qps,c.max_concurrency,
+                         h.state AS health_state,
                          h.cooldown_until,h.probe_expires_at,
                          (SELECT COUNT(*) FROM project_model_channels members
                           WHERE members.project_name=b.project_name AND members.model_alias=b.model_alias) AS group_size
@@ -1211,7 +1293,7 @@ class ProviderRelay:
                 )
         if not rows:
             raise ApiError("当前项目未启用该模型或没有可用渠道", 403, "model_not_allowed")
-        candidates: list[tuple[int, ModelRoute]] = []
+        candidates: list[tuple[float, ModelRoute]] = []
         unsupported = False
         unavailable = False
         compatibility_errors: list[ApiError] = []
@@ -1230,6 +1312,7 @@ class ProviderRelay:
                     upstream_model=upstream_model, channel_id=row["channel_id"],
                     channel_name=row["channel_name"], channel_config=config,
                     credential_id=row["credential_id"], secret=secret,
+                    max_qps=row["max_qps"], max_concurrency=row["max_concurrency"],
                 )
             except ApiError as error:
                 if error.code == "provider_model_region_unavailable":
@@ -1287,15 +1370,7 @@ class ProviderRelay:
             if mode in valid_profiles.get(profile_operation, set()):
                 snapshot = self._dynamic_weights(principal.project_name, alias, profile_operation, mode)
                 candidates = [(weight * snapshot["channels"].get(route.channel_id, {}).get("factor", 1.0), route) for weight, route in candidates]
-        total_weight = sum(weight for weight, _ in candidates)
-        target = self.routing_random() * total_weight
-        if not 0 <= target < total_weight:
-            raise ApiError("渠道选路随机源返回了无效值", 500, "routing_random_invalid")
-        for weight, route in candidates:
-            if target < weight:
-                return route
-            target -= weight
-        return candidates[-1][1]
+        return self.channel_capacity.reserve_weighted(candidates, self.routing_random)
 
     def available_models(self, principal: ApiPrincipal) -> list[dict[str, Any]]:
         self.require_enabled()
@@ -1572,19 +1647,20 @@ class ProviderRelay:
                 transport=self.transport,
             ) as client:
                 submitted = method == "POST"
-                response = await client.request(
-                    method,
-                    f"{self._base_url(route)}{self._provider_path(route, path)}",
-                    headers={
-                        **self._headers(route),
-                        **({"x-dashscope-async": "enable"} if (
-                            route.provider == "aliyun_bailian" and method == "POST"
-                            and path == "/services/aigc/video-generation/video-synthesis"
-                        ) else {}),
-                        **(extra_headers or {}),
-                    },
-                    json=payload,
-                )
+                async with self._capacity_dispatch(route):
+                    response = await client.request(
+                        method,
+                        f"{self._base_url(route)}{self._provider_path(route, path)}",
+                        headers={
+                            **self._headers(route),
+                            **({"x-dashscope-async": "enable"} if (
+                                route.provider == "aliyun_bailian" and method == "POST"
+                                and path == "/services/aigc/video-generation/video-synthesis"
+                            ) else {}),
+                            **(extra_headers or {}),
+                        },
+                        json=payload,
+                    )
         except httpx.RequestError as error:
             raise self._transport_error(error, submitted=method == "POST") from error
         except ssl.SSLError as error:
@@ -1644,8 +1720,9 @@ class ProviderRelay:
             async with httpx.AsyncClient(timeout=self._model_timeout(generation=method == "POST", connect_budget=connect_budget),
                                          transport=self.transport) as client:
                 submitted = method == "POST"
-                response = await client.request(method, url, headers=headers,
-                                                json=payload if method != "GET" else None)
+                async with self._capacity_dispatch(route):
+                    response = await client.request(method, url, headers=headers,
+                                                    json=payload if method != "GET" else None)
         except httpx.RequestError as error:
             raise self._transport_error(error, submitted=method == "POST") from error
         except ssl.SSLError as error:
@@ -1710,6 +1787,8 @@ class ProviderRelay:
             channel_config=_loaded(row["config_json"], {}),
             credential_id=row["credential_id"],
             secret=self.vault.decrypt(row["secret_ciphertext"]),
+            max_qps=row["max_qps"],
+            max_concurrency=row["max_concurrency"],
         )
         if route.provider in {"volcengine_speech", "byteplus_modelark", "modeltop", "vega"}:
             provider_name = {
@@ -1937,9 +2016,11 @@ class ProviderRelay:
     ) -> Any:
         started = time.monotonic()
         status = "unknown"
+        failure: BaseException | None = None
         try:
             result = await call()
         except BaseException as error:
+            failure = error
             status = self._channel_request_status(error)
             raise
         else:
@@ -1947,19 +2028,22 @@ class ProviderRelay:
             return result
         finally:
             elapsed = round((time.monotonic() - started) * 1000)
-            metric_id = self._record_channel_request(
-                principal=principal,
-                route=route,
-                operation=operation,
-                status=status,
-                duration_ms=elapsed,
-                response_mode=response_mode,
-                score_duration_ms=elapsed if score_duration else None,
-                score_status="unknown" if not score_duration and status == "succeeded" else None,
-                score_operation=score_operation,
-            )
-            if metric_reference is not None:
-                metric_reference.update(id=metric_id, started=started)
+            capacity_rejected = isinstance(failure, ApiError) and failure.code == "provider_channel_capacity_limited"
+            if not capacity_rejected:
+                metric_id = self._record_channel_request(
+                    principal=principal,
+                    route=route,
+                    operation=operation,
+                    status=status,
+                    duration_ms=elapsed,
+                    response_mode=response_mode,
+                    score_duration_ms=elapsed if score_duration else None,
+                    score_status="unknown" if not score_duration and status == "succeeded" else None,
+                    score_operation=score_operation,
+                )
+                if metric_reference is not None:
+                    metric_reference.update(id=metric_id, started=started)
+            self._release_capacity_reservation(route)
 
     def channel_request_stats(
         self,
@@ -2060,13 +2144,14 @@ class ProviderRelay:
                 timeout=self._model_timeout(generation=True, connect_budget=connect_budget),
                 transport=self.transport,
             ) as client:
-                response = await client.post(
-                    f"{self._base_url(route)}{self._provider_path(route, path)}",
-                    headers=headers,
-                    json=json_payload,
-                    data=form_data,
-                    files=files,
-                )
+                async with self._capacity_dispatch(route):
+                    response = await client.post(
+                        f"{self._base_url(route)}{self._provider_path(route, path)}",
+                        headers=headers,
+                        json=json_payload,
+                        data=form_data,
+                        files=files,
+                    )
         except httpx.RequestError as error:
             raise self._transport_error(error, submitted=True) from error
         except ssl.SSLError as error:
@@ -2162,16 +2247,17 @@ class ProviderRelay:
                 timeout=self._model_timeout(generation=not path.endswith("/query"), connect_budget=connect_budget),
                 transport=self.transport,
             ) as client:
-                response = await client.post(
-                    f"{self._base_url(route)}{self._provider_path(route, path)}",
-                    headers=self._speech_headers(
-                        route,
-                        resource_id=resource_id,
-                        request_id=request_id,
-                        require_usage=require_usage,
-                    ),
-                    json=payload,
-                )
+                async with self._capacity_dispatch(route):
+                    response = await client.post(
+                        f"{self._base_url(route)}{self._provider_path(route, path)}",
+                        headers=self._speech_headers(
+                            route,
+                            resource_id=resource_id,
+                            request_id=request_id,
+                            require_usage=require_usage,
+                        ),
+                        json=payload,
+                    )
         except httpx.RequestError as error:
             raise self._transport_error(error, submitted=True) from error
         status_code = response.headers.get("x-api-status-code")
@@ -2418,12 +2504,13 @@ class ProviderRelay:
                     timeout=self._model_timeout(generation=True, connect_budget=connect_budget),
                     transport=self.transport,
                 ) as client:
-                    response = await client.post(
-                        f"{self._base_url(candidate)}/api/v3/tts/unidirectional/sse",
-                        headers=self._speech_headers(candidate, resource_id=candidate.upstream_model,
-                                                     request_id=upstream_request_id, require_usage=True),
-                        json=body,
-                    )
+                    async with self._capacity_dispatch(candidate):
+                        response = await client.post(
+                            f"{self._base_url(candidate)}/api/v3/tts/unidirectional/sse",
+                            headers=self._speech_headers(candidate, resource_id=candidate.upstream_model,
+                                                         request_id=upstream_request_id, require_usage=True),
+                            json=body,
+                        )
             except httpx.RequestError as error:
                 raise self._transport_error(error, submitted=True) from error
             if response.status_code >= 400:
@@ -2834,6 +2921,8 @@ class ProviderRelay:
         request_id = request_id or f"req_{uuid.uuid4().hex}"
         meter_policy_started_at = _now_epoch()
         if {"thinking_enabled", "reasoning_split"} & set(payload):
+            if route is not None:
+                self._release_capacity_reservation(route)
             raise ApiError("该模型不支持Vega-VL推理参数", 422, "text_parameter_unsupported")
         path = "/chat/completions" if operation == "chat" else "/responses"
         attempted: set[str] = set()
@@ -2854,11 +2943,17 @@ class ProviderRelay:
                 raise
             route = None
             attempted.add(candidate.channel_id)
-            self.validate_deepseek_text_payload(candidate, operation, payload)
+            try:
+                self.validate_deepseek_text_payload(candidate, operation, payload)
+            except BaseException:
+                self._release_capacity_reservation(candidate)
+                raise
             if _contains_image_input(payload) and not candidate.capabilities.get("imageInput"):
+                self._release_capacity_reservation(candidate)
                 raise ApiError("该模型不支持图片理解", 422, "model_image_input_unsupported")
             ticket = self.channel_health.acquire(principal.project_name, alias, candidate.channel_id)
             if ticket is None:
+                self._release_capacity_reservation(candidate)
                 continue
             upstream_payload = dict(payload)
             upstream_payload["model"] = candidate.upstream_model
@@ -2942,6 +3037,7 @@ class ProviderRelay:
             attempted.add(candidate.channel_id)
             ticket = self.channel_health.acquire(principal.project_name, alias, candidate.channel_id)
             if ticket is None:
+                self._release_capacity_reservation(candidate)
                 continue
             emitted = False
             stream_result: dict[str, bool] = {}
@@ -2980,11 +3076,15 @@ class ProviderRelay:
         request_id: str | None = None,
     ) -> AsyncIterator[bytes]:
         route = route or self.validate_text_operation(principal, alias, operation, stream=True, payload=payload)
-        self.validate_deepseek_text_payload(route, operation, payload)
-        if {"thinking_enabled", "reasoning_split"} & set(payload):
-            raise ApiError("该模型不支持Vega-VL推理参数", 422, "text_parameter_unsupported")
-        if _contains_image_input(payload) and not route.capabilities.get("imageInput"):
-            raise ApiError("该模型不支持图片理解", 422, "model_image_input_unsupported")
+        try:
+            self.validate_deepseek_text_payload(route, operation, payload)
+            if {"thinking_enabled", "reasoning_split"} & set(payload):
+                raise ApiError("该模型不支持Vega-VL推理参数", 422, "text_parameter_unsupported")
+            if _contains_image_input(payload) and not route.capabilities.get("imageInput"):
+                raise ApiError("该模型不支持图片理解", 422, "model_image_input_unsupported")
+        except BaseException:
+            self._release_capacity_reservation(route)
+            raise
         path = "/chat/completions" if operation == "chat" else "/responses"
         upstream_payload = dict(payload)
         upstream_payload["model"] = route.upstream_model
@@ -3010,10 +3110,13 @@ class ProviderRelay:
         stream_meter = ChatStreamMeter() if operation == "chat" else ResponsesStreamMeter()
         response_shadow: dict[str, Any] | None = None
         known_unsent = False
+        capacity_rejected = False
         metric_started = time.monotonic()
         metric_status = "unknown"
         first_text_ms: int | None = None
+        capacity_lease: ChannelCapacityLease | None = None
         try:
+            capacity_lease = self._begin_capacity_dispatch(route)
             async with client.stream(
                 "POST",
                 f"{self._base_url(route)}{self._provider_path(route, path)}",
@@ -3164,14 +3267,19 @@ class ProviderRelay:
             raise failure from error
         except ApiError as error:
             metric_status = self._channel_request_status(error)
+            capacity_rejected = error.code == "provider_channel_capacity_limited"
             raise
         else:
             metric_status = "failed" if stream_error else "succeeded" if stream_completed else "unknown"
         finally:
+            if capacity_lease is not None:
+                capacity_lease.release()
+                if route.capacity_lease is capacity_lease:
+                    object.__setattr__(route, "capacity_lease", None)
             await client.aclose()
             if health_result is not None:
                 health_result["error"] = stream_error
-            if not known_unsent:
+            if not known_unsent and not capacity_rejected:
                 self._record_channel_request(
                     principal=principal,
                     route=route,
@@ -3727,9 +3835,14 @@ class ProviderRelay:
                         raise last_error
                     raise
             attempted.add(candidate.channel_id)
-            path, upstream = prepare(candidate)
+            try:
+                path, upstream = prepare(candidate)
+            except BaseException:
+                self._release_capacity_reservation(candidate)
+                raise
             ticket = self.channel_health.acquire(principal.project_name, initial.alias, candidate.channel_id)
             if ticket is None:
+                self._release_capacity_reservation(candidate)
                 candidate = None
                 continue
             metadata = _loaded(task.get("billing_metadata_json"), {})
@@ -3755,6 +3868,7 @@ class ProviderRelay:
                 ).rowcount
             if changed != 1:
                 self.channel_health.abandon(ticket)
+                self._release_capacity_reservation(candidate)
                 raise ApiError("任务状态已改变，不能重新提交", 409, "task_route_changed")
             task.update(channel_id=candidate.channel_id, credential_id=candidate.credential_id,
                         upstream_model=candidate.upstream_model, billing_metadata_json=_json(metadata),
@@ -3818,6 +3932,7 @@ class ProviderRelay:
             attempted.add(candidate.channel_id)
             ticket = self.channel_health.acquire(principal.project_name, initial.alias, candidate.channel_id)
             if ticket is None:
+                self._release_capacity_reservation(candidate)
                 candidate = None
                 continue
             async with self.channel_health.hold(ticket):
@@ -4738,7 +4853,8 @@ class ProviderRelay:
             row = connection.execute(
                 """
                 SELECT m.display_name,c.provider,m.modality,m.protocol,m.capabilities_json,
-                       c.name AS channel_name,c.config_json,pc.secret_ciphertext
+                       c.name AS channel_name,c.config_json,pc.secret_ciphertext,
+                       c.max_qps,c.max_concurrency
                 FROM model_catalog m
                 JOIN provider_channels c ON c.id=?
                 JOIN provider_credentials pc ON pc.id=?
@@ -4761,6 +4877,8 @@ class ProviderRelay:
             channel_config=_loaded(row["config_json"], {}),
             credential_id=task["credential_id"],
             secret=self.vault.decrypt(row["secret_ciphertext"]),
+            max_qps=row["max_qps"],
+            max_concurrency=row["max_concurrency"],
         )
 
     async def refresh_video(self, principal: ApiPrincipal, task_id: str) -> dict[str, Any]:

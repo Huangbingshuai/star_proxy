@@ -502,6 +502,8 @@ CREATE TABLE IF NOT EXISTS provider_channels (
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     deleted_at TEXT,
     legacy_retired_at TEXT,
+    max_qps INTEGER CHECK(max_qps IS NULL OR max_qps > 0),
+    max_concurrency INTEGER CHECK(max_concurrency IS NULL OR max_concurrency > 0),
     FOREIGN KEY(project_name) REFERENCES projects(name) ON DELETE RESTRICT,
     UNIQUE(project_name, name)
 );
@@ -1162,6 +1164,13 @@ def _upgrade_relay_table_constraints(path: Path) -> None:
             return
         connection.execute("BEGIN IMMEDIATE")
         if rebuild_provider:
+            provider_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(provider_channels)").fetchall()
+            }
+            deleted_at_expression = "deleted_at" if "deleted_at" in provider_columns else "NULL"
+            legacy_retired_expression = "legacy_retired_at" if "legacy_retired_at" in provider_columns else "NULL"
+            max_qps_expression = "max_qps" if "max_qps" in provider_columns else "NULL"
+            max_concurrency_expression = "max_concurrency" if "max_concurrency" in provider_columns else "NULL"
             connection.execute(
                 """
                 CREATE TABLE provider_channels_new (
@@ -1172,17 +1181,23 @@ def _upgrade_relay_table_constraints(path: Path) -> None:
                     last_test_at TEXT, last_test_latency_ms INTEGER, last_test_error TEXT,
                     created_by TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, deleted_at TEXT,
+                    legacy_retired_at TEXT,
+                    max_qps INTEGER CHECK(max_qps IS NULL OR max_qps > 0),
+                    max_concurrency INTEGER CHECK(max_concurrency IS NULL OR max_concurrency > 0),
                     FOREIGN KEY(project_name) REFERENCES projects(name) ON DELETE RESTRICT,
                     UNIQUE(project_name,name)
                 )
                 """
             )
             connection.execute(
-                """
-                INSERT INTO provider_channels_new SELECT id,project_name,name,provider,config_json,status,
-                    last_test_status,last_test_at,last_test_latency_ms,last_test_error,created_by,
-                    created_at,updated_at,deleted_at FROM provider_channels
-                """
+                "INSERT INTO provider_channels_new "
+                "(id,project_name,name,provider,config_json,status,last_test_status,last_test_at,"
+                "last_test_latency_ms,last_test_error,created_by,created_at,updated_at,deleted_at,"
+                "legacy_retired_at,max_qps,max_concurrency) "
+                "SELECT id,project_name,name,provider,config_json,status,last_test_status,last_test_at,"
+                "last_test_latency_ms,last_test_error,created_by,created_at,updated_at,"
+                f"{deleted_at_expression},{legacy_retired_expression},{max_qps_expression},"
+                f"{max_concurrency_expression} FROM provider_channels"
             )
             connection.execute("DROP TABLE provider_channels")
             connection.execute("ALTER TABLE provider_channels_new RENAME TO provider_channels")
@@ -1376,6 +1391,15 @@ class Database:
                 connection.execute("ALTER TABLE provider_channels ADD COLUMN deleted_at TEXT")
             if provider_channel_columns and "legacy_retired_at" not in provider_channel_columns:
                 connection.execute("ALTER TABLE provider_channels ADD COLUMN legacy_retired_at TEXT")
+            if provider_channel_columns and "max_qps" not in provider_channel_columns:
+                connection.execute(
+                    "ALTER TABLE provider_channels ADD COLUMN max_qps INTEGER CHECK(max_qps IS NULL OR max_qps > 0)"
+                )
+            if provider_channel_columns and "max_concurrency" not in provider_channel_columns:
+                connection.execute(
+                    "ALTER TABLE provider_channels ADD COLUMN max_concurrency INTEGER "
+                    "CHECK(max_concurrency IS NULL OR max_concurrency > 0)"
+                )
             model_catalog_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(model_catalog)").fetchall()
             }

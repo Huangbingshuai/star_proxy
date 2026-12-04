@@ -26,6 +26,7 @@
 | `403` | `model_not_allowed` | 项目未开通模型、未绑定渠道或渠道已禁用 |
 | `409` | `idempotency_key_conflict` | 幂等键被用于不同请求体 |
 | `429` | `model_rate_limited` | Key 的该模型/操作已达到本地 QPS，稍后按 `Retry-After` 重试 |
+| `429` | `provider_channel_capacity_limited` | 所有兼容且健康的渠道达到渠道级 QPS 或并发上限；未调用上游，按 `Retry-After` 等待后重试 |
 | `422` | `model_modality_mismatch` | 模型与文本、图片或视频接口不匹配 |
 | `422` | `model_image_input_unsupported` | 当前文本或生图模型不接受参考图片 |
 | `422` | `image_input_required` | 当前图片编辑模型缺少必需的参考图片 |
@@ -51,7 +52,6 @@
 | `422` | `video_draft_resolution_invalid` / `video_draft_final_invalid` | 样片必须480p，成片必须1080p且不能再次开启draft |
 | `422` | `video_draft_reference_invalid` / `video_draft_parameter_conflict` | 引用格式错误或重复提交应继承的参数 |
 | `502` | `provider_unreachable` / `provider_request_failed` | 供应商不可达或拒绝请求 |
-| `503` | `multi_provider_disabled` | 多供应商功能尚未启用 |
 
 排查 `/v1/*` 时请保留响应体中的 `request_id`；排查 `/api/v3/*` 时请保留响应头 `X-Request-Id`。不要提供业务 Key、供应商 Key 或完整图片/视频私有 URL。
 

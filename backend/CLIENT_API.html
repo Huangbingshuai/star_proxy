@@ -223,6 +223,7 @@ body{font-size:14px;color:#283044}.topbar{height:66px;padding:0 24px;backdrop-fi
 <p>统一调用文本、图片、视频、向量和音频模型，并管理项目素材。正式地址：<code>https://api.richbest.cn</code>。</p>
 <p>你只需要管理员签发的业务 API Key。需要使用哪个模型，请联系管理员为项目开通；项目下现有有效 Key 无需重新签发。可用型号及能力以 <code>/v1/models</code> 为准，人民币税前价目以 <code>/v1/pricing</code> 为准。</p>
 <p>模型接口默认启用按 Key、模型和操作分别计数的 QPS 限流。文本和向量模型默认 5 QPS，模型名含 Lite、Mini、Flash 或 Fast 的文本/向量模型默认 10 QPS；图片和语音默认 2 QPS；视频创建默认 1 QPS；异步查询默认 5 QPS，取消任务默认 2 QPS。管理员可在控制台按 Key 调整，不能超过文本/向量 50、图片/语音/查询/取消 20、视频创建 10 QPS 的硬上限。超过本地速率时返回 <code>429 model_rate_limited</code> 和整数秒 <code>Retry-After</code>，等待后再重试；该拒绝发生在供应商调用、模型额度预占和任务创建之前。图片、视频重试仍须沿用原 <code>Idempotency-Key</code> 和请求体。</p>
+<p>超级管理员还可为供应商渠道配置共享 QPS 和并发上限；限额按渠道跨模型、跨同项目业务 Key 生效。若请求通过 Key/模型限流但项目内所有兼容且健康的渠道均已满载，平台返回 <code>429 provider_channel_capacity_limited</code> 和整数秒 <code>Retry-After</code>，不会调用上游；这是平台渠道容量拒绝，与供应商返回的 <code>429</code> 不同。未配置的渠道容量维度不设渠道级上限。</p>
 <p><a href="#start">HTML 阅读版</a> · <a href="#models--模型与接口对照表">模型与接口对照表</a> · <a href="#errors">错误与安全重试</a></p>
 <p>国内 <code>doubao-seedance-2.5</code> 新增 <a href="#videos--seedance-25-draft样片转成片">Draft 样片转成片</a>：通过同一创建接口先生成 480p 样片，选定后引用本站样片 ID 生成 1080p 成片；两次任务分别按平台本地测得的输出视频秒数计量。是否已开通以 <code>/v1/models</code> 的 <code>draft</code> 能力为准，BytePlus、ModelTop 和 Vega 不自动支持此流程。</p>
 <p>腾讯云 TokenHub 当前仅支持 Vega Video Lite 和三款 Vega-Image，见 <a href="#vega">TokenHub Vega视频</a> 与 <a href="#vega-image-vl">TokenHub Vega图片</a>。其余四款Vega视频及三款Vega-VL已停止新请求。云点播渠道、TC3 适配及 <code>/v1/vega/{action}</code> 素材/活体接口已退役；旧路径经业务 Key 鉴权后返回 HTTP 410 <code>legacy_vod_retired</code>，不会调用云点播或 TokenHub。切换前任务、资源和计量仍保留原归属。</p>
@@ -6262,6 +6263,10 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 <td>Key 的该模型/操作已达到本地 QPS，稍后按 <code>Retry-After</code> 重试</td>
 </tr>
 <tr>
+<td align="right"><code>429</code></td>
+<td><code>provider_channel_capacity_limited</code></td>
+<td>所有兼容且健康的渠道达到渠道级 QPS 或并发上限；未调用上游，按 <code>Retry-After</code> 等待后重试</td>
+</tr>
 <tr>
 <td align="right"><code>422</code></td>
 <td><code>model_modality_mismatch</code></td>

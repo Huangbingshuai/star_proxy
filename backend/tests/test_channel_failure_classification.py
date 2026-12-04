@@ -18,6 +18,7 @@ from app.errors import ApiError
     (ApiError("", 502, "tokenhub_request_failed"), None, False),
     (ApiError("", 400, "provider_request_failed"), None, False),
     (ApiError("", 503, "model_capacity_exceeded"), None, False),
+    (ApiError("", 429, "provider_channel_capacity_limited", headers={"Retry-After": "1"}), None, False),
     (ApiError("", 502, "provider_response_invalid"), "invalid_response", False),
 ])
 def test_failure_classification_requires_positive_unsent_evidence(error, category, safe):

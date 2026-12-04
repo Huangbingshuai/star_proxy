@@ -8,6 +8,8 @@
 
 模型接口默认启用按 Key、模型和操作分别计数的 QPS 限流。文本和向量模型默认 5 QPS，模型名含 Lite、Mini、Flash 或 Fast 的文本/向量模型默认 10 QPS；图片和语音默认 2 QPS；视频创建默认 1 QPS；异步查询默认 5 QPS，取消任务默认 2 QPS。管理员可在控制台按 Key 调整，不能超过文本/向量 50、图片/语音/查询/取消 20、视频创建 10 QPS 的硬上限。超过本地速率时返回 `429 model_rate_limited` 和整数秒 `Retry-After`，等待后再重试；该拒绝发生在供应商调用、模型额度预占和任务创建之前。图片、视频重试仍须沿用原 `Idempotency-Key` 和请求体。
 
+超级管理员还可为供应商渠道配置共享 QPS 和并发上限；限额按渠道跨模型、跨同项目业务 Key 生效。若请求通过 Key/模型限流但项目内所有兼容且健康的渠道均已满载，平台返回 `429 provider_channel_capacity_limited` 和整数秒 `Retry-After`，不会调用上游；这是平台渠道容量拒绝，与供应商返回的 `429` 不同。未配置的渠道容量维度不设渠道级上限。
+
 [HTML 阅读版](CLIENT_API.html) · [模型与接口对照表](docs/client-api/models.md#模型与接口对照表) · [错误与安全重试](docs/client-api/errors.md)
 
 国内 `doubao-seedance-2.5` 新增 [Draft 样片转成片](docs/client-api/videos.md#seedance-25-draft样片转成片)：通过同一创建接口先生成 480p 样片，选定后引用本站样片 ID 生成 1080p 成片；两次任务分别按平台本地测得的输出视频秒数计量。是否已开通以 `/v1/models` 的 `draft` 能力为准，BytePlus、ModelTop 和 Vega 不自动支持此流程。

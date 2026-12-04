@@ -29,6 +29,19 @@ def test_local_error_keeps_safe_recovery_information():
     assert body["error"]["details"] == {"taskId": "vid_123", "outcomeUnknown": True, "automaticRetry": False}
 
 
+def test_local_provider_capacity_error_keeps_its_code_and_retry_after():
+    error = ApiError(
+        "所有渠道当前均达到容量上限，请稍后重试",
+        429,
+        "provider_channel_capacity_limited",
+        headers={"Retry-After": "1"},
+    )
+    status, body, headers = public_model_error(error, "req")
+    assert status == 429
+    assert body["error"]["code"] == "provider_channel_capacity_limited"
+    assert headers == {"Retry-After": "1"}
+
+
 @pytest.mark.parametrize("status,code", [(429, "model_rate_limited"), (504, "model_request_timeout"),
                                          (400, "model_request_rejected"), (503, "model_service_unavailable")])
 def test_upstream_error_classes_remain_useful(status, code):

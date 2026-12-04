@@ -118,6 +118,34 @@ def test_weighted_choice_boundaries_and_candidate_filtering(tmp_path: Path) -> N
         assert relay.resolve(principal, "glm-5.2").channel_id == high
 
 
+def test_saturated_channel_is_excluded_before_existing_weighted_selection(tmp_path: Path) -> None:
+    with relay_client(tmp_path) as client:
+        key_id, _, first = provision(
+            client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ignored"
+        )
+        relay = client.app.state.provider_relay
+        second = relay.create_channel(
+            project_name="relay_project", name="second", provider="volcengine_ark",
+            config={}, secret="second-secret-abcdefgh", actor_id="owner",
+        )
+        relay.set_model_channel_group(
+            "relay_project", "glm-5.2",
+            [{"channelId": first["id"], "weight": 100}, {"channelId": second["id"], "weight": 1}],
+            True, 1, "admin",
+        )
+        with client.app.state.database.connect() as connection:
+            connection.execute("UPDATE provider_channels SET max_concurrency=1 WHERE id=?", (first["id"],))
+        occupied = relay.channel_capacity.reserve_specific(
+            first["id"], max_qps=None, max_concurrency=1
+        )
+        relay.routing_random = lambda: 0.0
+
+        selected = relay.resolve(ApiPrincipal(key_id, "relay_project"), "glm-5.2", operation="chat")
+        assert selected.channel_id == second["id"]
+        selected.capacity_lease.release()
+        occupied.release()
+
+
 def test_active_group_member_remains_usable_when_former_primary_is_disabled(tmp_path: Path) -> None:
     with relay_client(tmp_path) as client:
         key_id, _, first = provision(

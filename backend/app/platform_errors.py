@@ -7,11 +7,12 @@ from .errors import ApiError
 
 _DETAIL_KEYS = {"param", "fields", "taskId", "outcomeUnknown", "automaticRetry", "phase"}
 _UPSTREAM_PREFIXES = ("provider_", "tokenhub_", "vega_")
+_LOCAL_PROVIDER_ERRORS = {"provider_channel_capacity_limited"}
 
 
 def public_model_error(error: ApiError, request_id: str | None) -> tuple[int, dict[str, Any], dict[str, str]]:
     """Return a stable error body and a conservative response-header allowlist."""
-    upstream = error.code.startswith(_UPSTREAM_PREFIXES)
+    upstream = error.code.startswith(_UPSTREAM_PREFIXES) and error.code not in _LOCAL_PROVIDER_ERRORS
     status = error.status_code
     code = error.code
     message = error.message

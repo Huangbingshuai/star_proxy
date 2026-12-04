@@ -91,8 +91,19 @@ def test_legacy_relay_constraints_upgrade_preserves_rows(tmp_path: Path) -> None
         # Additional built-in catalogs may be introduced by independent changes;
         # this legacy migration only requires the existing catalog upgrade rows.
         assert connection.execute("SELECT COUNT(*) FROM model_catalog WHERE modality IN ('embedding','audio')").fetchone()[0] >= 4
+        connection.execute(
+            "INSERT INTO provider_channels(id,project_name,name,provider) "
+            "VALUES ('new-channel','legacy','New','volcengine_ark')"
+        )
+    Database(path).initialize()
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT provider FROM provider_channels WHERE id='old-channel'").fetchone()[0] == "volcengine_ark"
+        assert connection.execute(
+            "SELECT max_qps,max_concurrency FROM provider_channels WHERE id='old-channel'"
+        ).fetchone() == (None, None)
+        assert connection.execute(
+            "SELECT max_qps,max_concurrency FROM provider_channels WHERE id='new-channel'"
+        ).fetchone() == (None, None)
         assert connection.execute("SELECT metric FROM billing_model_rates WHERE id='old-rate'").fetchone()[0] == "input_tokens"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         provider_sql = connection.execute("SELECT sql FROM sqlite_master WHERE name='provider_channels'").fetchone()[0]

@@ -7,6 +7,7 @@ from ..billing import current_month
 from ..errors import ApiError
 from ..schemas import (
     AdminProviderChannelCreate,
+    AdminProviderChannelCapacityUpdate,
     AdminProviderChannelRename,
     AdminProviderDelete,
     AdminProviderSecretRotate,
@@ -113,6 +114,8 @@ def create_provider_channel(
         config=payload.config,
         secret=payload.secret,
         actor_id=principal.id,
+        max_qps=payload.max_qps,
+        max_concurrency=payload.max_concurrency,
     )
     _audit(
         request,
@@ -125,7 +128,38 @@ def create_provider_channel(
             "name": channel["name"],
             "provider": channel["provider"],
             "secretHint": channel["secretHint"],
+            "maxQps": channel["maxQps"],
+            "maxConcurrency": channel["maxConcurrency"],
         },
+    )
+    return {"channel": channel}
+
+
+@router.put("/provider/channels/{channel_id}/capacity")
+def update_provider_channel_capacity(
+    channel_id: str,
+    payload: AdminProviderChannelCapacityUpdate,
+    request: Request,
+    principal: AdminDependency,
+) -> dict:
+    _verify_sensitive(
+        request, principal, payload.current_password, payload.totp_code, "provider.channel.capacity"
+    )
+    before = request.app.state.provider_relay.get_channel(channel_id)
+    updates = {
+        field: getattr(payload, field)
+        for field in ("max_qps", "max_concurrency")
+        if field in payload.model_fields_set
+    }
+    channel = request.app.state.provider_relay.update_channel_capacity(channel_id, updates)
+    _audit(
+        request,
+        principal,
+        "provider.channel.capacity",
+        "provider_channel",
+        channel_id,
+        before={key: before.get("maxQps" if key == "max_qps" else "maxConcurrency") for key in updates} if before else None,
+        after={key: channel["maxQps" if key == "max_qps" else "maxConcurrency"] for key in updates},
     )
     return {"channel": channel}
 

@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import time
@@ -272,6 +273,118 @@ async def test_upstream_error_mapping_invalid_response_and_unreachable(tmp_path:
         with pytest.raises(ApiError) as offline:
             await relay._request(route, "GET", "/models")
         assert offline.value.code == "provider_unreachable"
+
+
+@pytest.mark.asyncio
+async def test_local_channel_qps_rejection_is_distinct_and_does_not_record_metrics_or_usage(tmp_path: Path) -> None:
+    with relay_client(tmp_path) as client:
+        key_id, _, _ = provision(
+            client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ep-glm"
+        )
+        relay = client.app.state.provider_relay
+        principal = ApiPrincipal(key_id, "relay_project")
+        with client.app.state.database.connect() as connection:
+            connection.execute(
+                "UPDATE provider_channels SET max_qps=1 WHERE id=("
+                "SELECT channel_id FROM project_model_channels WHERE project_name=? AND model_alias=?)",
+                ("relay_project", "glm-5.2"),
+            )
+        route = relay.resolve(principal, "glm-5.2", operation="chat")
+        relay.transport = httpx.MockTransport(
+            lambda _: httpx.Response(429, json={"error": {"message": "supplier limit"}})
+        )
+        with pytest.raises(ApiError) as supplier_limit:
+            await relay._track_channel_request(
+                principal,
+                route,
+                "chat",
+                lambda: relay._request(route, "POST", "/chat/completions", {}),
+            )
+        assert supplier_limit.value.code == "provider_request_failed"
+
+        with pytest.raises(ApiError) as local_limit:
+            relay.resolve(principal, "glm-5.2", operation="chat")
+        assert local_limit.value.code == "provider_channel_capacity_limited"
+        assert local_limit.value.status_code == 429
+        assert local_limit.value.headers["Retry-After"] == "1"
+        with client.app.state.database.connect() as connection:
+            assert connection.execute("SELECT COUNT(*) FROM provider_request_metrics").fetchone()[0] == 1
+            assert connection.execute("SELECT COUNT(*) FROM inference_usage").fetchone()[0] == 0
+
+
+@pytest.mark.asyncio
+async def test_cancelled_upstream_request_releases_channel_concurrency(tmp_path: Path) -> None:
+    with relay_client(tmp_path) as client:
+        key_id, _, channel = provision(
+            client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ep-glm"
+        )
+        relay = client.app.state.provider_relay
+        principal = ApiPrincipal(key_id, "relay_project")
+        with client.app.state.database.connect() as connection:
+            connection.execute("UPDATE provider_channels SET max_concurrency=1 WHERE id=?", (channel["id"],))
+
+        class BlockingTransport(httpx.AsyncBaseTransport):
+            def __init__(self) -> None:
+                self.started = asyncio.Event()
+
+            async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+                self.started.set()
+                await asyncio.Event().wait()
+                return httpx.Response(200, json={}, request=request)
+
+        transport = BlockingTransport()
+        relay.transport = transport
+        route = relay.resolve(principal, "glm-5.2", operation="chat")
+        request = asyncio.create_task(relay._request(route, "POST", "/chat/completions", {}))
+        await asyncio.wait_for(transport.started.wait(), timeout=2)
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+
+        assert route.capacity_lease is None
+        replacement = relay.channel_capacity.reserve_specific(
+            channel["id"], max_qps=None, max_concurrency=1
+        )
+        replacement.release()
+
+
+@pytest.mark.asyncio
+async def test_streaming_request_holds_channel_concurrency_until_stream_closes(tmp_path: Path) -> None:
+    with relay_client(tmp_path) as client:
+        key_id, _, channel = provision(
+            client, provider="volcengine_ark", alias="glm-5.2", upstream_model="ep-glm"
+        )
+        relay = client.app.state.provider_relay
+        principal = ApiPrincipal(key_id, "relay_project")
+        with client.app.state.database.connect() as connection:
+            connection.execute("UPDATE provider_channels SET max_concurrency=1 WHERE id=?", (channel["id"],))
+
+        class BlockingSse(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b'data: {"id":"upstream","model":"ep-glm","choices":[{"delta":{"content":"hi"}}]}\n\n'
+                await asyncio.Event().wait()
+
+            async def aclose(self) -> None:
+                return None
+
+        relay.transport = httpx.MockTransport(
+            lambda request: httpx.Response(200, stream=BlockingSse(), request=request)
+        )
+        route = relay.resolve(principal, "glm-5.2", operation="chat", stream=True)
+        stream = relay._text_stream_once(
+            principal, "glm-5.2", "chat", {"model": "glm-5.2", "messages": []}, route=route
+        )
+        first_chunk = await anext(stream)
+        assert first_chunk.startswith(b"data:")
+        with pytest.raises(ApiError) as full:
+            relay.channel_capacity.reserve_specific(channel["id"], max_qps=None, max_concurrency=1)
+        assert full.value.code == "provider_channel_capacity_limited"
+
+        await stream.aclose()
+        replacement = relay.channel_capacity.reserve_specific(
+            channel["id"], max_qps=None, max_concurrency=1
+        )
+        replacement.release()
 
 
 @pytest.mark.asyncio
@@ -596,3 +709,177 @@ def test_super_admin_provider_management_routes_cover_full_lifecycle(tmp_path: P
             "provider.channel.create", "provider.channel.rename", "provider.channel.test", "provider.channel.rotate",
             "provider.channel.status", "provider.channel.delete",
         ]
+
+
+def test_provider_channel_capacity_create_update_validation_and_audit(tmp_path: Path) -> None:
+    initial_password = "Initial-capacity-owner!2026"
+    password = "Changed-capacity-owner!2026"
+    secret = "capacity-provider-secret-not-audit-value"
+    with relay_client(tmp_path) as client:
+        client.app.state.database.create_project("capacity-project", "Capacity Project", "")
+        unauthenticated = client.put(
+            "/api/internal/provider/channels/missing/capacity",
+            json={"maxQps": 5, "currentPassword": "not-used", "totpCode": "000000"},
+        )
+        assert unauthenticated.status_code == 401
+        client.app.state.admin_auth.create_initial_super_admin(
+            "capacity-owner", "Capacity Owner", password=initial_password
+        )
+        login = client.post(
+            "/api/internal/auth/login",
+            json={"username": "capacity-owner", "password": initial_password},
+        ).json()
+        assert client.post(
+            "/api/internal/auth/change-password",
+            headers={"X-CSRF-Token": login["csrfToken"]},
+            json={"currentPassword": initial_password, "newPassword": password},
+        ).status_code == 200
+        login = client.post(
+            "/api/internal/auth/login",
+            json={"username": "capacity-owner", "password": password},
+        ).json()
+        setup = client.post(
+            "/api/internal/auth/totp/setup", headers={"X-CSRF-Token": login["csrfToken"]}
+        ).json()
+        now = int(time.time())
+        auth = client.app.state.admin_auth
+        auth.clock = lambda: now
+        assert client.post(
+            "/api/internal/auth/totp/confirm",
+            headers={"X-CSRF-Token": login["csrfToken"]},
+            json={"code": pyotp.TOTP(setup["secret"]).at(now)},
+        ).status_code == 200
+        csrf = {"X-CSRF-Token": login["csrfToken"], "User-Agent": "capacity-test-agent"}
+
+        auth.clock = lambda: now + 30
+        created = client.post(
+            "/api/internal/provider/channels",
+            headers=csrf,
+            json={
+                "projectName": "capacity-project",
+                "name": "capacity-channel",
+                "provider": "openai",
+                "config": {},
+                "secret": secret,
+                "maxQps": 20,
+                "maxConcurrency": 4,
+                "currentPassword": password,
+                "totpCode": pyotp.TOTP(setup["secret"]).at(now + 30),
+            },
+        )
+        assert created.status_code == 201, created.text
+        channel_id = created.json()["channel"]["id"]
+        assert created.json()["channel"]["maxQps"] == 20
+        assert created.json()["channel"]["maxConcurrency"] == 4
+
+        bad_reauth = client.put(
+            f"/api/internal/provider/channels/{channel_id}/capacity",
+            headers=csrf,
+            json={
+                "maxQps": 1,
+                "currentPassword": "incorrect-capacity-password",
+                "totpCode": pyotp.TOTP(setup["secret"]).at(now + 30),
+            },
+        )
+        assert bad_reauth.status_code == 401
+
+        invalid_values = [0, -1, 1.5, True, 9007199254740992, "3"]
+        for invalid in invalid_values:
+            response = client.put(
+                f"/api/internal/provider/channels/{channel_id}/capacity",
+                headers=csrf,
+                json={
+                    "maxQps": invalid,
+                    "currentPassword": password,
+                    "totpCode": pyotp.TOTP(setup["secret"]).at(now + 30),
+                },
+            )
+            assert response.status_code == 422, (invalid, response.text)
+
+        missing_csrf = client.put(
+            f"/api/internal/provider/channels/{channel_id}/capacity",
+            headers={"User-Agent": "capacity-test-agent"},
+            json={
+                "maxQps": None,
+                "currentPassword": password,
+                "totpCode": pyotp.TOTP(setup["secret"]).at(now + 30),
+            },
+        )
+        assert missing_csrf.status_code == 403
+
+        auth.clock = lambda: now + 60
+        clear_qps = client.put(
+            f"/api/internal/provider/channels/{channel_id}/capacity",
+            headers=csrf,
+            json={
+                "maxQps": None,
+                "currentPassword": password,
+                "totpCode": pyotp.TOTP(setup["secret"]).at(now + 60),
+            },
+        )
+        assert clear_qps.status_code == 200, clear_qps.text
+        assert clear_qps.json()["channel"]["maxQps"] is None
+        assert clear_qps.json()["channel"]["maxConcurrency"] == 4
+
+        auth.clock = lambda: now + 90
+        set_concurrency = client.put(
+            f"/api/internal/provider/channels/{channel_id}/capacity",
+            headers=csrf,
+            json={
+                "maxConcurrency": 2,
+                "currentPassword": password,
+                "totpCode": pyotp.TOTP(setup["secret"]).at(now + 90),
+            },
+        )
+        assert set_concurrency.status_code == 200
+        assert set_concurrency.json()["channel"]["maxQps"] is None
+        assert set_concurrency.json()["channel"]["maxConcurrency"] == 2
+
+        auth.clock = lambda: now + 120
+        clear_concurrency = client.put(
+            f"/api/internal/provider/channels/{channel_id}/capacity",
+            headers=csrf,
+            json={
+                "maxConcurrency": None,
+                "currentPassword": password,
+                "totpCode": pyotp.TOTP(setup["secret"]).at(now + 120),
+            },
+        )
+        assert clear_concurrency.status_code == 200
+        assert clear_concurrency.json()["channel"]["maxConcurrency"] is None
+
+        listed = client.get("/api/internal/provider/channels")
+        assert listed.json()["channels"][0]["maxQps"] is None
+        assert listed.json()["channels"][0]["maxConcurrency"] is None
+        with client.app.state.database.connect() as connection:
+            audit_rows = connection.execute(
+                "SELECT before_json,after_json FROM admin_audit_logs "
+                "WHERE action='provider.channel.capacity' AND target_id=? ORDER BY id",
+                (channel_id,),
+            ).fetchall()
+            audit_dump = " ".join(
+                row[0] or "" for row in connection.execute(
+                    "SELECT before_json FROM admin_audit_logs WHERE target_id=?", (channel_id,)
+                ).fetchall()
+            ) + " " + " ".join(
+                row[0] or "" for row in connection.execute(
+                    "SELECT after_json FROM admin_audit_logs WHERE target_id=?", (channel_id,)
+                ).fetchall()
+            )
+        assert len(audit_rows) == 3
+        assert secret not in audit_dump
+
+
+def test_business_admin_cannot_change_provider_channel_capacity(tmp_path: Path) -> None:
+    with relay_client(tmp_path) as client:
+        response = client.put(
+            "/api/internal/provider/channels/missing/capacity",
+            headers=ADMIN_HEADERS,
+            json={
+                "maxQps": 10,
+                "currentPassword": "irrelevant-for-business-admin",
+                "totpCode": "000000",
+            },
+        )
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "super_admin_required"

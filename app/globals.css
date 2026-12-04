@@ -564,7 +564,10 @@ label > small { color: #8b908a; font-size: 10px; font-weight: 400; line-height: 
 .providerChannelCard dd.success { color: #177451; }
 .providerChannelCard dd.failed, .providerTestError { color: #b34637; }
 .providerTestError { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
-.providerChannelCard footer { display: flex; flex-wrap: wrap; gap: 7px; }
+.providerChannelActions { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; }
+.providerChannelActions > button { flex: 0 0 auto; min-height: 36px; padding: 0 10px; font-size: 12px; }
+.providerCapacityFields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.providerCapacityFields label { min-width: 0; }
 .providerModal { max-height: 88vh; overflow: auto; }
 .providerFormError { display: flex; align-items: flex-start; gap: 10px; padding: 14px; border: 1px solid #f0c6bd; border-radius: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 .providerFormError > svg { flex-shrink: 0; margin-top: 2px; }
@@ -801,6 +804,7 @@ label > small { color: #8b908a; font-size: 10px; font-weight: 400; line-height: 
   .channelShareControl, .channelGroupExcluded { margin-left: 34px; }
   .channelGroupExcluded { justify-self: start; }
   .channelGroupFooter { padding: 12px 14px; }
+  .providerCapacityFields { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .channelAllocationSegment, .channelGroupCard { transition: none; } }
 

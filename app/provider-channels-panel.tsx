@@ -38,6 +38,8 @@ type Channel = {
   provider: Provider;
   config: Record<string, string>;
   status: "active" | "disabled";
+  maxQps?: number | null;
+  maxConcurrency?: number | null;
   legacyRetired?: boolean;
   legacyRetiredAt?: string | null;
   secretHint?: string | null;
@@ -74,7 +76,19 @@ const emptyForm = {
   openaiProject: "",
   currentPassword: "",
   totpCode: "",
+  maxQps: "",
+  maxConcurrency: "",
 };
+
+type CapacityForm = { maxQps: string; maxConcurrency: string; currentPassword: string; totpCode: string };
+
+function parseCapacityLimit(value: string): number | null | undefined {
+  const normalized = value.trim();
+  if (!normalized) return null;
+  if (!/^\d+$/.test(normalized)) return undefined;
+  const parsed = Number(normalized);
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= Number.MAX_SAFE_INTEGER ? parsed : undefined;
+}
 
 function ManufacturerIcon({ manufacturer }: { manufacturer: string }) {
   const icon = getProviderIconPath(manufacturer);
@@ -159,6 +173,8 @@ export default function ProviderChannelsPanel({
   const [form, setForm] = useState(emptyForm);
   const [renameTarget, setRenameTarget] = useState<Channel | null>(null);
   const [renameName, setRenameName] = useState("");
+  const [capacityTarget, setCapacityTarget] = useState<Channel | null>(null);
+  const [capacityForm, setCapacityForm] = useState<CapacityForm>({ maxQps: "", maxConcurrency: "", currentPassword: "", totpCode: "" });
   const [rotateTarget, setRotateTarget] = useState<Channel | null>(null);
   const [rotateForm, setRotateForm] = useState({
     secret: "",
@@ -211,7 +227,9 @@ export default function ProviderChannelsPanel({
       : form.secret.trim().length < 8 || form.secret.trim().length > 4096 ? "供应商 API Key 必须为8～4096个字符，请确认已完整复制。"
       : !form.currentPassword || form.currentPassword.length > 128 ? "请输入当前超级管理员密码，最多128个字符。"
       : !/^\d{6}$/.test(form.totpCode) ? "请输入6位 TOTP 动态验证码。"
-      : form.provider === "aliyun_bailian" && !form.workspaceId.trim() ? "请填写 Workspace ID。" : "";
+      : form.provider === "aliyun_bailian" && !form.workspaceId.trim() ? "请填写 Workspace ID。"
+      : parseCapacityLimit(form.maxQps) === undefined ? "最大 QPS 必须为空或 1 到 9007199254740991 之间的整数。"
+      : parseCapacityLimit(form.maxConcurrency) === undefined ? "最大并发数必须为空或 1 到 9007199254740991 之间的整数。" : "";
     if (validation) {
       setModalError({ message: validation });
       return;
@@ -232,6 +250,8 @@ export default function ProviderChannelsPanel({
           provider: form.provider,
           config: channelConfig(form),
           secret: form.provider === "vega" ? JSON.stringify({ apiKey: form.secret.trim() }) : form.secret,
+          maxQps: parseCapacityLimit(form.maxQps),
+          maxConcurrency: parseCapacityLimit(form.maxConcurrency),
           currentPassword: form.currentPassword,
           totpCode: form.totpCode,
         }),
@@ -270,6 +290,41 @@ export default function ProviderChannelsPanel({
       await load();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "渠道测试失败");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function updateCapacity(event: FormEvent) {
+    event.preventDefault();
+    if (!capacityTarget) return;
+    const maxQps = parseCapacityLimit(capacityForm.maxQps);
+    const maxConcurrency = parseCapacityLimit(capacityForm.maxConcurrency);
+    const validation = maxQps === undefined ? "最大 QPS 必须为空或 1 到 9007199254740991 之间的整数。"
+      : maxConcurrency === undefined ? "最大并发数必须为空或 1 到 9007199254740991 之间的整数。"
+      : !capacityForm.currentPassword || capacityForm.currentPassword.length > 128 ? "请输入当前超级管理员密码，最多128个字符。"
+      : !/^\d{6}$/.test(capacityForm.totpCode) ? "请输入6位 TOTP 动态验证码。" : "";
+    if (validation) {
+      setModalError({ message: validation });
+      return;
+    }
+    setBusy(`capacity-${capacityTarget.id}`);
+    setModalError(null);
+    setError("");
+    try {
+      await adminApi(`/api/internal/provider/channels/${encodeURIComponent(capacityTarget.id)}/capacity`, {
+        method: "PUT",
+        body: JSON.stringify({ maxQps, maxConcurrency, currentPassword: capacityForm.currentPassword, totpCode: capacityForm.totpCode }),
+      });
+      setCapacityTarget(null);
+      setCapacityForm({ maxQps: "", maxConcurrency: "", currentPassword: "", totpCode: "" });
+      setNotice("渠道容量上限已更新。");
+      await load();
+    } catch (caught) {
+      setModalError(channelFormError(caught, Object.values(capacityForm)));
+      if (caught instanceof AdminApiError && ["csrf_token_refreshed", "invalid_admin_totp", "admin_totp_replayed"].includes(caught.code)) {
+        setCapacityForm((current) => ({ ...current, totpCode: "" }));
+      }
     } finally {
       setBusy("");
     }
@@ -434,6 +489,13 @@ export default function ProviderChannelsPanel({
                 </dd>
               </div>
               <div>
+                <dt>共享容量</dt>
+                <dd>{[
+                  channel.maxQps == null ? "QPS 不限制" : `${channel.maxQps} QPS`,
+                  channel.maxConcurrency == null ? "并发不限制" : `并发 ${channel.maxConcurrency}`,
+                ].join(" · ")}</dd>
+              </div>
+              <div>
                 <dt>连通测试</dt>
                 <dd className={channel.lastTestStatus || "untested"}>
                   {channel.lastTestStatus === "success" ? (
@@ -458,7 +520,21 @@ export default function ProviderChannelsPanel({
             {channel.lastTestError && (
               <p className="providerTestError">{channel.lastTestError}</p>
             )}
-            <footer>
+            <footer className="providerChannelActions">
+              <button
+                className="secondary"
+                onClick={() => {
+                  setModalError(null);
+                  setCapacityTarget(channel);
+                  setCapacityForm({
+                    maxQps: channel.maxQps == null ? "" : String(channel.maxQps),
+                    maxConcurrency: channel.maxConcurrency == null ? "" : String(channel.maxConcurrency),
+                    currentPassword: "",
+                    totpCode: "",
+                  });
+                }}
+                disabled={Boolean(busy)}
+              >容量设置</button>
               <button
                 className="secondary"
                 onClick={() => void testChannel(channel)}
@@ -505,6 +581,17 @@ export default function ProviderChannelsPanel({
       </div>}
 
       {catalogChannel && <div className="modalBackdrop"><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-supported-title"><header><h2 id="channel-supported-title">{catalogChannel.name} · 支持的模型</h2><button type="button" aria-label="关闭" onClick={() => setCatalogChannel(null)}>×</button></header><div className="channelGroupBody"><p className="muted">目录按模型厂商展示；具体账号能否访问仍取决于上游授权。</p>{catalog.filter((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)).map((model) => { const manufacturer = model.manufacturer || "unknown"; return <div className="channelSupportedRow" key={model.id}><ManufacturerIcon manufacturer={manufacturer} /><b>{model.id}</b><span>{manufacturerLabels[manufacturer] || manufacturerLabels.unknown}</span></div>; })}{!catalog.some((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)) && <p className="emptyRow">暂无已验证支持的目录模型。</p>}</div></section></div>}
+
+      {capacityTarget && <div className="modalBackdrop"><section className="modal providerModal" role="dialog" aria-modal="true" aria-labelledby="channel-capacity-title"><header><h2 id="channel-capacity-title">设置渠道容量</h2><button type="button" aria-label="关闭" disabled={busy === `capacity-${capacityTarget.id}`} onClick={() => { setCapacityTarget(null); setCapacityForm({ maxQps: "", maxConcurrency: "", currentPassword: "", totpCode: "" }); setModalError(null); }}>×</button></header><form className="stackForm" onSubmit={updateCapacity} noValidate aria-busy={busy === `capacity-${capacityTarget.id}`}>
+        <p className="muted">{capacityTarget.name} 的限额按此渠道跨模型和项目 Key 共享；留空表示该项不限制。</p>
+        <label>最大 QPS<input type="number" min="1" max="9007199254740991" step="1" inputMode="numeric" placeholder="不限制" value={capacityForm.maxQps} onChange={(event) => setCapacityForm({ ...capacityForm, maxQps: event.target.value })} /></label>
+        <label>最大并发数<input type="number" min="1" max="9007199254740991" step="1" inputMode="numeric" placeholder="不限制" value={capacityForm.maxConcurrency} onChange={(event) => setCapacityForm({ ...capacityForm, maxConcurrency: event.target.value })} /></label>
+        <label>超级管理员当前密码<input type="password" autoComplete="current-password" maxLength={128} value={capacityForm.currentPassword} onChange={(event) => setCapacityForm({ ...capacityForm, currentPassword: event.target.value })} /></label>
+        <label>TOTP 动态验证码<input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={capacityForm.totpCode} onChange={(event) => setCapacityForm({ ...capacityForm, totpCode: event.target.value.replace(/\D/g, "").slice(0, 6) })} /></label>
+        <div className="note">上限降低后，正在进行的上游请求会继续完成，新请求等到容量释放后再进入。</div>
+        <ChannelErrorNotice error={modalError} />
+        <div className="modalActions"><button type="button" className="secondary" disabled={busy === `capacity-${capacityTarget.id}`} onClick={() => { setCapacityTarget(null); setCapacityForm({ maxQps: "", maxConcurrency: "", currentPassword: "", totpCode: "" }); setModalError(null); }}>取消</button><button type="submit" className="primary" disabled={busy === `capacity-${capacityTarget.id}`}>{busy === `capacity-${capacityTarget.id}` ? <><LoaderCircle size={14} className="spin" />保存中</> : "保存容量"}</button></div>
+      </form></section></div>}
 
       {showCreate && (
         <div className="modalBackdrop">
@@ -605,6 +692,7 @@ export default function ProviderChannelsPanel({
                 </>
               )}
               {form.provider === "vega" && <div className="note">该渠道使用腾讯云 TokenHub API Key，只支持 Vega Video Lite 与三款 Vega-Image 模型。已提交的旧云点播任务仍按原凭证版本查询。</div>}
+              <div className="providerCapacityFields"><label>最大 QPS（可选）<input type="number" min="1" max="9007199254740991" step="1" inputMode="numeric" placeholder="不限制" value={form.maxQps} onChange={(event) => setForm({ ...form, maxQps: event.target.value })} /></label><label>最大并发数（可选）<input type="number" min="1" max="9007199254740991" step="1" inputMode="numeric" placeholder="不限制" value={form.maxConcurrency} onChange={(event) => setForm({ ...form, maxConcurrency: event.target.value })} /></label></div>
               <label>
                 {form.provider === "vega" ? "TokenHub API Key" : "供应商 API Key"}
                 <input

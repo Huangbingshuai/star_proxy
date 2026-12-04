@@ -1,7 +1,9 @@
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt, field_validator, model_validator
+
+from .provider_capacity import MAX_CHANNEL_CAPACITY
 
 
 PROJECT_NAME_PATTERN = r"^[A-Za-z0-9._-]+$"
@@ -47,12 +49,21 @@ class AdminProviderChannelCreate(ApiModel):
     provider: str = Field(pattern=r"^(openai|deepseek|modeltop|volcengine_ark|byteplus_modelark|volcengine_speech|aliyun_bailian|minimax|vega)$")
     config: dict[str, Any] = Field(default_factory=dict)
     secret: str = Field(min_length=8, max_length=4096)
+    max_qps: StrictInt | None = Field(default=None, ge=1, le=MAX_CHANNEL_CAPACITY)
+    max_concurrency: StrictInt | None = Field(default=None, ge=1, le=MAX_CHANNEL_CAPACITY)
     current_password: str = Field(min_length=1, max_length=128)
     totp_code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
 class AdminProviderChannelRename(ApiModel):
     name: str = Field(min_length=1, max_length=100)
+
+
+class AdminProviderChannelCapacityUpdate(ApiModel):
+    max_qps: StrictInt | None = Field(default=None, ge=1, le=MAX_CHANNEL_CAPACITY)
+    max_concurrency: StrictInt | None = Field(default=None, ge=1, le=MAX_CHANNEL_CAPACITY)
+    current_password: str = Field(min_length=1, max_length=128)
+    totp_code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
 class AdminProviderSecretRotate(ApiModel):
