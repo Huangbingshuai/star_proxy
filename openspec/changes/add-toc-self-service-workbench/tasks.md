@@ -49,7 +49,7 @@
 
 ## 9. 跨层集成验收
 
-- [ ] 9.1 执行后端完整测试、控制台 Vitest、ToC 前端 `npm test` 和 `npm run test:all`，修复回归并确认测试未连接真实火山、TOS、SMTP 或线上服务器。
+- [x] 9.1 执行后端完整测试、控制台 Vitest、ToC 前端 `npm test` 和 `npm run test:all`，修复回归并确认测试未连接真实火山、TOS、SMTP 或线上服务器。
 - [x] 9.2 用模拟上游验证端到端模型广场目录、多个 Key 共用余额、真实成功用量结算、余额不足拒绝、角色隔离与部署路由；检查 `git diff --check` 及敏感信息扫描无凭证或真实 Key 泄漏。
 
 ## Workflow follow-up

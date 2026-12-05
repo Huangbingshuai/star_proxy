@@ -317,6 +317,7 @@ describe("内部控制台", () => {
     installFetch({ overviewTokenUsage: 912000, overviewTokenIncomplete: 5 });
     await login();
     const card = screen.getByText("Token 消耗").closest("article")!;
+    await waitFor(() => expect(card).toHaveAttribute("aria-busy", "false"));
     expect(within(card).getByText("912,000")).toBeInTheDocument();
     expect(within(card).getByText("已知用量 · 5 次调用未返回完整 Token")).toBeInTheDocument();
     expect(card).toHaveAttribute("aria-busy", "false");
@@ -326,6 +327,7 @@ describe("内部控制台", () => {
     installFetch({ overviewTokenUsage: 0, overviewTokenIncomplete: 3 });
     await login();
     const card = screen.getByText("Token 消耗").closest("article")!;
+    await waitFor(() => expect(card).toHaveAttribute("aria-busy", "false"));
     expect(within(card).getByLabelText("Token 消耗未返回完整用量")).toHaveTextContent("—");
     expect(card).toHaveAttribute("aria-busy", "false");
     expect(within(card).queryByLabelText("Token 消耗等待加载")).not.toBeInTheDocument();
@@ -335,6 +337,7 @@ describe("内部控制台", () => {
     installFetch({ overviewTokenUsage: 0, overviewTokenIncomplete: 0 });
     await login();
     const card = screen.getByText("Token 消耗").closest("article")!;
+    await waitFor(() => expect(card).toHaveAttribute("aria-busy", "false"));
     expect(within(card).getByText("0")).toBeInTheDocument();
     expect(within(card).queryByLabelText("Token 消耗未返回完整用量")).not.toBeInTheDocument();
   });

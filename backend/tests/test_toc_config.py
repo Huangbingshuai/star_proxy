@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import pytes
+import pytest
 from pydantic import ValidationError
 
 from app.billing import current_month

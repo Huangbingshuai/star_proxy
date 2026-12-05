@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import Reques
+from fastapi import Request
 
 from .errors import ApiError
 from .security import ApiPrincipal
@@ -17,7 +17,7 @@ async def reserve_toc_request(
     payload: dict[str, Any],
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    wallet = request.app.state.toc_walle
+    wallet = request.app.state.toc_wallet
     if wallet.account_for_key(principal.id) is None:
         return {"reservationId": None, "accountId": None, "payload": payload, "replay": False}
     if operation in {"image", "video"} and not idempotency_key:

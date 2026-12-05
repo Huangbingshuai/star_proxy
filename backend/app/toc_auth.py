@@ -82,9 +82,9 @@ class TocEmailSender:
             body = f"请在一小时内打开以下链接重置密码：\n\n{link}\n"
 
         message = EmailMessage()
-        message["Subject"] = subjec
+        message["Subject"] = subject
         message["From"] = self.settings.toc_email_from.strip()
-        message["To"] = action.recipien
+        message["To"] = action.recipient
         message.set_content(body)
 
         context = ssl.create_default_context()

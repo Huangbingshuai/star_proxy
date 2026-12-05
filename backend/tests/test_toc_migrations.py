@@ -1,7 +1,7 @@
 import sqlite3
 from pathlib import Path
 
-import pytes
+import pytest
 
 from app.database import Database
 
