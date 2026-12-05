@@ -18,7 +18,7 @@
     "test:ssr": "npm run build && node --test tests/rendered-html.test.mjs",
     "test:backend": "cd backend && uv run --extra test pytest --cov=app --cov-branch --cov-report=term-missing --cov-fail-under=90",
     "test:all": "npm run test:backend && npm run test && npm run lint",
-    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern work --ignore-pattern outputs --ignore-pattern user-portal"
+    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern work --ignore-pattern outputs --ignore-pattern user-portal --ignore-pattern toc-portal"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",

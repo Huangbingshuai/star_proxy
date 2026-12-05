@@ -1,10 +1,10 @@
 # Star Proxy · 星辰平台
 
-**面向 ToB 客户的多供应商 AI 网关、火山素材管理与内部运营控制台。**
+**面向 ToB 与 ToC 客户的多供应商 AI 网关、火山素材管理和工作台。**
 
-客户只使用平台签发的业务 API Key，即可调用已开通的文本、图片、视频、向量和音频接口。平台统一管理客户项目、上游渠道、访问密钥、额度、真实用量与月度账单，供应商凭证始终留在服务端。
+ToB 客户由管理员创建项目并分发业务 API Key；ToC 用户可在独立工作台注册、浏览模型广场并自行创建多个 Key。两类客户调用模型时都使用 `vap_live_*` Bearer Key。ToC 账户共享一个平台专用火山项目，免费余额由管理员手动发放，不开放在线充值；供应商凭证始终留在服务端。
 
-[界面预览](#界面预览) · [核心能力](#核心能力) · [快速开始](#快速开始) · [客户接入](#客户接入) · [安全与运维](#安全与运维) · [生产部署](#生产部署) · [文档导航](#文档导航)
+[界面预览](#界面预览) · [核心能力](#核心能力) · [系统架构](#系统架构) · [快速开始](#快速开始) · [客户接入](#客户接入) · [安全与运维](#安全与运维) · [生产部署](#生产部署) · [文档导航](#文档导航)
 
 > 本页描述当前源码能力，不代表每个生产项目均已开通全部模型。可用模型及能力以业务 Key 查询 `/v1/models` 的结果为准。客户工具与控制台独立部署，关闭客户工具不影响 API。
 
@@ -85,6 +85,7 @@
 | 模块 | 能力 | 边界 |
 |---|---|---|
 | 客户与Key | 火山ProjectName校验、项目隔离、多Key、启停和子额度 | Bearer Key与管理员Session不能互相替代 |
+| ToC 自助工作台 | 邮箱账户、模型广场、多个业务Key、余额和用量记录 | 独立客户Session仅访问 `/api/customer/*`；余额由管理员手动发放 |
 | 模型中转 | 火山方舟、DeepSeek 官方、BytePlus ModelArk、豆包语音、MaxModel、阿里百炼、MiniMax、ModelTop等适配 | MaxModel 有 113 个静态目录模型；阿里百炼开放当前可调用的 11 个同名模型；未绑定可用渠道的项目模型不可调用 |
 | 多模态API | Chat、Responses、图片、异步视频、向量、语音合成/识别和音频生成 | 按模型能力选接口，不是全模型全协议兼容 |
 | 素材 | 图片/视频/音频、URL登记、素材组、TOS中转及清理 | 上传与登记分两步，assetId不代表已可用 |
@@ -116,8 +117,9 @@
 
 ```text
 内部管理员 ─> 管理控制台 ─ Session + CSRF ─┐
-客户程序   ────────────── Bearer业务Key ──┼─> HTTPS网关 ─> FastAPI
-可选客户工具 ──────────── Bearer业务Key ──┘                  ├─ 项目 / Key / 额度 / 日志
+ToB客户程序 ───────────── Bearer业务Key ──┐
+ToC工作台   ── 客户Session ─ /api/customer ─┼─> HTTPS网关 ─> FastAPI
+ToC客户程序 ───────────── Bearer业务Key ──┘                  ├─ 项目 / Key / 额度 / 日志
                                                          ├─ 渠道 / 模型 / 任务 / 计费
                                                          ├─ 火山素材库 / TOS
                                                          └─ SQLite / 备份 / 磁盘告警
@@ -131,6 +133,7 @@
 | 内部控制台 | `app/` | 超管和普通管理员的独立工作台 |
 | 后端API | `backend/` | 接口、管理认证、数据和后台维护 |
 | 可选客户工具 | `user-portal/` | 使用业务Key的素材、视频和模型调试界面 |
+| ToC 自助工作台 | `toc-portal/` | 用户注册、模型广场、Key 与余额管理 |
 | HTTPS网关 | `deploy/volcengine/` | TLS、同源代理和外部支付回调转发 |
 
 客户可以直接用API批量接入，不需要打开客户工具。内部控制台用于管理，不能把管理员Cookie交给客户调用业务接口。
@@ -189,7 +192,19 @@ npm run dev -- --host 127.0.0.1 --port 3001
 
 打开 `http://localhost:3001`。管理请求固定访问同源 `/api/internal/*`；开发代理默认指向 `http://127.0.0.1:8000`，可用 `CONSOLE_API_PROXY_TARGET` 调整。`NEXT_PUBLIC_API_BASE_URL` 只是业务接口调试地址，不用于管理员跨域认证。
 
-### 4. 接入第一个客户
+### 4. 启动 ToC 工作台（可选）
+
+先由普通管理员创建平台专用项目并配置模型渠道组，再由超级管理员准备对应渠道和模型销售价；该项目不能绑定 ToB Key，也不能启用 B2B 月结。配置独立事务邮件和 `TOC_SHARED_PROJECT_NAME` 后，用户才能注册并查询模型。普通管理员通过控制台手动发放账户余额。
+
+```powershell
+cd toc-portal
+npm ci
+npm run dev
+```
+
+打开 `http://127.0.0.1:3003/`。模型广场是默认首页；用户在工作台创建的完整 Key 只展示一次。生产环境路径为 `https://api.example.com/workspace/`，启用条件、邮件与回滚步骤见 [部署说明](backend/DEPLOYMENT.md#toc-自助工作台前置条件) 和 [工作台 README](toc-portal/README.md)。
+
+### 5. 接入第一个 ToB 客户
 
 1. 在火山创建客户项目，取得真实ProjectName，并开通对应上游权限。
 2. 普通管理员在本系统创建项目，服务端校验该火山项目确实存在。
@@ -302,7 +317,7 @@ cd backend
 uv run --extra test pytest --cov=app --cov-branch --cov-report=term-missing --cov-fail-under=90
 ```
 
-客户工具另在 `user-portal` 目录执行 `npm test`。自动测试必须使用临时SQLite、MockTransport、模拟TOS和SMTP，不能访问真实上游或发送真实邮件。覆盖率门槛90%，音视频测试需FFmpeg工具。
+客户工具另在 `user-portal` 目录执行 `npm test`；ToC 工作台在 `toc-portal` 目录执行 `npm test`。自动测试必须使用临时SQLite、MockTransport、模拟TOS和SMTP，不能访问真实上游或发送真实邮件。覆盖率门槛90%，音视频测试需FFmpeg工具。
 
 文档能力校验前运行 `npm ci --prefix tools/client-docs`。`npm run docs:build`生成HTML及控制台静态文档；`npm run docs:check`检查同步与链接，`npm run docs:test`验证阅读器。详见 [文档工具](tools/client-docs/README.md)。
 

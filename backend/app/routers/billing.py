@@ -15,8 +15,12 @@ from ..schemas import (
     PlatformMeterCutover,
     PlatformMeterOperationControl,
     ProjectBillingUpdate,
+    TocWalletAdjustment,
+    TocWalletGrant,
+    TocWalletSensitiveOperation,
 )
 from ..security import AdminDependency, BusinessAdminDependency
+from ..toc_wallet import WalletAuditContext
 
 
 router = APIRouter(prefix="/api/internal/billing", tags=["项目计费账单"])
@@ -56,6 +60,136 @@ def _audit(
         target_id=target_id,
         before=before,
         after=after,
+    )
+
+
+def _wallet_audit(request: Request, principal: AdminPrincipal, action: str) -> WalletAuditContext:
+    return WalletAuditContext(
+        actor=principal.username,
+        actor_id=principal.id,
+        source_ip=_ip(request),
+        user_agent=_ua(request),
+        action=action,
+    )
+
+
+@router.get("/toc/accounts")
+def list_toc_wallet_accounts(
+    request: Request,
+    _: BusinessAdminDependency,
+) -> dict:
+    return {"accounts": request.app.state.toc_wallet.list_accounts()}
+
+
+@router.get("/toc/accounts/{account_id}/ledger")
+def list_toc_wallet_entries(
+    account_id: str,
+    request: Request,
+    _: BusinessAdminDependency,
+    limit: int = Query(default=100, ge=1, le=500),
+) -> dict:
+    return {"entries": request.app.state.toc_wallet.list_entries(account_id, limit=limit)}
+
+
+@router.get("/toc/accounts/{account_id}/wallet/reviews")
+def list_toc_wallet_reviews(
+    account_id: str,
+    request: Request,
+    _: BusinessAdminDependency,
+) -> dict:
+    return {"reviews": request.app.state.toc_wallet.list_pending_reviews(account_id)}
+
+
+@router.post("/toc/accounts/{account_id}/wallet/reviews/{reservation_id}/settle")
+def settle_toc_wallet_review(
+    account_id: str,
+    reservation_id: str,
+    payload: TocWalletSensitiveOperation,
+    request: Request,
+    principal: BusinessAdminDependency,
+) -> dict:
+    _reauth(
+        request,
+        principal,
+        payload.current_password.get_secret_value(),
+        "toc.wallet.review.settle",
+    )
+    result = request.app.state.toc_wallet.settle_pending_review(
+        account_id,
+        reservation_id,
+        reason=payload.reason,
+        actor_admin_id=principal.id,
+        audit=_wallet_audit(request, principal, "toc.wallet.review.settle"),
+    )
+    return {"review": result}
+
+
+@router.post("/toc/accounts/{account_id}/wallet/grants")
+def grant_toc_wallet_credit(
+    account_id: str,
+    payload: TocWalletGrant,
+    request: Request,
+    principal: BusinessAdminDependency,
+) -> dict:
+    _reauth(
+        request,
+        principal,
+        payload.current_password.get_secret_value(),
+        "toc.wallet.grant",
+    )
+    return request.app.state.toc_wallet.grant(
+        account_id,
+        payload.amount_yuan,
+        source_id=payload.source_id,
+        reason=payload.reason,
+        actor_admin_id=principal.id,
+        audit=_wallet_audit(request, principal, "toc.wallet.grant"),
+    )
+
+
+@router.post("/toc/accounts/{account_id}/wallet/adjustments")
+def adjust_toc_wallet_credit(
+    account_id: str,
+    payload: TocWalletAdjustment,
+    request: Request,
+    principal: BusinessAdminDependency,
+) -> dict:
+    _reauth(
+        request,
+        principal,
+        payload.current_password.get_secret_value(),
+        "toc.wallet.adjust",
+    )
+    return request.app.state.toc_wallet.adjust(
+        account_id,
+        payload.delta_yuan,
+        source_id=payload.source_id,
+        reason=payload.reason,
+        actor_admin_id=principal.id,
+        audit=_wallet_audit(request, principal, "toc.wallet.adjust"),
+    )
+
+
+@router.post("/toc/accounts/{account_id}/wallet/ledger/{entry_id}/reverse")
+def reverse_toc_wallet_entry(
+    account_id: str,
+    entry_id: str,
+    payload: TocWalletSensitiveOperation,
+    request: Request,
+    principal: BusinessAdminDependency,
+) -> dict:
+    _reauth(
+        request,
+        principal,
+        payload.current_password.get_secret_value(),
+        "toc.wallet.reverse",
+    )
+    return request.app.state.toc_wallet.reverse_entry(
+        account_id,
+        entry_id,
+        reason=payload.reason,
+        actor_admin_id=principal.id,
+        audit=_wallet_audit(request, principal, "toc.wallet.reverse"),
     )
 
 

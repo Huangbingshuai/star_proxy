@@ -148,6 +148,9 @@ def create_api_key(payload: ApiKeyCreate, request: Request, admin: AdminDependen
     project_name = db.resolve_project_name(payload.project_name)
     if project_name is None:
         raise ApiError("项目不存在，请先创建并绑定真实的火山 ProjectName", 404, "project_not_found")
+    toc_shared_project = request.app.state.settings.toc_shared_project_name.strip()
+    if toc_shared_project and project_name.casefold() == toc_shared_project.casefold():
+        raise ApiError("该项目专供 ToC 账户共享使用，不能签发 ToB Key", 409, "toc_shared_project_reserved")
     secret = generate_api_key()
     key_id = generate_key_id()
     prefix = f"{secret[:16]}…"

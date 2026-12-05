@@ -1,0 +1,14 @@
+FROM docker.m.daocloud.io/library/node:22-bookworm-slim AS workspace-build
+
+WORKDIR /workspace
+COPY toc-portal/package.json toc-portal/package-lock.json ./
+RUN npm ci
+
+COPY toc-portal/ ./
+RUN npm run build
+
+FROM docker.m.daocloud.io/library/nginx:1.27-alpine
+COPY --from=workspace-build /workspace/dist /usr/share/nginx/html
+COPY deploy/volcengine/toc-workspace-nginx.conf /etc/nginx/conf.d/default.conf
+
+EXPOSE 8080

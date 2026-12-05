@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import ConsolePage from "../app/page";
+import TocWalletAdmin from "../app/toc-wallet-admin";
 
 type MockData = {
   projects?: Array<Record<string, unknown>>;
@@ -45,6 +46,7 @@ function installFetch(data: MockData = {}) {
   const audits = data.audits ?? [{ id: 8, sourceIp: "10.0.0.8", action: "quota.project.update", targetType: "project", targetId: "customer_a", createdAt: "2026-08-13 00:00:00" }];
   const currentUser = { id: "admin-1", username: "owner", displayName: "系统管理员", role: data.role ?? "admin", status: "active", mustChangePassword: Boolean(data.mustChangePassword), totpEnabled: data.role === "super_admin" && !data.mfaSetupRequired, mfaSetupRequired: Boolean(data.mfaSetupRequired), mfaVerified: !data.loginTotpBypass && (data.role !== "super_admin" || !data.mfaSetupRequired), loginTotpBypass: Boolean(data.loginTotpBypass), createdAt: "2026-08-10 00:00:00", lastLoginAt: "2026-08-19 08:00:00", lastLoginIp: "127.0.0.1" };
   let users = [currentUser, { id: "admin-2", username: "operator", displayName: "运营管理员", role: "admin", status: "active", mustChangePassword: false, createdAt: "2026-08-11 00:00:00", lastLoginAt: "2026-08-18 08:00:00", lastLoginIp: "10.0.0.8" }];
+  const tocAccounts = [{ id: "toc-account-1", email: "customer@example.test", status: "active", emailVerifiedAt: "2026-08-12 00:00:00", createdAt: "2026-08-11 00:00:00", totalKeyCount: 2, activeKeyCount: 2 }];
   const sessions = [
     { id: "session-current", current: true, createdAt: 1787107200, lastSeenAt: 1787107800, absoluteExpiresAt: 1787150400, sourceIp: "127.0.0.1", userAgent: "Windows Chrome" },
     { id: "session-old", current: false, createdAt: 1787020800, lastSeenAt: 1787024400, absoluteExpiresAt: 1787110800, sourceIp: "10.0.0.8", userAgent: "Macintosh Safari" },
@@ -107,6 +109,15 @@ function installFetch(data: MockData = {}) {
       }
       return jsonResponse({ users });
     }
+    if (/^\/api\/internal\/admin\/toc\/accounts\/[^/]+\/disable$/.test(url.pathname) && init?.method === "PUT") {
+      const accountId = url.pathname.split("/").at(-2);
+      const account = tocAccounts.find((item) => item.id === accountId);
+      if (!account) return jsonResponse({ error: { message: "账户不存在", code: "toc_account_not_found" } }, 404);
+      account.status = "disabled";
+      account.activeKeyCount = 0;
+      return jsonResponse({ account });
+    }
+    if (url.pathname === "/api/internal/admin/toc/accounts") return jsonResponse({ accounts: tocAccounts });
     if (url.pathname === "/api/internal/admin/audits") return jsonResponse({ audits: [{ id: 19, actor: "owner", sourceIp: "10.0.0.8", userAgent: "Windows Chrome", action: "admin.auth.login", targetType: "admin_user", targetId: "admin-1", outcome: "success", createdAt: "2026-08-19 08:00:00" }] });
     if (url.pathname === "/api/internal/admin/security-alerts") return jsonResponse({ alerts: [{ id: 21, eventType: "super_admin_login", severity: "critical", message: "超级管理员账号已登录", actor: "owner", sourceIp: "127.0.0.1", targetType: "admin_session", targetId: "session-current", acknowledgedAt: null, createdAt: "2026-08-19 08:00:00" }] });
     if (url.pathname === "/api/internal/admin/security-alerts/ack") return jsonResponse({ alert: { id: 21, acknowledged_at: "2026-08-19 08:05:00" } });
@@ -645,6 +656,27 @@ describe("内部控制台", () => {
     await waitFor(() => expect(calls.some((call) => call.path === "/api/internal/auth/sessions/session-old" && call.init?.method === "DELETE")).toBe(true));
   });
 
+  it("超级管理员使用当前密码和TOTP停用ToC账户并撤销业务Key", async () => {
+    const { calls } = installFetch({ role: "super_admin" });
+    const user = await login();
+    await user.click(screen.getByRole("button", { name: "管理员账号" }));
+    expect(await screen.findByText("customer@example.test")).toBeInTheDocument();
+    expect(screen.getByText("2 启用 / 2 个")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "停用账户" }));
+    const dialog = screen.getByRole("dialog", { name: "停用客户账户" });
+    await user.type(within(dialog).getByLabelText("超级管理员当前密码"), "correct-password");
+    await user.type(within(dialog).getByLabelText("停用 ToC 账户的 TOTP 动态验证码"), "654321");
+    await user.click(within(dialog).getByRole("button", { name: "验证并停用" }));
+
+    await waitFor(() => expect(calls.some((call) => call.path === "/api/internal/admin/toc/accounts/toc-account-1/disable" && call.init?.method === "PUT")).toBe(true));
+    const disableCall = calls.find((call) => call.path.endsWith("/toc-account-1/disable"));
+    expect(JSON.parse(String(disableCall?.init?.body))).toEqual({ currentPassword: "correct-password", totpCode: "654321" });
+    expect(new Headers(disableCall?.init?.headers).get("x-csrf-token")).toBe("csrf-test");
+    expect(await screen.findByRole("button", { name: "已停用" })).toBeDisabled();
+    expect(screen.getByText("0 启用 / 2 个")).toBeInTheDocument();
+  });
+
   it("服务器备份校验通过后要求密码、TOTP和确认文字才能恢复", async () => {
     const { calls } = installFetch({ role: "super_admin" });
     const user = await login();
@@ -995,6 +1027,113 @@ describe("内部控制台", () => {
     const createCall = calls.find((call) => call.path === "/api/internal/provider/channels" && call.init?.method === "POST");
     expect(new Headers(createCall?.init?.headers).get("x-csrf-token")).toBe("csrf-test");
     expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({ provider: "modeltop", config: {}, secret: "provider-secret-value", currentPassword: "correct-password", totpCode: "123456" });
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+});
+
+describe("ToC 额度管理", () => {
+  it("普通管理员可通过再认证发放额度，并在成功后清除密码", async () => {
+    const user = userEvent.setup();
+    const calls: Array<{ path: string; init?: RequestInit }> = [];
+    const adminApi = vi.fn(async (path: string, init?: RequestInit): Promise<Record<string, unknown>> => {
+      calls.push({ path, init });
+      if (path === "/api/internal/billing/toc/accounts") {
+        return {
+          accounts: [{
+            accountId: "toc-account-1",
+            email: "customer@example.test",
+            status: "active",
+            createdAt: "2026-12-01T00:00:00Z",
+            availableMicros: "0",
+            availableYuan: "0.000000",
+            reservedMicros: "0",
+            reservedYuan: "0.000000",
+            keyCount: 2,
+            activeKeyCount: 2,
+          }],
+        };
+      }
+      if (path.endsWith("/ledger")) return { entries: [] };
+      if (path.endsWith("/wallet/reviews")) return { reviews: [] };
+      if (path.endsWith("/wallet/grants")) {
+        return { entry: { id: "grant-1" }, wallet: { availableYuan: "10.000000" } };
+      }
+      throw new Error(`未模拟接口 ${path}`);
+    });
+
+    render(<TocWalletAdmin adminApi={adminApi} />);
+    expect(await screen.findAllByText("customer@example.test")).toHaveLength(2);
+    const grantForm = screen.getByRole("heading", { name: "发放免费额度" }).closest("form");
+    expect(grantForm).not.toBeNull();
+    const grantFields = within(grantForm as HTMLFormElement);
+    await user.type(grantFields.getByLabelText("发放金额（元）"), "10");
+    await user.type(grantFields.getByLabelText("发放原因"), "新用户体验额度");
+    await user.type(grantFields.getByLabelText("当前管理员密码"), "correct-password");
+    await user.click(grantFields.getByRole("button", { name: "发放额度" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("额度已发放，可用余额 ¥10.000000");
+    const grantCall = calls.find((call) => call.path.endsWith("/wallet/grants"));
+    expect(grantCall?.path).toBe("/api/internal/billing/toc/accounts/toc-account-1/wallet/grants");
+    expect(JSON.parse(String(grantCall?.init?.body))).toMatchObject({
+      amountYuan: "10",
+      reason: "新用户体验额度",
+      currentPassword: "correct-password",
+    });
+    expect(grantFields.getByLabelText("当前管理员密码")).toHaveValue("");
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it("展示真实用量并要求管理员密码确认结算", async () => {
+    const user = userEvent.setup();
+    const calls: Array<{ path: string; init?: RequestInit }> = [];
+    let settled = false;
+    const adminApi = vi.fn(async (path: string, init?: RequestInit): Promise<Record<string, unknown>> => {
+      calls.push({ path, init });
+      if (path === "/api/internal/billing/toc/accounts") {
+        return { accounts: [{
+          accountId: "toc-review-account", email: "review@example.test", status: "active",
+          createdAt: "2026-12-01T00:00:00Z", availableMicros: settled ? "500" : "0",
+          availableYuan: settled ? "0.000500" : "0.000000", reservedMicros: settled ? "0" : "100",
+          reservedYuan: settled ? "0.000000" : "0.000100", reviewRequired: !settled,
+          reviewReason: "model_usage_exceeded_reserved_maximum", keyCount: 1, activeKeyCount: 1,
+        }] };
+      }
+      if (path.endsWith("/ledger")) return { entries: [] };
+      if (path.endsWith("/wallet/reviews")) return { reviews: settled ? [] : [{
+        reservationId: "reservation-review-ui", usageId: "usage-review-ui", model: "glm-5.2",
+        operation: "chat", reviewReason: "actual_charge_exceeds_reservation", usageStatus: "succeeded",
+        reservedYuan: "0.000100", actualYuan: "0.000600", additionalChargeYuan: "0.000500",
+        availableYuan: "0.000000", settlementSupported: true,
+        usage: { inputTokens: 100, outputTokens: 50 }, createdAt: "2026-12-01T00:00:00Z",
+      }] };
+      if (path.endsWith("/settle")) {
+        settled = true;
+        return { review: {
+          status: "settled", actualYuan: "0.000600", wallet: { availableYuan: "0.000500" },
+          reviewRequired: false,
+        } };
+      }
+      throw new Error(`未模拟接口 ${path}`);
+    });
+
+    render(<TocWalletAdmin adminApi={adminApi} />);
+    await user.click(await screen.findByRole("button", { name: "核对并结算" }));
+    const dialog = screen.getByRole("dialog", { name: "核对并结算真实用量" });
+    expect(dialog).toHaveTextContent("输入 100 Token · 输出 50 Token");
+    expect(dialog).toHaveTextContent("系统核算真实费用 ¥0.000600");
+    await user.type(within(dialog).getByLabelText("当前管理员密码"), "correct-password");
+    await user.click(within(dialog).getByRole("button", { name: "确认真实用量并结算" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("真实用量已结算 ¥0.000600；账户已解除冻结，可用余额 ¥0.000500");
+    const settleCall = calls.find((call) => call.path.endsWith("/settle"));
+    expect(settleCall?.path).toBe("/api/internal/billing/toc/accounts/toc-review-account/wallet/reviews/reservation-review-ui/settle");
+    expect(JSON.parse(String(settleCall?.init?.body))).toMatchObject({
+      reason: "已核对系统记录的真实用量，按请求价目快照结算",
+      currentPassword: "correct-password",
+    });
+    expect(within(dialog).queryByLabelText("当前管理员密码")).not.toBeInTheDocument();
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
   });

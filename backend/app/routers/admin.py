@@ -15,6 +15,7 @@ from ..schemas import (
     AdminTotpConfirm,
     AdminTotpRotationConfirm,
     AdminTotpRotationStart,
+    AdminTocAccountDisable,
     AdminUserCreate,
 )
 from ..security import AdminDependency, AdminSessionDependency
@@ -189,6 +190,48 @@ def revoke_session(
 @router.get("/admin/users")
 def list_admin_users(request: Request, principal: AdminDependency) -> dict:
     return {"users": request.app.state.admin_auth.list_users(principal)}
+
+
+@router.get("/admin/toc/accounts")
+def list_toc_accounts(request: Request, principal: AdminDependency) -> dict:
+    request.app.state.admin_auth.require_super_admin(principal)
+    return {"accounts": request.app.state.database.list_toc_accounts_for_admin()}
+
+
+@router.put("/admin/toc/accounts/{account_id}/disable")
+def disable_toc_account(
+    account_id: str,
+    payload: AdminTocAccountDisable,
+    request: Request,
+    principal: AdminDependency,
+) -> dict:
+    auth = request.app.state.admin_auth
+    auth.require_super_admin(principal)
+    action = "admin.toc_account.disable"
+    auth.verify_reauthentication(
+        principal,
+        payload.current_password.get_secret_value(),
+        _request_ip(request),
+        _user_agent(request),
+        action,
+    )
+    auth.verify_sensitive_totp(
+        principal,
+        payload.totp_code.get_secret_value(),
+        _request_ip(request),
+        _user_agent(request),
+        action,
+    )
+    account = request.app.state.database.disable_toc_account_by_admin(
+        account_id,
+        actor=principal.username,
+        actor_id=principal.id,
+        source_ip=_request_ip(request),
+        user_agent=_user_agent(request),
+    )
+    if account is None:
+        raise ApiError("ToC 账户不存在", 404, "toc_account_not_found")
+    return {"account": account}
 
 
 @router.get("/admin/security/login-policy")

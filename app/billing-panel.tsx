@@ -14,11 +14,13 @@ import {
   Settings2,
   Trash2,
   X,
+  Wallet,
 } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 import type { AdminApi } from "./admin-api";
 import PlatformRateDrafts from "./platform-rate-drafts";
+import TocWalletAdmin from "./toc-wallet-admin";
 
 type Project = { name: string; displayName: string };
 type Prices = {
@@ -156,7 +158,7 @@ export default function BillingPanel({
 }) {
   const [projectName, setProjectName] = useState(projects[0]?.name || "");
   const [month, setMonth] = useState(monthNow());
-  const [view, setView] = useState<"overview" | "statements">(
+  const [view, setView] = useState<"overview" | "statements" | "toc-wallet">(
     "overview",
   );
   const [rates, setRates] = useState<Rate[]>([]);
@@ -405,7 +407,7 @@ export default function BillingPanel({
     }
   }
 
-  if (!projects.length)
+  if (!projects.length && view !== "toc-wallet")
     return (
       <div className="content">
         <section className="panel emptyState">
@@ -418,7 +420,7 @@ export default function BillingPanel({
 
   return (
     <div className="content billingPage">
-      <section className="panel billingHero">
+      {view !== "toc-wallet" && <section className="panel billingHero">
         <div className="billingHeroCopy">
           <span>
             <CircleDollarSign size={24} />
@@ -460,7 +462,7 @@ export default function BillingPanel({
             刷新
           </button>
         </div>
-      </section>
+      </section>}
       {error && (
         <div className="formError billingNotice" role="alert">
           {error}
@@ -491,8 +493,16 @@ export default function BillingPanel({
           <ReceiptText size={16} />
           月度账单
         </button>
+        <button
+          className={view === "toc-wallet" ? "active" : ""}
+          onClick={() => setView("toc-wallet")}
+        >
+          <Wallet size={16} />
+          ToC 额度
+        </button>
       </div>
-      {loading ? (
+      {view === "toc-wallet" && <TocWalletAdmin adminApi={adminApi} />}
+      {view !== "toc-wallet" && loading ? (
         <section className="panel billingLoading">
           <LoaderCircle className="spin" />
           <span>正在归集真实用量…</span>

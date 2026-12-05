@@ -17,6 +17,7 @@ export const pages = [
   ['start', '开始接入', '快速开始', 'backend/CLIENT_API.md'],
   ['basics', '开始接入', '鉴权与通用约定', 'backend/docs/client-api/basics.md'],
   ['models', '开始接入', '模型目录与价格', 'backend/docs/client-api/models.md'],
+  ['toc-workspace', '开始接入', 'ToC 自助工作台', 'backend/docs/client-api/toc-workspace.md'],
   ['maxmodel-catalog', '开始接入', 'MaxModel 与阿里模型目录', 'backend/MAXMODEL_MODEL_CATALOG.md'],
   ['metering', '开始接入', '平台用量与计量规则', 'backend/docs/platform-meter-inventory.md'],
   ['text', '模型接口', '文本与视觉', 'backend/docs/client-api/text.md'],
@@ -154,7 +155,7 @@ export async function build() {
     return `<article class="docs-page" id="${page.id}" data-kind="${page.kind}" data-label="${escapeHtml(page.label)}"${page.provider ? ` data-provider="${page.provider}"` : ''}>${enhanced}</article>`;
   }).join('\n');
   const navLink = page => `<a class="page-link" href="#${page.id}" data-page="${page.id}" title="${escapeHtml(page.label)}"><span>${escapeHtml(page.navLabel || page.label)}</span>${['asset', 'model'].includes(page.kind) ? `<small class="method method-${(page.method || 'POST').toLowerCase()}">${page.method || 'POST'}</small>` : ''}</a>`;
-  const intro = sources.filter(p => ['start', 'basics', 'models', 'maxmodel-catalog', 'errors'].includes(p.id)).map(navLink).join('\n');
+  const intro = sources.filter(p => ['start', 'basics', 'models', 'toc-workspace', 'maxmodel-catalog', 'errors'].includes(p.id)).map(navLink).join('\n');
   const assetNav = (provider, referenceId) => {
     const operations = sources.filter(p => p.kind === 'asset' && p.provider === provider);
     return `<details class="nav-folder asset-folder"><summary>素材接口<span>${operations.length}</span></summary><div>${navLink(sources.find(p => p.id === referenceId))}${operations.map(navLink).join('\n')}</div></details>`;

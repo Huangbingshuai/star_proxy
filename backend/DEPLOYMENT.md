@@ -11,7 +11,17 @@
 - `ADMIN_COOKIE_SECURE=true`
 - `CORS_ORIGINS=https://你的用户门户域名`
 
+### ToC 自助工作台前置条件
+
+ToC 需要额外设置 `TOC_SHARED_PROJECT_NAME`、`TOC_PUBLIC_BASE_URL` 和独立的 `TOC_EMAIL_SMTP_*`/`TOC_EMAIL_FROM` 事务邮件参数。工作台通过 `/workspace/` 发布；生产环境 `TOC_COOKIE_SECURE=true` 且公网地址必须使用 HTTPS。不要把事务邮件授权码写入仓库或前端环境变量。
+
+`TOC_SHARED_PROJECT_NAME` 必须指向已在本地控制台创建并验证过的**平台专用项目**。该项目不得关联任何 ToB API Key，也不得在当前或未来账期启用 B2B 月结，否则 ToC 启动就绪检查会关闭工作台；已有 ToB 项目和调用不受影响。平台管理员仍通过现有项目模型渠道组统一控制 ToC 可用模型。
+
+ToC 邮件用于邮箱验证和密码找回，配置与磁盘告警发件账号、收件人及其加密密钥相互独立。邮件未配置、共享项目不存在、项目仍有 ToB Key 或月结启用时，ToC 注册与调用保持不可用；不会自动创建火山项目。管理员在控制台手动发放账户免费余额，不配置在线充值。
+
 多供应商模型中转始终开启，旧配置 `MULTI_PROVIDER_ENABLED` 不再控制功能。升级后，原先依靠该开关关闭中转的环境中，已启用且有可用渠道的项目模型将可由有效业务 Key 调用；升级前应检查项目权限。回滚到旧版本前需重新核对旧开关及模型访问状态。如果没有通过部署 Secret 提供 `PROVIDER_CREDENTIAL_ENCRYPTION_KEY`，服务会在 SQLite 同目录自动生成 `provider_credentials.key` 并在后续启动时自动加载。该密钥不得复用 `ADMIN_TOTP_ENCRYPTION_KEY`，不得写入仓库、镜像或日志。生产环境仍推荐使用部署 Secret；使用自动密钥文件时必须确认数据库目录位于持久卷。SQLite 备份只包含供应商凭证密文，不包含主密钥；灾备时必须分开保管并同时恢复，否则已有渠道凭证无法解密。
+
+新增静态服务 `toc-workspace` 发布 `toc-portal/` 的生产构建。HTTPS 网关将 `/workspace/` 转发到该服务，将 `/api/customer/*` 同源转发到 API 并强制禁止缓存；管理员接口、业务 API、控制台根路径和微信支付回调仍走各自原路由。Compose 启动顺序会等待该静态服务启动后再启动 `api-gateway`。ToC 浏览器会话不承担模型鉴权，客户模型请求仍使用独立业务 Key。
 
 供应商渠道的 QPS/并发上限按渠道凭证跨模型和同项目有效业务 Key 共享。容量状态仅由当前 API 进程维护，不持久化；生产部署必须使用单个 API 副本和单个 Uvicorn worker。若所有健康且兼容渠道满载，客户请求收到本地 `429 provider_channel_capacity_limited` 和 `Retry-After`；管理字段、权限与降低上限后的行为见[供应商渠道容量管理](ADMIN_PROVIDER_CHANNELS.md)。
 
@@ -52,6 +62,8 @@ docker compose exec api-server python -m app.admin_cli reset-totp --username adm
 docker compose up -d --build
 ```
 
+该命令会一并构建并启动 `toc-workspace`。发布前确认 Compose 中 API 的 `env_file`、持久卷、HTTPS 证书挂载和 `PUBLIC_BASE_URL` 已按目标服务器设置；不要把生产环境文件复制进仓库。仅更新工作台静态资源时，可在服务器从目标版本构建并重建 `toc-workspace`，再更新 `api-gateway` 使新路由生效。发布后检查 `/workspace/` 能加载模型广场、`/health` 返回成功，以及客户接口返回 `Cache-Control: no-store`。
+
 健康检查：
 
 ```bash
@@ -60,7 +72,7 @@ curl https://api.example.com/health
 
 ## 3. 对外暴露
 
-使用 Nginx、Caddy 或云负载均衡器终止 HTTPS，再转发到容器的 `8000` 端口。用户业务接口为 `/api/asset-*`、`/api/asset-group/*`、`/v1/*` 和 Seedance 的 `/api/v3/contents/generations/tasks*`。
+使用 Nginx、Caddy 或云负载均衡器终止 HTTPS，再转发到容器的 `8000` 端口。用户业务接口为 `/api/asset-*`、`/api/asset-group/*`、`/v1/*` 和 Seedance 的 `/api/v3/contents/generations/tasks*`。ToC 工作台通过 `/workspace/` 同源发布，其邮箱、模型目录、Key、钱包和用量会话接口位于 `/api/customer/*`；客户模型调用仍走原业务 API。
 
 `/api/internal/*` 使用服务端 Session、`HttpOnly` Cookie 和 CSRF 校验。控制台必须通过 HTTPS 提供，并把 `/api/internal/*` 同源反向代理到 API 容器；当前火山部署由 `https://api.richbest.cn/` 同时提供控制台页面和客户 `/api/*`，管理 Cookie 仅作用于 `/api/internal`。
 
@@ -70,6 +82,13 @@ curl https://api.example.com/health
 - `api.richbest.cn` 的 `/api/internal/*` 仅接受管理员 Session 和 CSRF，响应强制禁止缓存；
 - IP 地址只记录到登录、会话和审计信息，不用于登录限制、白名单或账号权限判断；
 - Cookie 的 `Secure` 属性在生产必须开启。本地纯 HTTP 验收时才临时设置 `ADMIN_COOKIE_SECURE=false`。
+- `toc-workspace` 只提供静态资源，不保存账户或 API Key。`/api/customer/*` 的客户 Session Cookie 与 `/api/internal/*` 管理员 Cookie 相互隔离，工作台前端不会把完整业务 Key 写入浏览器持久存储。
+
+### ToC 发布与回滚
+
+- 发布前完成 ToC 共享项目、销售价、项目渠道和独立事务邮件配置检查，并确认共享项目没有 ToB API Key、没有启用 B2B 月结。生产启用 `TOC_COOKIE_SECURE=true`，`TOC_PUBLIC_BASE_URL` 必须是工作台实际访问的 HTTPS 根地址。
+- 使用 `docker compose up -d --build` 构建发布。验证 `/workspace/`、注册/登录页面静态资源、`/api/customer/*` 的同源路由及 no-store 响应头，并回归健康检查、控制台、`/api/*`、`/api/internal/*`、`/v1/*` 和微信支付回调代理。
+- 若工作台静态页面发布异常，恢复上一版 `toc-workspace` 镜像并重建/重载网关；若需要关闭 ToC，可清空 `TOC_SHARED_PROJECT_NAME` 或撤销事务邮件配置后重启 API，使 ToC 就绪检查关闭功能。两种方式都保留 SQLite 中的 ToC 账户、Key、钱包及历史，不要手工删除迁移表或回滚数据库；ToB 项目和业务 Key 不受影响。
 
 ## 4. 持久化与扩容
 

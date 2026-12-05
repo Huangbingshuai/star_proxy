@@ -153,6 +153,51 @@ BUILTIN_REMOVED_MODEL_ALIASES = frozenset({
 
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS toc_accounts (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    email_normalized TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending_email'
+        CHECK(status IN ('pending_email','active','disabled')),
+    email_verified_at TEXT,
+    disabled_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS toc_sessions (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    csrf_token_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    idle_expires_at TEXT NOT NULL,
+    absolute_expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_toc_sessions_account_expiry
+    ON toc_sessions(account_id, revoked_at, idle_expires_at, absolute_expires_at);
+CREATE TABLE IF NOT EXISTS toc_email_tokens (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    purpose TEXT NOT NULL CHECK(purpose IN ('verify_email','reset_password')),
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    consumed_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_toc_email_tokens_account_purpose
+    ON toc_email_tokens(account_id, purpose, created_at DESC);
+CREATE TABLE IF NOT EXISTS toc_auth_login_limits (
+    identifier_hash TEXT PRIMARY KEY,
+    failed_attempts INTEGER NOT NULL DEFAULT 0 CHECK(failed_attempts >= 0),
+    window_started_at INTEGER NOT NULL,
+    locked_until INTEGER,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS projects (
     name TEXT PRIMARY KEY,
     display_name TEXT NOT NULL,
@@ -165,11 +210,84 @@ CREATE TABLE IF NOT EXISTS api_keys (
     key_prefix TEXT NOT NULL,
     key_hash TEXT NOT NULL UNIQUE,
     project_name TEXT NOT NULL,
+    toc_account_id TEXT,
     status TEXT NOT NULL DEFAULT 'active',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_used_at TEXT,
     deleted_at TEXT,
-    FOREIGN KEY(project_name) REFERENCES projects(name)
+    FOREIGN KEY(project_name) REFERENCES projects(name),
+    FOREIGN KEY(toc_account_id) REFERENCES toc_accounts(id) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS toc_wallet_accounts (
+    account_id TEXT PRIMARY KEY,
+    available_micro INTEGER NOT NULL DEFAULT 0 CHECK(available_micro >= 0),
+    reserved_micro INTEGER NOT NULL DEFAULT 0 CHECK(reserved_micro >= 0),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS toc_wallet_ledger (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    entry_type TEXT NOT NULL CHECK(entry_type IN ('grant','adjustment','reserve','release','charge')),
+    amount_micro INTEGER NOT NULL CHECK(amount_micro >= 0),
+    available_delta_micro INTEGER NOT NULL,
+    reserved_delta_micro INTEGER NOT NULL,
+    source_type TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    actor_admin_id TEXT,
+    usage_id TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(account_id, source_type, source_id, entry_type),
+    FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS idx_toc_wallet_ledger_account_created
+    ON toc_wallet_ledger(account_id, created_at DESC, id);
+CREATE TRIGGER IF NOT EXISTS toc_wallet_ledger_no_update
+BEFORE UPDATE ON toc_wallet_ledger
+BEGIN
+    SELECT RAISE(ABORT, 'ToC wallet ledger is immutable');
+END;
+CREATE TRIGGER IF NOT EXISTS toc_wallet_ledger_no_delete
+BEFORE DELETE ON toc_wallet_ledger
+BEGIN
+    SELECT RAISE(ABORT, 'ToC wallet ledger is immutable');
+END;
+CREATE TABLE IF NOT EXISTS toc_usage_reservations (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    api_key_id TEXT NOT NULL,
+    source_request_id TEXT NOT NULL UNIQUE,
+    idempotency_key TEXT,
+    review_reason TEXT,
+    model_alias TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    pricing_snapshot_json TEXT NOT NULL,
+    reserved_micro INTEGER NOT NULL CHECK(reserved_micro >= 0),
+    actual_micro INTEGER CHECK(actual_micro IS NULL OR actual_micro >= 0),
+    status TEXT NOT NULL DEFAULT 'reserved'
+        CHECK(status IN ('reserved','settled','released','pending_review')),
+    usage_id TEXT,
+    provider_task_id TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    settled_at TEXT,
+    FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE RESTRICT,
+    FOREIGN KEY(api_key_id) REFERENCES api_keys(id) ON DELETE RESTRICT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_toc_reservations_key_idempotency
+    ON toc_usage_reservations(account_id, api_key_id, operation, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_toc_reservations_usage
+    ON toc_usage_reservations(usage_id) WHERE usage_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_toc_reservations_account_status
+    ON toc_usage_reservations(account_id, status, created_at);
+CREATE TABLE IF NOT EXISTS toc_wallet_freezes (
+    account_id TEXT PRIMARY KEY,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE RESTRICT
 );
 CREATE TABLE IF NOT EXISTS request_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1288,8 +1406,28 @@ class Database:
             api_key_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(api_keys)").fetchall()
             }
+            if "toc_account_id" not in api_key_columns:
+                connection.execute(
+                    "ALTER TABLE api_keys ADD COLUMN toc_account_id TEXT "
+                    "REFERENCES toc_accounts(id) ON DELETE RESTRICT"
+                )
             if "deleted_at" not in api_key_columns:
                 connection.execute("ALTER TABLE api_keys ADD COLUMN deleted_at TEXT")
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_api_keys_toc_account_status "
+                "ON api_keys(toc_account_id,status,created_at DESC)"
+            )
+            toc_reservation_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(toc_usage_reservations)").fetchall()
+            }
+            if toc_reservation_columns and "review_reason" not in toc_reservation_columns:
+                connection.execute("ALTER TABLE toc_usage_reservations ADD COLUMN review_reason TEXT")
+            connection.execute("DROP INDEX IF EXISTS idx_toc_reservations_key_idempotency")
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_toc_reservations_key_idempotency "
+                "ON toc_usage_reservations(account_id,api_key_id,operation,idempotency_key) "
+                "WHERE idempotency_key IS NOT NULL"
+            )
             request_log_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(request_logs)").fetchall()
             }
@@ -1933,6 +2071,145 @@ class Database:
             """).fetchall()
         return [dict(row) for row in rows]
 
+    def list_toc_accounts_for_admin(self) -> list[dict[str, Any]]:
+        with self.connect() as connection:
+            rows = connection.execute("""
+                SELECT a.id, a.email, a.status, a.email_verified_at AS emailVerifiedAt,
+                    a.disabled_at AS disabledAt, a.created_at AS createdAt,
+                    COUNT(k.id) AS totalKeyCount,
+                    SUM(CASE WHEN k.status='active' THEN 1 ELSE 0 END) AS activeKeyCount
+                FROM toc_accounts a
+                LEFT JOIN api_keys k ON k.toc_account_id=a.id AND k.status!='deleted'
+                GROUP BY a.id
+                ORDER BY a.created_at DESC, a.id
+            """).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_toc_api_keys(self, account_id: str) -> list[dict[str, Any]]:
+        with self.connect() as connection:
+            rows = connection.execute("""
+                SELECT id, name, key_prefix AS keyPrefix, status,
+                    created_at AS createdAt, last_used_at AS lastUsedAt
+                FROM api_keys
+                WHERE toc_account_id=?
+                ORDER BY created_at DESC, id
+            """, (account_id,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def create_toc_api_key(
+        self,
+        *,
+        account_id: str,
+        key_id: str,
+        name: str,
+        prefix: str,
+        key_hash: str,
+        configured_project_name: str,
+    ) -> dict[str, Any] | None:
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            account = connection.execute(
+                "SELECT status,email_verified_at FROM toc_accounts WHERE id=?", (account_id,)
+            ).fetchone()
+            project = connection.execute(
+                "SELECT name FROM projects WHERE name=? COLLATE NOCASE", (configured_project_name,)
+            ).fetchone()
+            if account is None or account["status"] != "active" or account["email_verified_at"] is None:
+                return None
+            if project is None or connection.execute(
+                "SELECT 1 FROM api_keys WHERE project_name=? AND toc_account_id IS NULL LIMIT 1",
+                (project["name"],),
+            ).fetchone() is not None:
+                return None
+            connection.execute(
+                "INSERT INTO api_keys(id,name,key_prefix,key_hash,project_name,toc_account_id,status) "
+                "VALUES (?,?,?,?,?,?, 'active')",
+                (key_id, name, prefix, key_hash, project["name"], account_id),
+            )
+            row = connection.execute("""
+                SELECT id, name, key_prefix AS keyPrefix, status,
+                    created_at AS createdAt, last_used_at AS lastUsedAt
+                FROM api_keys WHERE id=? AND toc_account_id=?
+            """, (key_id, account_id)).fetchone()
+            return dict(row)
+
+    def disable_toc_api_key(self, account_id: str, key_id: str) -> bool:
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT status FROM api_keys WHERE id=? AND toc_account_id=?", (key_id, account_id)
+            ).fetchone()
+            if row is None or row["status"] == "deleted":
+                return False
+            if row["status"] == "active":
+                connection.execute(
+                    "UPDATE api_keys SET status='disabled' WHERE id=? AND toc_account_id=? AND status='active'",
+                    (key_id, account_id),
+                )
+        return True
+
+    def disable_toc_account_by_admin(
+        self,
+        account_id: str,
+        *,
+        actor: str,
+        actor_id: str,
+        source_ip: str | None,
+        user_agent: str | None,
+    ) -> dict[str, Any] | None:
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            account = connection.execute(
+                "SELECT id,status FROM toc_accounts WHERE id=?", (account_id,)
+            ).fetchone()
+            if account is None:
+                return None
+
+            previous_status = str(account["status"])
+            connection.execute(
+                "UPDATE toc_accounts SET status='disabled',disabled_at=COALESCE(disabled_at,CURRENT_TIMESTAMP),"
+                "updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (account_id,),
+            )
+            revoked_sessions = connection.execute(
+                "UPDATE toc_sessions SET revoked_at=CURRENT_TIMESTAMP "
+                "WHERE account_id=? AND revoked_at IS NULL",
+                (account_id,),
+            ).rowcount
+            disabled_keys = connection.execute(
+                "UPDATE api_keys SET status='disabled' "
+                "WHERE toc_account_id=? AND status='active'",
+                (account_id,),
+            ).rowcount
+            self.write_admin_audit(
+                actor=actor,
+                actor_id=actor_id,
+                source_ip=source_ip,
+                user_agent=user_agent,
+                action="admin.toc_account.disable",
+                target_type="toc_account",
+                target_id=account_id,
+                before={"status": previous_status},
+                after={
+                    "status": "disabled",
+                    "revokedSessions": revoked_sessions,
+                    "disabledKeys": disabled_keys,
+                    "historyPreserved": True,
+                },
+                connection=connection,
+            )
+            row = connection.execute("""
+                SELECT a.id, a.email, a.status, a.email_verified_at AS emailVerifiedAt,
+                    a.disabled_at AS disabledAt, a.created_at AS createdAt,
+                    COUNT(k.id) AS totalKeyCount,
+                    SUM(CASE WHEN k.status='active' THEN 1 ELSE 0 END) AS activeKeyCount
+                FROM toc_accounts a
+                LEFT JOIN api_keys k ON k.toc_account_id=a.id AND k.status!='deleted'
+                WHERE a.id=?
+                GROUP BY a.id
+            """, (account_id,)).fetchone()
+            return dict(row)
+
     def create_api_key(self, key_id: str, name: str, prefix: str, key_hash: str, project_name: str) -> None:
         with self.connect() as connection:
             connection.execute(
@@ -2020,7 +2297,11 @@ class Database:
     def find_api_key(self, key_hash: str) -> dict[str, Any] | None:
         with self.connect() as connection:
             row = connection.execute(
-                "SELECT id, project_name AS projectName FROM api_keys WHERE key_hash = ? AND status = 'active' LIMIT 1",
+                "SELECT k.id,k.project_name AS projectName FROM api_keys k "
+                "LEFT JOIN toc_accounts a ON a.id=k.toc_account_id "
+                "WHERE k.key_hash=? AND k.status='active' AND "
+                "(k.toc_account_id IS NULL OR (a.status='active' AND a.email_verified_at IS NOT NULL)) "
+                "LIMIT 1",
                 (key_hash,),
             ).fetchone()
         return self._dict(row)

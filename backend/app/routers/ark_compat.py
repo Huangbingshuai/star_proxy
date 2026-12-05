@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse, Response
 
 from ..errors import ApiError
 from ..security import ModelPrincipalDependency, acquire_model_quota
+from ..toc_requests import failed_request_outcome, reserve_toc_request
 
 
 router = APIRouter(prefix="/api/v3", tags=["火山方舟兼容视频中转"])
@@ -78,14 +79,34 @@ async def create_video_task(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ):
     payload = _video_payload(raw)
-    data = await request.app.state.provider_relay.create_ark_video(
-        principal,
-        str(payload["model"]).strip(),
-        payload,
-        _idempotency_key(idempotency_key),
-        acquire_quota=lambda: acquire_model_quota(request, principal),
-        request_state=request.scope['state'],
+    normalized_key = _idempotency_key(idempotency_key)
+    alias = str(payload["model"]).strip()
+    reservation = await reserve_toc_request(
+        request, principal, alias=alias, operation="video", payload=payload,
+        idempotency_key=normalized_key,
     )
+    payload = reservation["payload"]
+    reservation_id = reservation["reservationId"]
+    try:
+        data = await request.app.state.provider_relay.create_ark_video(
+            principal,
+            alias,
+            payload,
+            normalized_key,
+            acquire_quota=lambda: acquire_model_quota(request, principal),
+            request_state=request.scope['state'],
+        )
+    except BaseException as error:
+        task_id = request.app.state.toc_wallet.find_task_id(principal.id, "video", normalized_key)
+        if not task_id and isinstance(getattr(error, "details", None), dict):
+            task_id = error.details.get("taskId")
+        request.app.state.toc_wallet.finish_request(
+            reservation_id,
+            outcome=failed_request_outcome(error),
+            task_id=task_id,
+        )
+        raise
+    request.app.state.toc_wallet.attach_task(reservation_id, str(data["id"]))
     return JSONResponse(content={"id": data["id"]})
 
 
@@ -96,7 +117,9 @@ async def get_video_task(task_id: str, request: Request, principal: ModelPrincip
         raise ApiError('视频任务不存在', 404, 'video_task_not_found')
     request.app.state.model_rate.check(principal, task['model_alias'], 'query', existing_task=True, request_state=request.scope['state'])
     await acquire_model_quota(request, principal)
-    return await request.app.state.provider_relay.refresh_ark_video(principal, task_id)
+    data = await request.app.state.provider_relay.refresh_ark_video(principal, task_id)
+    request.app.state.toc_wallet.settle_task(task_id)
+    return data
 
 
 @router.delete("/contents/generations/tasks/{task_id}")
@@ -107,4 +130,5 @@ async def delete_video_task(task_id: str, request: Request, principal: ModelPrin
     request.app.state.model_rate.check(principal, task['model_alias'], 'cancel', existing_task=True, request_state=request.scope['state'])
     await acquire_model_quota(request, principal)
     await request.app.state.provider_relay.cancel_ark_video(principal, task_id)
+    request.app.state.toc_wallet.settle_task(task_id)
     return Response(status_code=204)

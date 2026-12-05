@@ -2,7 +2,7 @@
 
 ## 内容来源
 
-`backend/CLIENT_API.md` 是客户入口，`backend/docs/client-api/` 是接口参考。左侧按供应商组织，每个模型条目展示适用的示例、参数和结果；11 项素材接口归入“火山引擎 → 素材接口”，按操作独立展示。独立文件 `backend/CLIENT_API.html` 与控制台的 `public/docs/client-api.html` 必须字节一致。
+`backend/CLIENT_API.md` 是客户入口，`backend/docs/client-api/` 是接口参考，ToC 注册、模型广场、Key、钱包及用量契约收录在 `toc-workspace.md`。左侧按接入流程、供应商和模型组织，每个模型条目展示适用的示例、参数和结果；11 项素材接口归入“火山引擎 → 素材接口”，按操作独立展示。独立文件 `backend/CLIENT_API.html` 与控制台的 `public/docs/client-api.html` 必须字节一致。
 
 `models.json` 仅保存公开模型名称、类型、静态能力和默认渠道类型，不含真实上游模型 ID 或凭证。`model-guides.mjs` 按实际渠道能力为当前目录生成供应商/模型页，同时生成 Markdown 阅读版 `backend/docs/client-api/model-reference.md`；MaxModel 厂商归属和渠道能力来自版本化官方目录快照。不要手工修改生成文件。新增模型时同步更新模型元数据，契约测试会校验模型别名覆盖。素材操作从 `assets.md` 的独立章节生成，不维护第二份参数。
 

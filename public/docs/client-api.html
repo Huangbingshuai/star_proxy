@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="description" content="星辰平台 API：模型目录、价格、文本、图片、视频、向量、音频与素材接口参考">
-<meta name="source-hash" content="630e6f738c125275c8c2e70ac2fabf043c87f33a2c7d0601d3e7ac4ff9d31f4d"><title>星辰平台 · API 接口文档</title><style>:root{color-scheme:light;--ink:#233a34;--muted:#64746e;--line:#ece5dd;--coral:#d94d3e;--warm:#fff8f3;--green:#174f40}
+<meta name="source-hash" content="5c915c617e92b298c06ed945e7709fc4d0542fce45e38d06d648b889aaab6819"><title>星辰平台 · API 接口文档</title><style>:root{color-scheme:light;--ink:#233a34;--muted:#64746e;--line:#ece5dd;--coral:#d94d3e;--warm:#fff8f3;--green:#174f40}
 /* Keep the supplied portrait logo intact, including its wordmark. */
 .topbar .brand-mark{width:32px;height:48px;flex:0 0 32px;border-radius:0;background:transparent}.brand-mark img{display:block;width:100%;height:100%;object-fit:contain}
 *{box-sizing:border-box}html{scroll-padding-top:94px}body{margin:0;background:#fff;color:var(--ink);font:15px/1.8 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}a{color:var(--green);text-decoration:none}a:hover{text-decoration:underline}button,input{font:inherit}button{cursor:pointer}button:focus-visible,a:focus-visible,input:focus-visible,pre:focus-visible,.table-wrap:focus-visible{outline:3px solid #f4a48c;outline-offset:3px}button{border:1px solid var(--line);border-radius:12px;background:white;padding:7px 13px;color:var(--ink);font-size:12px;font-weight:650}button:hover{background:var(--warm)}
@@ -27,6 +27,7 @@ body{font-size:14px;color:#283044}.topbar{height:66px;padding:0 24px;backdrop-fi
 <div id="search-status" role="status" aria-live="polite"></div><nav id="search-results" aria-label="搜索结果" hidden></nav><nav id="navigation" aria-label="模型与素材接口"><a class="page-link" href="#start" data-page="start" title="快速开始"><span>快速开始</span></a>
 <a class="page-link" href="#basics" data-page="basics" title="鉴权与通用约定"><span>鉴权与通用约定</span></a>
 <a class="page-link" href="#models" data-page="models" title="模型目录与价格"><span>模型目录与价格</span></a>
+<a class="page-link" href="#toc-workspace" data-page="toc-workspace" title="ToC 自助工作台"><span>ToC 自助工作台</span></a>
 <a class="page-link" href="#maxmodel-catalog" data-page="maxmodel-catalog" title="MaxModel 与阿里模型目录"><span>MaxModel 与阿里模型目录</span></a>
 <a class="page-link" href="#errors" data-page="errors" title="错误与安全重试"><span>错误与安全重试</span></a><p class="nav-label">模型厂商 API</p><details class="nav-folder supplier-folder" data-supplier="anthropic"><summary>Anthropic<span>15 模型</span></summary><div><a class="page-link" href="#model-claude-fable-5" data-page="model-claude-fable-5" title="claude-fable-5"><span>claude-fable-5 · MaxModel 中转</span><small class="method method-post">POST</small></a>
 <a class="page-link" href="#model-claude-fable-5-1" data-page="model-claude-fable-5-1" title="claude-fable-5-1"><span>claude-fable-5-1 · MaxModel 中转</span><small class="method method-post">POST</small></a>
@@ -219,9 +220,9 @@ body{font-size:14px;color:#283044}.topbar{height:66px;padding:0 24px;backdrop-fi
 <a class="page-link" href="#audio" data-page="audio" title="语音与音频"><span>语音与音频</span></a></div></details></nav>
 <div class="sidebar-foot"><span class="dot"></span>HTTP API · Bearer Key<br><code>api.richbest.cn</code></div></aside>
 <main id="main" tabindex="-1"><div class="breadcrumb">开发者文档 <span>/</span> <span id="current-page">快速开始</span></div><noscript><p>当前已展示全部文档；启用 JavaScript 后可使用分类导航、搜索和代码复制。</p></noscript><article class="docs-page" id="start" data-kind="reference" data-label="快速开始"><h1 id="start--星辰平台-api-文档">星辰平台 API 文档</h1>
-<p>版本：6.6.0 · 更新日期：2026-12-03</p>
-<p>统一调用文本、图片、视频、向量和音频模型，并管理项目素材。正式地址：<code>https://api.richbest.cn</code>。</p>
-<p>你只需要管理员签发的业务 API Key。需要使用哪个模型，请联系管理员为项目开通；项目下现有有效 Key 无需重新签发。可用型号及能力以 <code>/v1/models</code> 为准，人民币税前价目以 <code>/v1/pricing</code> 为准。</p>
+<p>版本：6.6.0 · 更新日期：2026-12-05</p>
+<p>统一调用文本、图片、视频、向量和音频模型，并管理项目素材。正式地址：<code>https://api.richbest.cn</code>；ToC 客户工作台位于同源 <code>/workspace/</code>。</p>
+<p>调用当前模型和素材业务接口需要业务 API Key。现有 ToB 项目继续由管理员签发 Key 并开通模型；ToC 用户注册工作台账户后可创建多个业务 Key，这些 Key 共享一个平台专用火山项目及账户余额。账户免费余额由管理员手动发放，不开放在线充值；ToC 项目不能关联 ToB Key 或启用 B2B 月结。工作台账户会话不能替代业务 Key。可用型号及能力以 <code>/v1/models</code> 为准，人民币税前价目以 <code>/v1/pricing</code> 为准。</p>
 <p>模型接口默认启用按 Key、模型和操作分别计数的 QPS 限流。文本和向量模型默认 5 QPS，模型名含 Lite、Mini、Flash 或 Fast 的文本/向量模型默认 10 QPS；图片和语音默认 2 QPS；视频创建默认 1 QPS；异步查询默认 5 QPS，取消任务默认 2 QPS。管理员可在控制台按 Key 调整，不能超过文本/向量 50、图片/语音/查询/取消 20、视频创建 10 QPS 的硬上限。超过本地速率时返回 <code>429 model_rate_limited</code> 和整数秒 <code>Retry-After</code>，等待后再重试；该拒绝发生在供应商调用、模型额度预占和任务创建之前。图片、视频重试仍须沿用原 <code>Idempotency-Key</code> 和请求体。</p>
 <p>超级管理员还可为供应商渠道配置共享 QPS 和并发上限；限额按渠道跨模型、跨同项目业务 Key 生效。若请求通过 Key/模型限流但项目内所有兼容且健康的渠道均已满载，平台返回 <code>429 provider_channel_capacity_limited</code> 和整数秒 <code>Retry-After</code>，不会调用上游；这是平台渠道容量拒绝，与供应商返回的 <code>429</code> 不同。未配置的渠道容量维度不设渠道级上限。</p>
 <p><a href="#start">HTML 阅读版</a> · <a href="#models--模型与接口对照表">模型与接口对照表</a> · <a href="#errors">错误与安全重试</a></p>
@@ -290,6 +291,9 @@ request = urllib.request.Request(
 with urllib.request.urlopen(request, timeout=1900) as response:
     print(json.loads(response.read()))</code></pre></div>
 <p>从 <code>choices[0].message.content</code> 读取回答。需要流式输出时设置 <code>stream=true</code>，逐段读取 SSE，见<a href="#text--chat-completions">文本流式示例</a>。</p>
+<h2 id="start--toc-自助工作台账户与会话">ToC 自助工作台账户与会话</h2>
+<p>ToC 用户可在同源 /workspace/ 注册并登录。账户 Cookie 仅用于工作台接口，调用模型和素材仍需独立的 vap_live_* Bearer Key。一个客户账户可创建多个 Key；所有 ToC 账户共用平台专用项目，账户下所有 Key 共用余额。免费余额由管理员手动发放，不开放在线充值；共享项目不得绑定 ToB Key 或启用 B2B 月结。</p>
+<p>真实模型费用超过该请求预占时，账户会被冻结并返回 HTTP 423 <code>toc_wallet_frozen</code>。获授权普通管理员可在控制台按系统成功用量和请求受理时价目快照核对结算；余额不足时先发放免费额度后重试。结算需要当前密码，追加不可变账本和审计，账户全部待核对用量结清后才恢复调用。完整注册、会话与 CSRF、模型广场、Key 生命周期、钱包/用量字段和错误响应见<a href="#toc-workspace">ToC 工作台客户 API</a>。</p>
 <h2 id="start--按模型查阅">按模型查阅</h2>
 <p>左侧按模型厂商展示模型；同一模型不同渠道的参数和能力可能不同。实际接入类型以 <code>/v1/models</code> 的 <code>providers</code> 为准，<code>/v1/models</code> 的 <code>manufacturer</code> 表示模型厂商。销售价按模型和账期统一配置，切换渠道不改变单价；项目折扣另行应用。管理员可为项目模型配置多个渠道和权重；每个请求只在能力兼容且健康可用的候选中按相对权重随机选择。确定上游尚未受理的连接故障时，服务端会在同一请求内尝试其他渠道；结果未知或上游可能已受理时不会重试。所有模型仍通过星辰平台业务 Key 调用。</p>
 <div class="table-wrap" tabindex="0"><table>
@@ -384,7 +388,7 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 </tr>
 </tbody></table></div>
 <h2 id="start--接口总览">接口总览</h2>
-<p>所有路径相对正式 API 根地址。除 <code>GET /health</code> 外均使用业务 Bearer Key；JSON 请求携带 <code>Content-Type: application/json</code>。</p>
+<p>以下表格列出健康检查、素材和模型业务接口，路径相对正式 API 根地址；除 <code>GET /health</code> 外均使用业务 Bearer Key。ToC 账户认证接口使用上一节所述的独立账户会话，不属于此表格。JSON 请求携带 <code>Content-Type: application/json</code>。</p>
 <div class="table-wrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -2121,6 +2125,244 @@ with urllib.request.urlopen(request, timeout=1900) as response:
 <p>供应商用量明细和供应商费用不会作为客户销售账单依据。具体人民币单价以 <code>/v1/pricing</code> 为准。</p>
 <p>缺失销售价格或缺失的真实细分用量进入待核算，不默认免费。客户价格接口返回人民币销售单价；渠道变化不会自动改变模型单价。</p>
 <p><code>billing_enabled=false</code> 只表示项目未启用本系统账单归集，不代表供应商调用免费。该公开接口不提供账单、调整项或支付状态。</p>
+</article>
+<article class="docs-page" id="toc-workspace" data-kind="reference" data-label="ToC 自助工作台"><h1 id="toc-workspace--toc-工作台客户-api">ToC 工作台客户 API</h1>
+<p>ToC 用户使用独立账户会话访问工作台；模型调用仍使用业务 Bearer Key。工作台账户、模型广场、多 Key、钱包、用量筛选和错误约定如下。</p>
+<h2 id="toc-workspace--账户与会话">账户与会话</h2>
+<p>ToC 用户可在 <code>/workspace/</code> 注册并登录工作台。工作台账户会话与 ToB 管理员签发的业务 API Key 是两套凭据：账户 Cookie 只用于工作台账户接口，不能代替业务 Key 调用模型或素材接口。下面的认证接口相对 <code>TOC_PUBLIC_BASE_URL</code> 所配置的同源站点地址请求，JSON 请求使用 <code>Content-Type: application/json</code>。</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>请求字段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>POST</code></td>
+<td><code>/api/customer/auth/register</code></td>
+<td><code>email</code>、<code>password</code></td>
+<td>注册并发送验证邮件，返回 HTTP 202。密码长度为 14–128 个字符，不能与邮箱相同。</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/api/customer/auth/verify-email</code></td>
+<td><code>token</code></td>
+<td>消费验证邮件中的一次性令牌；令牌有效期为 1 小时。</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/api/customer/auth/resend-verification</code></td>
+<td><code>email</code></td>
+<td>重发验证邮件，返回 HTTP 202。</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/api/customer/auth/login</code></td>
+<td><code>email</code>、<code>password</code></td>
+<td>登录成功后设置账户会话 Cookie，并返回 <code>account</code>、<code>csrfToken</code> 和 <code>absoluteExpiresAt</code>。</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/customer/auth/session</code></td>
+<td>无</td>
+<td>使用会话 Cookie 查询当前账户，并取得当前 CSRF 令牌。</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/api/customer/auth/logout</code></td>
+<td>无</td>
+<td>需要有效会话和 CSRF 校验；撤销当前会话并清除 Cookie。</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/api/customer/auth/password-reset/request</code></td>
+<td><code>email</code></td>
+<td>请求密码重置邮件，返回 HTTP 202。</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/api/customer/auth/password-reset/complete</code></td>
+<td><code>token</code>、<code>newPassword</code></td>
+<td>使用一次性重置令牌修改密码；完成后撤销该账户的全部会话。</td>
+</tr>
+</tbody></table></div>
+<h3 id="toc-workspace--模型广场目录">模型广场目录</h3>
+<p>工作台模型广场使用客户账户会话读取平台共享项目目录，不需要先创建业务 Key。不同账户读取相同的目录。接口只返回共享项目当前有可用渠道、已确认能力和有效 ToC 价目的模型；缺少计量价格或没有可安全预占模式的模型不会出现在目录中。返回的 <code>capabilities</code> 只列可调用模式；客户不能通过查询参数选择项目、渠道或供应商。</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>请求字段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>GET</code></td>
+<td><code>/api/customer/models</code></td>
+<td>无</td>
+<td>返回共享目录，字段为 <code>month</code>、<code>currency</code>、<code>taxInclusive</code> 和 <code>data</code>。</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/customer/models/{modelId}</code></td>
+<td>无</td>
+<td>返回 <code>{&quot;model&quot;:{...}}</code>；模型不存在、未开放或缺少价目时返回 HTTP 404 <code>toc_model_not_found</code>。</td>
+</tr>
+</tbody></table></div>
+<p>模型项包含：</p>
+<ul>
+<li><code>id</code>：客户在模型请求中使用的公开模型 ID；<code>displayName</code>、<code>manufacturer</code> 和 <code>modality</code> 用于展示和筛选。</li>
+<li><code>capabilities</code>：当前供应商能力目录已确认且满足 ToC 计量约束的接口能力。初版只开放具有有效 Token 计价的文本模式、具有图片计价的图片生成模式、具有视频秒数计价的视频模式；没有有限预占策略的音频和向量模式不会出现在目录中。未列出的能力不应尝试调用。</li>
+<li><code>prices</code>：当前模型的有效销售价规则。每项包含 <code>metric</code>、<code>dimension</code>、<code>unitSize</code>、<code>unit</code>、<code>listPriceYuan</code> 和 <code>effectivePriceYuan</code>。价格是人民币税前十进制字符串，按 <code>unitSize</code> 个 <code>unit</code> 计价；例如 <code>input_tokens</code> 且 <code>unitSize=1000000</code> 表示每百万输入 Token。<code>dimension</code> 用于区分模型的计价维度，例如视频分辨率。显式配置的 <code>0.000000</code> 与缺少价目不同。</li>
+<li><code>requestLimits</code>：后端实际强制的单次上限和最高预占额。文本请求体最多 64 KiB、最多 32 条消息或输入项、输出最多 8192 Token；图片请求最多 64 KiB，生成图与参考图合计最多 4 张，输出不超过标准 2K（2,610,000 像素）；视频请求体最多 64 KiB、时长不超过 10 秒且不超过模型自身上限、分辨率不超过 720p。视频 <code>supportedResolutions</code> 列出同时受模型支持且已配置售价的具体档位；请求只能使用其中一项。每次请求最高预占金额为人民币 10 元。模型自身能力更低时，以目录显示的限制为准。</li>
+<li><code>month</code>：价目适用的当前自然月。目录不返回渠道、供应商凭证、上游模型 ID、Base URL、权重或内部路由信息。</li>
+</ul>
+<p>目录查询需要有效的 <code>toc_session</code> Cookie，并设置 <code>Cache-Control: no-store</code>。已登录账户失效时返回 HTTP 401；共享项目、邮件等 ToC 前置配置不就绪时返回 HTTP 503 <code>toc_workbench_unavailable</code>。目录可用不代表所有请求参数都可接受；服务端会对 ToC 模型请求强制执行计量和最高预占额所需的输入上限。</p>
+<h3 id="toc-workspace--模型调用预占与结算">模型调用、预占与结算</h3>
+<p>模型调用始终使用 <code>Authorization: Bearer &lt;vap_live_* 业务 Key&gt;</code>。文本可使用 <code>/v1/chat/completions</code> 或 <code>/v1/responses</code>；图片生成使用 <code>/v1/images/generations</code>；目录开放的视频模型使用 <code>/api/v3/contents/generations/tasks</code>，随后以返回的任务 ID 查询 <code>/api/v3/contents/generations/tasks/{taskId}</code>。图片和视频创建请求必须带 <code>Idempotency-Key</code>；同一业务 Key、同一接口和同一幂等键只能对应同一请求体，换请求体返回 HTTP 409 <code>idempotency_key_conflict</code>。ToC 视频请求不支持 <code>frames</code>、草稿任务、视频或音频参考输入；可以提供最多 4 张模型支持的图片参考。图片请求的尺寸必须能映射到已定价的标准 2K 档。</p>
+<p>每次请求在转发前按当前有效价目快照计算有限最高费用，并从账户共享可用余额原子预占；不同 Key 共用同一可用余额。最高预占超过 10 元、缺少价目或计量字段不完整时，服务端在调用上游前拒绝请求。余额不足返回 HTTP 402 <code>toc_wallet_balance_insufficient</code>；请求参数超过目录限制返回 HTTP 413 或 422；账户因真实费用异常超出预占额而被冻结时，返回 HTTP 423 <code>toc_wallet_frozen</code>。</p>
+<p>同步与流式文本、图片和视频任务都按 <code>inference_usage</code> 中供应商成功返回的真实用量结算，价格使用受理时的快照。明确未受理或确认失败且无成功用量时释放预占；连接中断、结果未知、用量缺失或计量维度不完整时保持预占并标记 <code>pending_review</code>，不会按零扣款。视频轮询和后台恢复会继续检查已关联任务；系统不会因重启自动释放结果未知的预占。客户钱包可查询待处理预占和 <code>reviewRequired</code> 状态；真实费用超过该请求预占时账户模型调用会暂停，等待管理员核对。</p>
+<p>超额待核对记录仅允许获授权的普通管理员在管理控制台中处理。管理员核对时，系统重新按该请求保存的成功用量和受理时价目快照计算费用，不允许手工输入结算金额；结算会消费原预占，并从账户可用余额扣除超过预占的部分。可用余额不足时结算返回 HTTP 409 <code>toc_wallet_balance_insufficient</code> 并保留预占和冻结，管理员须先发放免费额度再重试。结算操作要求当前管理员密码、记录核对说明，写入不可变账本及审计；账户所有待核对记录都结清后才解除模型调用冻结。结果未知或系统计量不足的记录不能由该操作按零释放。ToC 共享项目必须保持 B2B 月结关闭，避免与账户钱包重复计费。</p>
+<h3 id="toc-workspace--多-key-管理">多 Key 管理</h3>
+<p>已验证且有效的账户可以创建多个独立业务 Key。每个 Key 都由服务端绑定到当前账户和 <code>TOC_SHARED_PROJECT_NAME</code> 配置的共享项目；请求体只接收 <code>name</code>，客户不能选择或覆盖 <code>projectName</code>。共享项目的可用模型和项目级额度由平台配置。</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>请求字段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>GET</code></td>
+<td><code>/api/customer/keys</code></td>
+<td>无</td>
+<td>返回当前账户的 Key 列表：<code>id</code>、<code>name</code>、<code>keyPrefix</code>、<code>status</code>、<code>createdAt</code>、<code>lastUsedAt</code>。不返回完整 Key 或校验哈希。</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/api/customer/keys</code></td>
+<td><code>name</code></td>
+<td>需要会话与 CSRF 校验。创建成功返回 HTTP 201，以及 <code>apiKey</code> 摘要和仅在本次响应出现的 <code>secret</code> 完整 Key。</td>
+</tr>
+<tr>
+<td><code>PUT</code></td>
+<td><code>/api/customer/keys/{keyId}/disable</code></td>
+<td>无</td>
+<td>需要会话与 CSRF 校验；只允许停用当前账户自己的 Key。成功返回 <code>{&quot;disabled&quot;:true}</code>。</td>
+</tr>
+</tbody></table></div>
+<p><code>status</code> 为 <code>active</code>、<code>disabled</code> 或 <code>deleted</code>；<code>deleted</code> 表示管理员已删除但系统为保留历史而留下的 Key 记录。下列 curl 命令中的 Cookie、Origin 和 CSRF 环境变量应从当前同源登录会话取得；浏览器工作台会自动携带 Cookie。</p>
+<p>创建示例：</p>
+<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl &quot;$BASE_URL/api/customer/keys&quot; \
+  -H &quot;Cookie: $TOC_COOKIE&quot; \
+  -H &quot;Origin: $TOC_ORIGIN&quot; \
+  -H &quot;X-CSRF-Token: $TOC_CSRF&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{&quot;name&quot;:&quot;生产服务&quot;}&#39;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
+const endpoint = &quot;/api/customer/keys&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
+const headers = {
+  &quot;Cookie&quot;: &quot;$TOC_COOKIE&quot;,
+  &quot;Origin&quot;: &quot;$TOC_ORIGIN&quot;,
+  &quot;X-CSRF-Token&quot;: &quot;$TOC_CSRF&quot;,
+  &quot;Content-Type&quot;: &quot;application/json&quot;,
+  &quot;Authorization&quot;: &quot;Bearer REPLACE_API_KEY&quot;
+};
+headers.Authorization = &quot;Bearer &quot; + apiKey;
+const body = {
+  &quot;name&quot;: &quot;生产服务&quot;
+};
+const response = await fetch(&quot;https://api.richbest.cn&quot; + endpoint, {
+  method: &quot;POST&quot;, headers,
+  body: JSON.stringify(body),
+});
+if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+console.log(await response.json());</code></pre><pre tabindex="0" data-language="python" hidden><code>import json
+import os
+import urllib.request
+endpoint = &quot;/api/customer/keys&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
+headers = json.loads(&quot;{\&quot;Cookie\&quot;:\&quot;$TOC_COOKIE\&quot;,\&quot;Origin\&quot;:\&quot;$TOC_ORIGIN\&quot;,\&quot;X-CSRF-Token\&quot;:\&quot;$TOC_CSRF\&quot;,\&quot;Content-Type\&quot;:\&quot;application/json\&quot;,\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;}&quot;)
+headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
+payload = json.loads(&quot;{\&quot;name\&quot;:\&quot;生产服务\&quot;}&quot;)
+data = json.dumps(payload, ensure_ascii=False).encode(&quot;utf-8&quot;)
+request = urllib.request.Request(
+    &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;POST&quot;
+)
+with urllib.request.urlopen(request, timeout=1900) as response:
+    print(json.loads(response.read()))</code></pre></div>
+<p><code>secret</code> 是完整的 <code>vap_live_*</code> 业务 Key，只在创建响应中返回一次；列表和后续接口不会再次显示。请在创建后立即保存到安全的 Secret 存储中。后续模型或素材请求继续使用与 ToB 相同的 Bearer 鉴权头：<code>Authorization: Bearer &lt;完整业务 Key&gt;</code>；工作台会话 Cookie 不能代替它。</p>
+<p>停用示例：</p>
+<div class="code-block"><div class="code-head"><div class="code-tabs" role="tablist" aria-label="请求示例语言"><button type="button" class="code-tab" role="tab" aria-selected="true" tabindex="0" data-language="shell">Shell</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="javascript">JavaScript</button><button type="button" class="code-tab" role="tab" aria-selected="false" tabindex="-1" data-language="python">Python</button></div><button type="button" class="copy-code" aria-label="复制代码">复制代码</button></div><pre tabindex="0" data-language="shell" ><code>curl -X PUT &quot;$BASE_URL/api/customer/keys/$KEY_ID/disable&quot; \
+  -H &quot;Cookie: $TOC_COOKIE&quot; \
+  -H &quot;Origin: $TOC_ORIGIN&quot; \
+  -H &quot;X-CSRF-Token: $TOC_CSRF&quot;</code></pre><pre tabindex="0" data-language="javascript" hidden><code>const apiKey = process.env.API_KEY; // 仅在服务器保存
+const endpoint = &quot;/api/customer/keys/$KEY_ID/disable&quot;.replace(&quot;$TASK_ID&quot;, process.env.TASK_ID ?? &quot;task_id&quot;);
+const headers = {
+  &quot;Cookie&quot;: &quot;$TOC_COOKIE&quot;,
+  &quot;Origin&quot;: &quot;$TOC_ORIGIN&quot;,
+  &quot;X-CSRF-Token&quot;: &quot;$TOC_CSRF&quot;,
+  &quot;Authorization&quot;: &quot;Bearer REPLACE_API_KEY&quot;
+};
+headers.Authorization = &quot;Bearer &quot; + apiKey;
+const response = await fetch(&quot;https://api.richbest.cn&quot; + endpoint, {
+  method: &quot;PUT&quot;, headers,
+});
+if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+console.log(await response.json());</code></pre><pre tabindex="0" data-language="python" hidden><code>import json
+import os
+import urllib.request
+endpoint = &quot;/api/customer/keys/$KEY_ID/disable&quot;.replace(&quot;$TASK_ID&quot;, os.environ.get(&quot;TASK_ID&quot;, &quot;task_id&quot;))
+headers = json.loads(&quot;{\&quot;Cookie\&quot;:\&quot;$TOC_COOKIE\&quot;,\&quot;Origin\&quot;:\&quot;$TOC_ORIGIN\&quot;,\&quot;X-CSRF-Token\&quot;:\&quot;$TOC_CSRF\&quot;,\&quot;Authorization\&quot;:\&quot;Bearer REPLACE_API_KEY\&quot;}&quot;)
+headers[&quot;Authorization&quot;] = &quot;Bearer &quot; + os.environ[&quot;API_KEY&quot;]
+data = None
+request = urllib.request.Request(
+    &quot;https://api.richbest.cn&quot; + endpoint, data=data, headers=headers, method=&quot;PUT&quot;
+)
+with urllib.request.urlopen(request, timeout=1900) as response:
+    print(json.loads(response.read()))</code></pre></div>
+<p>Key 停用后业务鉴权会立即拒绝该 Key。Key 记录及已产生的任务、用量和账务关联会保留；重复停用返回成功。跨账户 Key 与不存在的 Key 均返回 HTTP 404 <code>toc_api_key_not_found</code>，不泄漏目标记录状态。Key 创建期间若共享项目、账户或工作台启用条件不可用，返回 HTTP 503 <code>toc_workbench_unavailable</code>。</p>
+<p>Key 名称为空或超过 100 个字符时返回 HTTP 422 参数校验错误，不会创建 Key。</p>
+<h3 id="toc-workspace--账户钱包与用量历史">账户钱包与用量历史</h3>
+<p>账户免费额度由平台普通管理员手动发放，客户不能在线充值。账户下所有 Key 共享可用余额；余额、预占和账本均从当前工作台会话确定账户，不接受客户提交账户 ID。</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>查询字段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>GET</code></td>
+<td><code>/api/customer/wallet</code></td>
+<td><code>limit</code>（1–200，默认 100）</td>
+<td>返回 <code>wallet</code> 当前可用余额与预占、最近的只读 <code>ledger</code>，以及状态为 <code>reserved</code> 或 <code>pending_review</code> 的 <code>reservations</code>。</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/customer/usage</code></td>
+<td><code>startDate</code>、<code>endDate</code>（<code>YYYY-MM-DD</code>，含首尾日期）、<code>keyId</code>、<code>model</code>、<code>limit</code>（1–200，默认 100）</td>
+<td>按 UTC 记录时间、所属 Key 和模型筛选真实用量，返回最新记录。</td>
+</tr>
+</tbody></table></div>
+<p>金额和微元均以十进制字符串返回。用量项包含 Key 名称、模型、结果状态、<code>usageStatus</code>、非空的真实计量字段、<code>usageUnit</code>，以及预占状态、预占金额和最终 <code>billedYuan</code>。<code>usageStatus</code> 可为 <code>known</code>、<code>partial</code> 或 <code>unknown</code>；未知计量值及尚未结算的 <code>billedYuan</code> 为 <code>null</code>，不会按零估算。只有存在已结算钱包预占时才返回最终扣款金额。</p>
+<p>停用 Key 的历史仍可查询。<code>keyId</code> 不属于当前账户时只返回空列表，不泄露 Key 是否存在；缺少会话返回 HTTP 401 <code>customer_session_required</code>。非法日期或开始日期晚于结束日期返回 HTTP 422。钱包和用量查询均为只读，不需要 CSRF 写令牌。</p>
+<p>注册、重发验证邮件和密码重置请求会对已存在、未知或不适用的邮箱返回相同的通用消息，不能用响应判断账户是否存在。登录时，密码错误、邮箱未验证或账户已停用均返回相同的 HTTP 401 <code>invalid_customer_credentials</code>。登录失败次数过多时返回 HTTP 429 <code>toc_login_rate_limited</code>，响应包含整数秒 <code>Retry-After</code>。验证和重置令牌过期、已使用或无效时分别返回 HTTP 400 <code>invalid_email_token</code> 和 <code>invalid_password_reset_token</code>。</p>
+<p>登录创建 <code>toc_session</code>（HttpOnly）和 <code>toc_csrf</code> Cookie，路径均为 <code>/</code>，SameSite 为 <code>Lax</code>；是否设置 Secure 属性由 <code>TOC_COOKIE_SECURE</code> 控制，生产环境必须启用。会话同时受空闲时限和绝对时限约束，默认分别为 30 分钟和 12 小时，活动请求会刷新空闲时限但不能超过绝对时限。浏览器应从登录或 <code>GET /api/customer/auth/session</code> 响应取得 <code>csrfToken</code>，后续写请求把它放入 <code>X-CSRF-Token</code> 请求头。</p>
+<p>除注册、邮箱验证/重发、登录和两条密码重置接口外，<code>/api/customer/*</code> 需要有效的 <code>toc_session</code> Cookie。所有写请求还必须带有与配置的 <code>TOC_PUBLIC_BASE_URL</code> 同源的 <code>Origin</code>，并同时提交与 <code>toc_csrf</code> Cookie 匹配的 <code>X-CSRF-Token</code>。不匹配或缺少来源/令牌时返回 HTTP 403 <code>customer_csrf_failed</code>。工作台接口响应设置 <code>Cache-Control: no-store</code>。</p>
+<p>业务错误采用 <code>{&quot;error&quot;:{&quot;code&quot;:&quot;...&quot;,&quot;message&quot;:&quot;...&quot;}}</code> 结构；客户认证接口的参数校验错误采用 <code>{&quot;detail&quot;:[{&quot;loc&quot;:[...],&quot;msg&quot;:&quot;...&quot;,&quot;type&quot;:&quot;...&quot;}]}</code>，不会回显密码、令牌或其他提交字段。常见状态码包括：HTTP 401 <code>customer_session_required</code>（会话缺失、过期或已撤销）、HTTP 401 <code>invalid_customer_credentials</code>、HTTP 403 <code>customer_csrf_failed</code>、HTTP 422 <code>invalid_email</code> / <code>invalid_customer_password</code>，以及 HTTP 503 <code>toc_workbench_unavailable</code>（注册、验证、登录或密码重置接口所需的共享项目、事务邮件或启用条件未就绪）。</p>
+<h3 id="toc-workspace--凭据边界">凭据边界</h3>
+<ul>
+<li>工作台账户使用 <code>toc_session</code> 与 <code>toc_csrf</code> Cookie，仅认证 <code>/api/customer/*</code> 工作台接口。</li>
+<li>模型、素材和业务 API 仍要求 <code>Authorization: Bearer vap_live_*</code>；ToC 账户 Cookie 不会自动变成业务 Key，管理员 Cookie 也不能调用 <code>/v1/*</code>。</li>
+<li>管理控制台使用独立 Session、管理 CSRF 令牌和角色授权；ToC 账户 Cookie 与业务 Bearer Key 都不能访问管理功能。</li>
+<li>超级管理员账户管理属于内部运营功能，不属于客户工作台 API。</li>
+</ul>
 </article>
 <article class="docs-page" id="maxmodel-catalog" data-kind="reference" data-label="MaxModel 与阿里模型目录"><h1 id="maxmodel-catalog--maxmodel-与阿里百炼模型目录">MaxModel 与阿里百炼模型目录</h1>
 <h2 id="maxmodel-catalog--目录快照">目录快照</h2>

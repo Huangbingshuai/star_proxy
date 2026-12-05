@@ -1,4 +1,5 @@
 from typing import Annotated, Any
+import asyncio
 import json
 
 from fastapi import APIRouter, Body, Header, Query, Request
@@ -7,6 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..errors import ApiError
 from ..security import PrincipalDependency, ModelPrincipalDependency, acquire_model_quota
+from ..toc_requests import failed_request_outcome, reserve_toc_request
 from ..platform_media_fetch import MediaFetchError, open_media_stream
 
 
@@ -147,34 +149,65 @@ async def _text(
     request.app.state.provider_relay.require_enabled()
     alias = request.app.state.model_rate.check(principal, alias, 'inference', request_state=request.scope['state'])
     await acquire_model_quota(request, principal)
+    reservation = await reserve_toc_request(
+        request, principal, alias=alias, operation=operation, payload=payload,
+    )
+    payload = reservation["payload"]
+    reservation_id = reservation["reservationId"]
     stream = payload.get("stream") is True
     if stream:
-        route = request.app.state.provider_relay.validate_text_operation(
-            principal, alias, operation, stream=True, payload=payload, resilient=True
-        )
-        request.app.state.provider_relay.validate_deepseek_text_payload(route, operation, payload)
+        try:
+            route = request.app.state.provider_relay.validate_text_operation(
+                principal, alias, operation, stream=True, payload=payload, resilient=True
+            )
+            request.app.state.provider_relay.validate_deepseek_text_payload(route, operation, payload)
+        except BaseException as error:
+            request.app.state.toc_wallet.finish_request(
+                reservation_id, outcome=failed_request_outcome(error),
+            )
+            raise
         async def events():
+            stream_error: BaseException | None = None
             try:
                 async for chunk in request.app.state.provider_relay.text_stream(principal, alias, operation, payload,
                     user_session_id=request.headers.get("Tx-User-Session-Id"), route=route,
                     request_id=getattr(request.state, "request_id", None)):
                     yield chunk
             except ApiError as error:
+                stream_error = error
                 # Headers are already sent; return a structured SSE error,
                 # never a misleading successful EOF or a second HTTP response.
                 from ..platform_errors import public_model_error
                 _, data, _ = public_model_error(error, getattr(request.state, "request_id", None))
                 yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8")
+            except asyncio.CancelledError as error:
+                stream_error = error
+                raise
+            finally:
+                outcome = "completed" if stream_error is None else failed_request_outcome(stream_error)
+                await asyncio.shield(asyncio.to_thread(
+                    request.app.state.toc_wallet.finish_request,
+                    reservation_id,
+                    outcome=outcome,
+                ))
 
         return StreamingResponse(
             events(),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
-    data, request_id = await request.app.state.provider_relay.text_json(
-        principal, alias, operation, payload, user_session_id=request.headers.get("Tx-User-Session-Id"),
-        request_id=getattr(request.state, "request_id", None),
-    )
+    request_id = getattr(request.state, "request_id", None)
+    try:
+        data, request_id = await request.app.state.provider_relay.text_json(
+            principal, alias, operation, payload, user_session_id=request.headers.get("Tx-User-Session-Id"),
+            request_id=request_id,
+        )
+    except BaseException as error:
+        request.app.state.toc_wallet.finish_request(
+            reservation_id, outcome=failed_request_outcome(error),
+        )
+        raise
+    request.app.state.toc_wallet.finish_request(reservation_id)
     headers = {"X-Request-Id": request_id} if request_id else None
     return JSONResponse(content=data, headers=headers)
 
@@ -230,9 +263,28 @@ async def images_generations(
     alias = str(payload["model"]).strip()
     alias = _check_image_rate(request, principal, alias, payload, idempotency_key)
     await acquire_model_quota(request, principal)
-    data = await request.app.state.provider_relay.generate_image(
-        principal, alias, payload, idempotency_key
+    reservation = await reserve_toc_request(
+        request, principal, alias=alias, operation="image", payload=payload,
+        idempotency_key=idempotency_key,
     )
+    payload = reservation["payload"]
+    reservation_id = reservation["reservationId"]
+    try:
+        data = await request.app.state.provider_relay.generate_image(
+            principal, alias, payload, idempotency_key
+        )
+    except BaseException as error:
+        task_id = request.app.state.toc_wallet.find_task_id(principal.id, "image", idempotency_key)
+        if not task_id and isinstance(getattr(error, "details", None), dict):
+            task_id = error.details.get("taskId")
+        request.app.state.toc_wallet.finish_request(
+            reservation_id,
+            outcome=failed_request_outcome(error),
+            task_id=task_id,
+        )
+        raise
+    task_id = request.app.state.toc_wallet.find_task_id(principal.id, "image", idempotency_key)
+    request.app.state.toc_wallet.finish_request(reservation_id, task_id=task_id)
     return JSONResponse(content=data)
 
 

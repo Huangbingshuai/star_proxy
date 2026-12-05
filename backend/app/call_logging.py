@@ -273,8 +273,13 @@ class ApiCallLoggingMiddleware:
         if path.startswith("/v1/media/"):
             await self.app(scope, receive, send)
             return
-        if scope.get("type") != "http" or path.startswith("/api/internal") or not (
+        if (
+            scope.get("type") != "http"
+            or path.startswith("/api/internal")
+            or path.startswith("/api/customer/auth")
+            or not (
             path.startswith("/api/") or path.startswith("/v1/")
+            )
         ):
             await self.app(scope, receive, send)
             return

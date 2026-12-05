@@ -43,6 +43,78 @@ class AdminSensitiveAction(ApiModel):
     current_password: str = Field(min_length=1, max_length=128)
 
 
+class AdminTocAccountDisable(ApiModel):
+    current_password: SecretStr
+    totp_code: SecretStr
+
+    @field_validator("current_password")
+    @classmethod
+    def validate_current_password(cls, value: SecretStr) -> SecretStr:
+        if not 1 <= len(value.get_secret_value()) <= 128:
+            raise ValueError("当前管理员密码长度无效")
+        return value
+
+    @field_validator("totp_code")
+    @classmethod
+    def validate_totp_code(cls, value: SecretStr) -> SecretStr:
+        code = value.get_secret_value()
+        if len(code) != 6 or not code.isascii() or not code.isdecimal():
+            raise ValueError("请输入6位数字动态验证码")
+        return value
+
+
+class TocApiKeyCreate(ApiModel):
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Key 名称不能为空")
+        return normalized
+
+
+class TocWalletSensitiveOperation(ApiModel):
+    reason: str = Field(min_length=1, max_length=500)
+    current_password: SecretStr
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("额度原因不能为空")
+        return normalized
+
+    @field_validator("current_password")
+    @classmethod
+    def validate_current_password(cls, value: SecretStr) -> SecretStr:
+        if not 1 <= len(value.get_secret_value()) <= 128:
+            raise ValueError("当前管理员密码长度无效")
+        return value
+
+
+class TocWalletSourceOperation(TocWalletSensitiveOperation):
+    source_id: str = Field(min_length=1, max_length=160)
+
+    @field_validator("source_id")
+    @classmethod
+    def validate_source_id(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("幂等来源不能为空")
+        return normalized
+
+
+class TocWalletGrant(TocWalletSourceOperation):
+    amount_yuan: str = Field(min_length=1, max_length=40)
+
+
+class TocWalletAdjustment(TocWalletSourceOperation):
+    delta_yuan: str = Field(min_length=1, max_length=40)
+
+
 class AdminProviderChannelCreate(ApiModel):
     project_name: str = Field(min_length=1, max_length=64, pattern=PROJECT_NAME_PATTERN)
     name: str = Field(min_length=1, max_length=100)

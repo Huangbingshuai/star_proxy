@@ -35,6 +35,17 @@ type SecurityAlert = {
   createdAt: string;
 };
 
+type TocAccount = {
+  id: string;
+  email: string;
+  status: "pending_email" | "active" | "disabled";
+  emailVerifiedAt?: string | null;
+  disabledAt?: string | null;
+  createdAt: string;
+  totalKeyCount: number;
+  activeKeyCount: number;
+};
+
 type BackupStatus = {
   enabled: boolean;
   intervalSeconds: number;
@@ -150,6 +161,7 @@ function diskLevelLabel(level?: DiskSample["level"] | null) {
 
 export default function AdminPanel({ section, currentUser, adminApi, onRestored, onUserChanged }: { section: AdminSection; currentUser: AdminUser; adminApi: AdminApi; onRestored: (message: string) => void; onUserChanged?: (user: AdminUser) => void }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const [tocAccounts, setTocAccounts] = useState<TocAccount[]>([]);
   const [sessions, setSessions] = useState<AdminSession[]>([]);
   const [audits, setAudits] = useState<AdminAudit[]>([]);
   const [alerts, setAlerts] = useState<SecurityAlert[]>([]);
@@ -172,6 +184,8 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
   const [credentialsCopied, setCredentialsCopied] = useState(false);
   const [sensitiveAction, setSensitiveAction] = useState<SensitiveAction | null>(null);
   const [reauthPassword, setReauthPassword] = useState("");
+  const [tocDisableTarget, setTocDisableTarget] = useState<TocAccount | null>(null);
+  const [tocDisableForm, setTocDisableForm] = useState({ currentPassword: "", totpCode: "" });
   const [totpRotationStage, setTotpRotationStage] = useState<TotpRotationStage>(null);
   const [totpRotationForm, setTotpRotationForm] = useState({ currentPassword: "", newTotpCode: "" });
   const [totpRotationSetup, setTotpRotationSetup] = useState<TotpRotationSetup | null>(null);
@@ -184,8 +198,12 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
     setError("");
     try {
       if (section === "admin-users") {
-        const data = await adminApi("/api/internal/admin/users");
+        const [data, tocData] = await Promise.all([
+          adminApi("/api/internal/admin/users"),
+          adminApi("/api/internal/admin/toc/accounts"),
+        ]);
         setUsers((data.users ?? []) as AdminUser[]);
+        setTocAccounts((tocData.accounts ?? []) as TocAccount[]);
       } else if (section === "admins") {
         const [sessionData, alertData] = await Promise.all([
           adminApi("/api/internal/auth/sessions"),
@@ -334,6 +352,27 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
       await loadSecurityData();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "管理员删除失败");
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function disableTocAccount(event: FormEvent) {
+    event.preventDefault();
+    if (!tocDisableTarget || !tocDisableForm.currentPassword || tocDisableForm.totpCode.length !== 6) return;
+    const target = tocDisableTarget;
+    setBusyId(`toc-${target.id}`);
+    setError("");
+    try {
+      await adminApi(`/api/internal/admin/toc/accounts/${encodeURIComponent(target.id)}/disable`, {
+        method: "PUT",
+        body: JSON.stringify(tocDisableForm),
+      });
+      setTocDisableTarget(null);
+      setTocDisableForm({ currentPassword: "", totpCode: "" });
+      await loadSecurityData();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "ToC 账户停用失败");
     } finally {
       setBusyId("");
     }
@@ -631,6 +670,23 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
         </div>)}
         {!loading && !users.length && <div className="emptyRow">暂无管理员账号</div>}
       </div>
+      <div className="panelHead tocAccountHeading"><div><h3>ToC 用户账户</h3><p>停用会撤销账户会话并停用其全部业务 Key，已有用量和账本历史会保留。</p></div></div>
+      <div className="dataTable adminTable">
+        <div className="tableRow tableHead"><span>客户邮箱</span><span>状态</span><span>Key</span><span>注册时间</span><span>邮箱验证</span><span>操作</span></div>
+        {tocAccounts.map((account) => <div className="tableRow" key={account.id}>
+          <div><b>{account.email}</b><small>{account.id}</small></div>
+          <span className={`state ${account.status === "active" ? "active" : account.status === "disabled" ? "disabled" : "pending"}`}>{account.status === "active" ? "启用" : account.status === "disabled" ? "已停用" : "待验证"}</span>
+          <span>{account.activeKeyCount} 启用 / {account.totalKeyCount} 个</span>
+          <span>{formatTime(account.createdAt)}</span>
+          <span>{account.emailVerifiedAt ? formatTime(account.emailVerifiedAt) : "未验证"}</span>
+          <div className="adminActions">
+            <button className="dangerButton" disabled={Boolean(busyId) || account.status === "disabled"} onClick={() => { setTocDisableTarget(account); setTocDisableForm({ currentPassword: "", totpCode: "" }); }}>
+              {busyId === `toc-${account.id}` ? <LoaderCircle size={13} className="spin" /> : <UserRoundX size={13} />}{account.status === "disabled" ? "已停用" : "停用账户"}
+            </button>
+          </div>
+        </div>)}
+        {!loading && !tocAccounts.length && <div className="emptyRow">暂无 ToC 用户账户</div>}
+      </div>
     </section>}
 
     {section === "admin-audits" && <section className="panel adminSection">
@@ -674,6 +730,16 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
         <div className="note">{sensitiveDescription}</div>
         <label>超级管理员当前密码<input type="password" autoComplete="current-password" required value={reauthPassword} onChange={(event) => setReauthPassword(event.target.value)} /></label>
         <div className="passwordActions"><button type="button" className="secondary" onClick={() => { setSensitiveAction(null); setReauthPassword(""); }}>取消</button><button className="primary" disabled={!reauthPassword}>{sensitiveAction.kind === "delete" ? "确认永久删除" : "验证并继续"}</button></div>
+      </form>
+    </section></div>}
+
+    {tocDisableTarget && section === "admin-users" && <div className="modalBackdrop"><section className="modal" role="dialog" aria-modal="true" aria-labelledby="toc-disable-title">
+      <header><div><p className="dangerEyebrow">ToC 账户管理</p><h2 id="toc-disable-title">停用客户账户</h2></div><button onClick={() => { setTocDisableTarget(null); setTocDisableForm({ currentPassword: "", totpCode: "" }); }} aria-label="关闭"><X size={18} /></button></header>
+      <form className="stackForm" onSubmit={disableTocAccount}>
+        <div className="restoreWarning"><ShieldAlert size={21} /><div><b>{tocDisableTarget.email}</b><p>该账户的所有会话将被撤销，所有业务 Key 将停用；已产生的用量和账本历史保留。</p></div></div>
+        <label>超级管理员当前密码<input type="password" autoComplete="current-password" required value={tocDisableForm.currentPassword} onChange={(event) => setTocDisableForm({ ...tocDisableForm, currentPassword: event.target.value })} /></label>
+        <label>新一组 TOTP 动态验证码<input aria-label="停用 ToC 账户的 TOTP 动态验证码" type="text" inputMode="numeric" autoComplete="one-time-code" required minLength={6} maxLength={6} pattern="\d{6}" value={tocDisableForm.totpCode} onChange={(event) => setTocDisableForm({ ...tocDisableForm, totpCode: event.target.value.replace(/\D/g, "").slice(0, 6) })} /></label>
+        <div className="passwordActions"><button type="button" className="secondary" disabled={Boolean(busyId)} onClick={() => { setTocDisableTarget(null); setTocDisableForm({ currentPassword: "", totpCode: "" }); }}>取消</button><button className="dangerButton" disabled={Boolean(busyId) || !tocDisableForm.currentPassword || tocDisableForm.totpCode.length !== 6}>{busyId === `toc-${tocDisableTarget.id}` ? <><LoaderCircle size={15} className="spin" />正在停用</> : "验证并停用"}</button></div>
       </form>
     </section></div>}
 
