@@ -675,12 +675,6 @@ label > small { color: #8b908a; font-size: 10px; font-weight: 400; line-height: 
 .relayModelCell .relayModelIcon { align-self: center; width: 36px; height: 36px; margin: 0; border-radius: 0; }
 .relayModelCell .relayModelIcon.brand { overflow: visible; border: 0; background: transparent; box-shadow: none; }
 .relayModelCell .relayModelIcon.brand img { display: block; width: 30px; height: 30px; max-width: none; max-height: none; object-fit: contain; object-position: center; transform-origin: center; }
-.relayModelCell .relayModelIcon[data-model="gpt-image-2"] img { transform: scale(1.08); }
-.relayModelCell .relayModelIcon[data-model="doubao-seedream-5.0-pro"] img { transform: scale(1.04); }
-.relayModelCell .relayModelIcon[data-model="deepseek-v4.1-flash"] img { transform: scale(1.08); }
-.relayModelCell .relayModelIcon[data-model="glm-5.2"] img { transform: scale(1.02); }
-.relayModelCell .relayModelIcon[data-model="minimax-h3"] img { transform: scale(1.06); }
-.relayModelCell .relayModelIcon[data-model="wan3.0-video"] img { transform: scale(1.04); }
 .relayModelCell .relayModelIdentity { gap: 3px; }
 .relayModelCell .relayModelIdentity b { font-size: 14px; }
 .relayModelIdentity small { display: block; overflow: hidden; color: #9a918b; font-size: 10px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }

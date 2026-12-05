@@ -3,7 +3,6 @@
 import {
   Activity,
   AudioLines,
-  Bot,
   Boxes,
   Check,
   CloudCog,
@@ -21,7 +20,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { AdminApi } from "./admin-api";
 import ModelCatalogFilters from "./model-catalog-filters";
-import { getModelIconPath } from "./model-icon-library";
+import { getProviderIconPath, MODEL_ICON_ASSETS } from "./model-icon-library";
+
+const PROJECT_PROVIDER_ICON_OVERRIDES = {
+  alibaba: MODEL_ICON_ASSETS.qwen,
+  alibaba_cloud: MODEL_ICON_ASSETS.qwen,
+  aliyun_bailian: MODEL_ICON_ASSETS.qwen,
+  bailian: MODEL_ICON_ASSETS.qwen,
+};
 
 type Project = { name: string; displayName: string };
 type ApiKey = {
@@ -140,6 +146,7 @@ type Task = {
 const providerLabel: Record<string, string> = {
   openai: "OpenAI",
   deepseek: "DeepSeek",
+  baidu: "百度",
   maxmodel: "MaxModel",
   modeltop: "ModelTop",
   vega: "腾讯云 TokenHub",
@@ -149,7 +156,7 @@ const providerLabel: Record<string, string> = {
   aliyun_bailian: "阿里百炼",
   minimax: "MiniMax",
 };
-const manufacturerLabel: Record<string, string> = { bytedance: "字节跳动", deepseek: "DeepSeek", zhipu: "智谱", openai: "OpenAI", tencent: "腾讯", alibaba: "阿里巴巴", minimax: "MiniMax" };
+const manufacturerLabel: Record<string, string> = { baidu: "百度", bytedance: "字节跳动", deepseek: "DeepSeek", zhipu: "智谱", openai: "OpenAI", tencent: "腾讯", alibaba: "阿里巴巴", minimax: "MiniMax" };
 const modalityLabel: Record<string, string> = {
   text: "文本",
   image: "图片",
@@ -245,18 +252,11 @@ function ModelGlyph({
   return <MessageSquareText size={size} />;
 }
 
-function ModelBrandIcon({
-  model,
-  name,
-  size = 28,
-}: {
-  model: string;
-  name: string;
-  size?: number;
-}) {
-  const icon = getModelIconPath(model);
-  if (!icon) return <Bot aria-hidden="true" size={size} />;
-  return <img src={icon} width={size} height={size} alt={`${name} 图标`} />;
+function ProjectModelIcon({ provider, size = 28 }: { provider: string; size?: number }) {
+  const normalizedProvider = provider.trim().toLowerCase();
+  const icon = PROJECT_PROVIDER_ICON_OVERRIDES[normalizedProvider] ?? getProviderIconPath(provider);
+  if (!icon) return <CloudCog aria-hidden="true" size={size} />;
+  return <img src={icon} width={size} height={size} alt="" aria-hidden="true" />;
 }
 
 export default function ModelRelayPanel({
@@ -638,6 +638,7 @@ export default function ModelRelayPanel({
           onSearchChange={setCatalogSearch}
           providerLabels={{ ...providerLabel, ...manufacturerLabel }}
           modalityLabels={modalityLabel}
+          providerIconOverrides={PROJECT_PROVIDER_ICON_OVERRIDES}
           resultCount={filteredModels.length}
           searchLabel="搜索项目模型"
         />
@@ -665,11 +666,7 @@ export default function ModelRelayPanel({
                     className={`relayModelIcon brand ${model.modality}`}
                     data-model={model.model}
                   >
-                    <ModelBrandIcon
-                      model={model.model}
-                      name={model.displayName}
-                      size={30}
-                    />
+                    <ProjectModelIcon provider={model.manufacturer || model.provider} size={30} />
                   </span>
                   <div className="relayModelIdentity">
                     <b>{model.model}</b>

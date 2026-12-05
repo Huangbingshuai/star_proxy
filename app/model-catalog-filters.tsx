@@ -39,6 +39,7 @@ type ModelCatalogFiltersProps = {
   resultCount: number;
   searchLabel: string;
   searchPlaceholder?: string;
+  providerIconOverrides?: Record<string, string>;
   status?: {
     value: string;
     onChange: (value: string) => void;
@@ -48,7 +49,12 @@ type ModelCatalogFiltersProps = {
   className?: string;
 };
 
-function ProviderIcon({ provider }: { provider: string }) {
+function ProviderIcon({ provider, iconOverrides }: { provider: string; iconOverrides?: Record<string, string> }) {
+  const iconOverride = iconOverrides?.[provider.trim().toLowerCase()];
+  if (iconOverride) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={iconOverride} width={16} height={16} alt="" aria-hidden="true" />;
+  }
   const icon = getProviderIconPath(provider);
   if (!icon) return <CloudCog aria-hidden="true" size={16} />;
   // Provider marks are small local UI assets and do not benefit from responsive image loading.
@@ -86,6 +92,7 @@ export default function ModelCatalogFilters({
   resultCount,
   searchLabel,
   searchPlaceholder = "搜索模型名称或别名...",
+  providerIconOverrides,
   status,
   children,
   className = "",
@@ -101,7 +108,7 @@ export default function ModelCatalogFilters({
           <button type="button" className={!provider ? "active" : ""} aria-pressed={!provider} onClick={() => onProviderChange("")}>全部</button>
           {providerOptions.map((option) => (
             <button type="button" className={provider === option.value ? "active" : ""} aria-pressed={provider === option.value} onClick={() => onProviderChange(option.value)} key={option.value}>
-              <ProviderIcon provider={option.value} />
+              <ProviderIcon provider={option.value} iconOverrides={providerIconOverrides} />
               {option.label}
             </button>
           ))}
