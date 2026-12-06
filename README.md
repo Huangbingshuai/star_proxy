@@ -202,7 +202,7 @@ npm ci
 npm run dev
 ```
 
-打开 `http://127.0.0.1:3003/`。模型广场是默认首页；用户在工作台创建的完整 Key 只展示一次。生产环境路径为 `https://api.example.com/workspace/`，启用条件、邮件与回滚步骤见 [部署说明](backend/DEPLOYMENT.md#toc-自助工作台前置条件) 和 [工作台 README](toc-portal/README.md)。
+本地根路径 `http://127.0.0.1:3003/` 是公开产品首页；登录和工作台位于 `http://127.0.0.1:3003/workspace/app/`，开发文档位于 `http://127.0.0.1:3003/workspace/docs/`。生产公开首页为 `https://api.example.com/workspace/`，工作台为 `/workspace/app/`，文档为 `/workspace/docs/`。邮箱验证和密码重置仍使用 `/workspace/verify-email` 与 `/workspace/reset-password`。用户创建的完整 Key 只展示一次。启用条件、邮件与回滚步骤见 [部署说明](backend/DEPLOYMENT.md#toc-自助工作台前置条件) 和 [工作台 README](toc-portal/README.md)。
 
 ### 5. 接入第一个 ToB 客户
 

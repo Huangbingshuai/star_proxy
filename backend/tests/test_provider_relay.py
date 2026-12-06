@@ -1301,6 +1301,8 @@ def test_maxmodel_requires_project_binding_and_filters_incompatible_operations_b
 
     assert unbound.status_code == 403
     assert unbound.json()["error"]["code"] == "model_not_allowed"
+    assert unbound.json()["error"]["message"] == "当前项目未启用该模型或没有可用渠道"
+    assert unbound.json()["error"]["message"] == "当前项目未启用该模型或没有可用渠道"
     assert incompatible.status_code == 422
     assert incompatible.json()["error"]["code"] == "model_modality_mismatch"
     assert upstream_calls == []

@@ -8,9 +8,10 @@ ToC 用户可在 `/workspace/` 注册并登录工作台。工作台账户会话�
 
 | 方法 | 路径 | 请求字段 | 说明 |
 |---|---|---|---|
-| `POST` | `/api/customer/auth/register` | `email`、`password` | 注册并发送验证邮件，返回 HTTP 202。密码长度为 14–128 个字符，不能与邮箱相同。 |
-| `POST` | `/api/customer/auth/verify-email` | `token` | 消费验证邮件中的一次性令牌；令牌有效期为 1 小时。 |
-| `POST` | `/api/customer/auth/resend-verification` | `email` | 重发验证邮件，返回 HTTP 202。 |
+| `POST` | `/api/customer/auth/register` | `email`、`password` | 创建待验证账户并发送 6 位邮箱验证码，返回 HTTP 202 与 `resendAfterSeconds`。密码长度为 14–128 个字符，不能与邮箱相同。 |
+| `POST` | `/api/customer/auth/verify-email-code` | `email`、`code` | 验证 6 位验证码；有效期 10 分钟且只能使用一次。成功后立即激活账户、设置会话 Cookie 并返回 `account`、`csrfToken` 和 `absoluteExpiresAt`。 |
+| `POST` | `/api/customer/auth/verify-email` | `token` | 兼容已发出的旧验证链接；成功后同样立即登录。 |
+| `POST` | `/api/customer/auth/resend-verification` | `email` | 申请重发验证码，返回 HTTP 202 与 `resendAfterSeconds`。页面需提供 60 秒冷却提示；每个账户最多每小时发送 5 封。 |
 | `POST` | `/api/customer/auth/login` | `email`、`password` | 登录成功后设置账户会话 Cookie，并返回 `account`、`csrfToken` 和 `absoluteExpiresAt`。 |
 | `GET` | `/api/customer/auth/session` | 无 | 使用会话 Cookie 查询当前账户，并取得当前 CSRF 令牌。 |
 | `POST` | `/api/customer/auth/logout` | 无 | 需要有效会话和 CSRF 校验；撤销当前会话并清除 Cookie。 |
@@ -19,26 +20,26 @@ ToC 用户可在 `/workspace/` 注册并登录工作台。工作台账户会话�
 
 ### 模型广场目录
 
-工作台模型广场使用客户账户会话读取平台共享项目目录，不需要先创建业务 Key。不同账户读取相同的目录。接口只返回共享项目当前有可用渠道、已确认能力和有效 ToC 价目的模型；缺少计量价格或没有可安全预占模式的模型不会出现在目录中。返回的 `capabilities` 只列可调用模式；客户不能通过查询参数选择项目、渠道或供应商。
+工作台模型广场使用客户账户会话读取平台启用的完整模型目录，不需要先创建业务 Key。不同账户读取相同的模型列表；项目是否配置渠道、是否发布价格都不影响模型展示。客户不能通过查询参数选择项目、渠道或供应商。
 
 | 方法 | 路径 | 请求字段 | 说明 |
 |---|---|---|---|
 | `GET` | `/api/customer/models` | 无 | 返回共享目录，字段为 `month`、`currency`、`taxInclusive` 和 `data`。 |
-| `GET` | `/api/customer/models/{modelId}` | 无 | 返回 `{"model":{...}}`；模型不存在、未开放或缺少价目时返回 HTTP 404 `toc_model_not_found`。 |
+| `GET` | `/api/customer/models/{modelId}` | 无 | 返回 `{"model":{...}}`；模型不在平台启用目录中时返回 HTTP 404 `toc_model_not_found`。 |
 
 模型项包含：
 
 - `id`：客户在模型请求中使用的公开模型 ID；`displayName`、`manufacturer` 和 `modality` 用于展示和筛选。
-- `capabilities`：当前供应商能力目录已确认且满足 ToC 计量约束的接口能力。初版只开放具有有效 Token 计价的文本模式、具有图片计价的图片生成模式、具有视频秒数计价的视频模式；没有有限预占策略的音频和向量模式不会出现在目录中。未列出的能力不应尝试调用。
-- `prices`：当前模型的有效销售价规则。每项包含 `metric`、`dimension`、`unitSize`、`unit`、`listPriceYuan` 和 `effectivePriceYuan`。价格是人民币税前十进制字符串，按 `unitSize` 个 `unit` 计价；例如 `input_tokens` 且 `unitSize=1000000` 表示每百万输入 Token。`dimension` 用于区分模型的计价维度，例如视频分辨率。显式配置的 `0.000000` 与缺少价目不同。
-- `requestLimits`：后端实际强制的单次上限和最高预占额。文本请求体最多 64 KiB、最多 32 条消息或输入项、输出最多 8192 Token；图片请求最多 64 KiB，生成图与参考图合计最多 4 张，输出不超过标准 2K（2,610,000 像素）；视频请求体最多 64 KiB、时长不超过 10 秒且不超过模型自身上限、分辨率不超过 720p。视频 `supportedResolutions` 列出同时受模型支持且已配置售价的具体档位；请求只能使用其中一项。每次请求最高预占金额为人民币 10 元。模型自身能力更低时，以目录显示的限制为准。
+- `capabilities`：平台模型目录公开的能力信息；模型被列入目录不代表当前项目已配置可调用渠道。实际调用仍会检查项目渠道和请求能力。
+- `prices`：当前模型已发布且可安全计量的销售价规则；没有可公开价格时返回空数组。每项包含 `metric`、`dimension`、`unitSize`、`unit`、`listPriceYuan` 和 `effectivePriceYuan`。价格是人民币税前十进制字符串，按 `unitSize` 个 `unit` 计价；例如 `input_tokens` 且 `unitSize=1000000` 表示每百万输入 Token。`dimension` 用于区分模型的计价维度，例如视频分辨率。显式配置的 `0.000000` 与缺少价目不同。
+- `requestLimits`：存在完整、安全的计价与预占规则时返回后端实际强制的单次上限和最高预占额；未配置安全价目时不返回此字段。文本请求体最多 64 KiB、最多 32 条消息或输入项、输出最多 8192 Token；图片请求最多 64 KiB，生成图与参考图合计最多 4 张，输出不超过标准 2K（2,610,000 像素）；视频请求体最多 64 KiB、时长不超过 10 秒且不超过模型自身上限、分辨率不超过 720p。视频 `supportedResolutions` 列出同时受模型支持且已配置售价的具体档位；请求只能使用其中一项。每次请求最高预占金额为人民币 10 元。模型自身能力更低时，以目录显示的限制为准。
 - `month`：价目适用的当前自然月。目录不返回渠道、供应商凭证、上游模型 ID、Base URL、权重或内部路由信息。
 
 目录查询需要有效的 `toc_session` Cookie，并设置 `Cache-Control: no-store`。已登录账户失效时返回 HTTP 401；共享项目、邮件等 ToC 前置配置不就绪时返回 HTTP 503 `toc_workbench_unavailable`。目录可用不代表所有请求参数都可接受；服务端会对 ToC 模型请求强制执行计量和最高预占额所需的输入上限。
 
 ### 模型调用、预占与结算
 
-模型调用始终使用 `Authorization: Bearer <vap_live_* 业务 Key>`。文本可使用 `/v1/chat/completions` 或 `/v1/responses`；图片生成使用 `/v1/images/generations`；目录开放的视频模型使用 `/api/v3/contents/generations/tasks`，随后以返回的任务 ID 查询 `/api/v3/contents/generations/tasks/{taskId}`。图片和视频创建请求必须带 `Idempotency-Key`；同一业务 Key、同一接口和同一幂等键只能对应同一请求体，换请求体返回 HTTP 409 `idempotency_key_conflict`。ToC 视频请求不支持 `frames`、草稿任务、视频或音频参考输入；可以提供最多 4 张模型支持的图片参考。图片请求的尺寸必须能映射到已定价的标准 2K 档。
+模型调用始终使用 `Authorization: Bearer <vap_live_* 业务 Key>`。文本可使用 `/v1/chat/completions` 或 `/v1/responses`；图片生成使用 `/v1/images/generations`；模型目录中的视频模型使用 `/api/v3/contents/generations/tasks`，随后以返回的任务 ID 查询 `/api/v3/contents/generations/tasks/{taskId}`。若项目没有为请求模型配置可用渠道，调用固定返回 HTTP 403 `model_not_allowed`；目录展示不会绕过该检查。图片和视频创建请求必须带 `Idempotency-Key`；同一业务 Key、同一接口和同一幂等键只能对应同一请求体，换请求体返回 HTTP 409 `idempotency_key_conflict`。ToC 视频请求不支持 `frames`、草稿任务、视频或音频参考输入；可以提供最多 4 张模型支持的图片参考。图片请求的尺寸必须能映射到已定价的标准 2K 档。
 
 每次请求在转发前按当前有效价目快照计算有限最高费用，并从账户共享可用余额原子预占；不同 Key 共用同一可用余额。最高预占超过 10 元、缺少价目或计量字段不完整时，服务端在调用上游前拒绝请求。余额不足返回 HTTP 402 `toc_wallet_balance_insufficient`；请求参数超过目录限制返回 HTTP 413 或 422；账户因真实费用异常超出预占额而被冻结时，返回 HTTP 423 `toc_wallet_frozen`。
 
@@ -97,7 +98,7 @@ Key 名称为空或超过 100 个字符时返回 HTTP 422 参数校验错误，�
 
 停用 Key 的历史仍可查询。`keyId` 不属于当前账户时只返回空列表，不泄露 Key 是否存在；缺少会话返回 HTTP 401 `customer_session_required`。非法日期或开始日期晚于结束日期返回 HTTP 422。钱包和用量查询均为只读，不需要 CSRF 写令牌。
 
-注册、重发验证邮件和密码重置请求会对已存在、未知或不适用的邮箱返回相同的通用消息，不能用响应判断账户是否存在。登录时，密码错误、邮箱未验证或账户已停用均返回相同的 HTTP 401 `invalid_customer_credentials`。登录失败次数过多时返回 HTTP 429 `toc_login_rate_limited`，响应包含整数秒 `Retry-After`。验证和重置令牌过期、已使用或无效时分别返回 HTTP 400 `invalid_email_token` 和 `invalid_password_reset_token`。
+注册、重发验证码和密码重置请求会对已存在、未知或不适用的邮箱返回通用消息，不能据此判断账户是否存在。验证码错误最多尝试 5 次，60 秒内不可重复发送，每账户每小时最多发送 5 封；重发会使此前的验证码失效。登录时，密码错误、邮箱未验证或账户已停用均返回相同的 HTTP 401 `invalid_customer_credentials`。登录失败次数过多时返回 HTTP 429 `toc_login_rate_limited`，响应包含整数秒 `Retry-After`。验证码及重置令牌过期、已使用或无效时分别返回 HTTP 400 `invalid_email_code`、`invalid_email_token` 和 `invalid_password_reset_token`。
 
 登录创建 `toc_session`（HttpOnly）和 `toc_csrf` Cookie，路径均为 `/`，SameSite 为 `Lax`；是否设置 Secure 属性由 `TOC_COOKIE_SECURE` 控制，生产环境必须启用。会话同时受空闲时限和绝对时限约束，默认分别为 30 分钟和 12 小时，活动请求会刷新空闲时限但不能超过绝对时限。浏览器应从登录或 `GET /api/customer/auth/session` 响应取得 `csrfToken`，后续写请求把它放入 `X-CSRF-Token` 请求头。
 

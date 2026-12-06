@@ -51,6 +51,7 @@ _PUBLIC_CUSTOMER_AUTH_PATHS = frozenset(
     {
         "/api/customer/auth/register",
         "/api/customer/auth/verify-email",
+        "/api/customer/auth/verify-email-code",
         "/api/customer/auth/resend-verification",
         "/api/customer/auth/login",
         "/api/customer/auth/password-reset/request",

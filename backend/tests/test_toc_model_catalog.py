@@ -11,11 +11,16 @@ from test_toc_api_keys import customer_headers, ready_client, seed_customer_sess
 class FakeProviderRelay:
     def __init__(self, models: list[dict[str, Any]]) -> None:
         self.models = models
+        self.catalog_calls = 0
         self.projects: list[str] = []
+
+    def catalog(self) -> list[dict[str, Any]]:
+        self.catalog_calls += 1
+        return self.models
 
     def available_models(self, principal: Any) -> list[dict[str, Any]]:
         self.projects.append(principal.project_name)
-        return self.models
+        return []
 
 
 class FakeBilling:
@@ -44,6 +49,7 @@ def active_text_model(**overrides: Any) -> dict[str, Any]:
         "created": 0,
         "owned_by": "richbest",
         "display_name": "DeepSeek V4 Pro",
+        "provider": "volcengine_ark",
         "manufacturer": "deepseek",
         "modality": "text",
         "capabilities": {"chat": True, "responses": True, "stream": True},
@@ -79,18 +85,21 @@ def configured_rate(model_id: str = "deepseek-v4-pro") -> dict[str, Any]:
     }
 
 
-def test_model_catalog_omits_models_without_an_available_channel() -> None:
-    relay = FakeProviderRelay([])
+def test_model_catalog_shows_global_models_without_project_channels_or_prices() -> None:
+    relay = FakeProviderRelay([active_text_model()])
     billing = FakeBilling([])
 
     result = TocModelCatalog(relay, billing).list_models("toc_shared")
 
-    assert result["data"] == []
-    assert relay.projects == ["toc_shared"]
-    assert billing.available == [[]]
+    assert [model["id"] for model in result["data"]] == ["deepseek-v4-pro"]
+    assert result["data"][0]["prices"] == []
+    assert "requestLimits" not in result["data"][0]
+    assert relay.catalog_calls == 1
+    assert relay.projects == []
+    assert billing.available == [[relay.models[0]]]
 
 
-def test_model_catalog_omits_unverified_capabilities_and_unpriced_models() -> None:
+def test_model_catalog_keeps_models_without_safe_capabilities_or_prices() -> None:
     relay = FakeProviderRelay([
         active_text_model(
             id="unverified-model",
@@ -105,10 +114,15 @@ def test_model_catalog_omits_unverified_capabilities_and_unpriced_models() -> No
 
     result = TocModelCatalog(relay, billing).list_models("toc_shared")
 
-    assert result["data"] == []
+    models = {model["id"]: model for model in result["data"]}
+    assert set(models) == {"unverified-model", "missing-price-model"}
+    assert models["unverified-model"]["capabilities"] == {}
+    assert models["unverified-model"]["prices"] == []
+    assert models["missing-price-model"]["prices"] == []
+    assert "requestLimits" not in models["missing-price-model"]
 
 
-def test_model_catalog_omits_unpriced_modes_and_modalities_without_safe_reservations() -> None:
+def test_model_catalog_keeps_partial_prices_and_unmetered_modalities_visible() -> None:
     relay = FakeProviderRelay([
         active_text_model(
             id="partial-text-model",
@@ -141,7 +155,12 @@ def test_model_catalog_omits_unpriced_modes_and_modalities_without_safe_reservat
 
     result = TocModelCatalog(relay, billing).list_models("toc_shared")
 
-    assert result["data"] == []
+    models = {model["id"]: model for model in result["data"]}
+    assert set(models) == {"partial-text-model", "embedding-model"}
+    assert models["partial-text-model"]["prices"] == []
+    assert models["embedding-model"]["capabilities"]["embeddings"] is True
+    assert models["embedding-model"]["prices"] == []
+    assert "requestLimits" not in models["embedding-model"]
 
 
 def test_model_catalog_returns_only_sanitized_public_model_capabilities_and_rates() -> None:
@@ -202,7 +221,8 @@ def test_model_catalog_returns_only_sanitized_public_model_capabilities_and_rate
             ],
         }],
     }
-    assert relay.projects == ["toc_shared"]
+    assert relay.catalog_calls == 1
+    assert relay.projects == []
     assert billing.projects == ["toc_shared"]
 
 
@@ -262,7 +282,9 @@ def test_model_catalog_publishes_only_finitely_priced_modes_and_the_toc_limits()
     ).list_models("toc_shared")
 
     models = {model["id"]: model for model in result["data"]}
-    assert set(models) == {"doubao-seedream-5.0-pro", "video-model"}
+    assert set(models) == {
+        "doubao-seedream-5.0-pro", "unsafe-image", "video-model", "unknown-duration",
+    }
     assert models["doubao-seedream-5.0-pro"]["capabilities"]["maxN"] == 4
     assert models["doubao-seedream-5.0-pro"]["capabilities"]["maxInputImages"] == 4
     assert models["doubao-seedream-5.0-pro"]["requestLimits"]["maxOutputPixels"] == 2_610_000
@@ -275,6 +297,9 @@ def test_model_catalog_publishes_only_finitely_priced_modes_and_the_toc_limits()
     assert models["video-model"]["requestLimits"]["maxResolution"] == "720p"
     assert models["video-model"]["requestLimits"]["supportedResolutions"] == ["480p", "720p"]
     assert [price["dimension"] for price in models["video-model"]["prices"]] == ["480p", "720p"]
+    assert models["unsafe-image"]["prices"] == []
+    assert "requestLimits" not in models["unknown-duration"]
+    assert models["unknown-duration"]["prices"] == []
 
 
 def test_all_accounts_use_the_same_shared_project_catalog() -> None:
@@ -286,11 +311,12 @@ def test_all_accounts_use_the_same_shared_project_catalog() -> None:
     second_account_view = catalog.list_models("toc_shared")
 
     assert first_account_view == second_account_view
-    assert relay.projects == ["toc_shared", "toc_shared"]
+    assert relay.catalog_calls == 2
+    assert relay.projects == []
     assert billing.projects == ["toc_shared", "toc_shared"]
 
 
-def test_customer_model_list_and_detail_require_session_and_hide_unavailable_models(
+def test_customer_model_list_and_detail_require_session_and_show_unbound_catalog_models(
     tmp_path: Any,
     client_factory: Any,
 ) -> None:
@@ -327,4 +353,5 @@ def test_customer_model_list_and_detail_require_session_and_hide_unavailable_mod
     assert detail.json()["model"]["id"] == "deepseek-v4-pro"
     assert missing.status_code == 404
     assert missing.json()["error"]["code"] == "toc_model_not_found"
-    assert relay.projects == ["toc_shared", "toc_shared", "toc_shared"]
+    assert relay.catalog_calls == 3
+    assert relay.projects == []

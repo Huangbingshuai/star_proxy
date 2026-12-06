@@ -1,6 +1,10 @@
 import logging
+import hashlib
+import re
+import secrets
 import smtplib
 from email.message import EmailMessage
+from http.cookies import SimpleCookie
 from pathlib import Path
 
 import pytest
@@ -64,7 +68,7 @@ def mock_smtp(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("app.toc_auth.smtplib.SMTP_SSL", MockSMTP)
 
 
-def register_and_verify(client: TestClient, email: str = "customer@example.com") -> str:
+def register_and_verify(client: TestClient, email: str = "customer@example.com") -> tuple[str, str]:
     response = client.post(
         "/api/customer/auth/register",
         json={"email": email, "password": "Very-Strong-Customer-Password-2026"},
@@ -72,10 +76,17 @@ def register_and_verify(client: TestClient, email: str = "customer@example.com")
     assert response.status_code == 202
     assert len(MockSMTP.messages) == 1
     content = MockSMTP.messages[-1].get_content()
-    token = content.split("token=", 1)[1].split()[0]
-    verified = client.post("/api/customer/auth/verify-email", json={"token": token})
+    match = re.search(r"(?<!\d)\d{6}(?!\d)", content)
+    assert match is not None
+    code = match.group(0)
+    verified = client.post("/api/customer/auth/verify-email-code", json={"email": email, "code": code})
     assert verified.status_code == 200, verified.text
-    return token
+    assert verified.json()["authenticated"] is True
+    assert "toc_session=" in verified.headers["set-cookie"]
+    cookies = SimpleCookie()
+    for item in verified.headers.get_list("set-cookie"):
+        cookies.load(item)
+    return cookies["toc_session"].value, cookies["toc_csrf"].value
 
 
 def test_customer_email_and_password_validation_reject_invalid_inputs() -> None:
@@ -112,25 +123,91 @@ def test_registration_verification_and_duplicate_response_are_generic(
         )
         assert first.status_code == duplicate.status_code == 202
         assert first.json() == duplicate.json()
-        assert len(MockSMTP.messages) == 2
+        assert len(MockSMTP.messages) == 1
 
         email_body = MockSMTP.messages[0].get_content()
-        token = email_body.split("token=", 1)[1].split()[0]
+        code = re.search(r"(?<!\d)\d{6}(?!\d)", email_body)
+        assert code is not None
         with client.app.state.database.connect() as connection:
-            rows = connection.execute("SELECT token_hash,consumed_at FROM toc_email_tokens").fetchall()
+            rows = connection.execute(
+                "SELECT token_hash,consumed_at,attempt_count FROM toc_email_tokens"
+            ).fetchall()
             accounts = connection.execute("SELECT COUNT(*) FROM toc_accounts").fetchone()[0]
-        assert all(row["token_hash"] != token for row in rows)
-        assert len(rows) == 2
-        assert rows[0]["consumed_at"] is not None
+        assert all(code.group(0) not in row["token_hash"] for row in rows)
+        assert len(rows) == 1
+        assert rows[0]["consumed_at"] is None
         assert accounts == 1
 
-        verified = client.post("/api/customer/auth/verify-email", json={"token": token})
-        assert verified.status_code == 400
-        latest_token = MockSMTP.messages[-1].get_content().split("token=", 1)[1].split()[0]
-        verified = client.post("/api/customer/auth/verify-email", json={"token": latest_token})
+        wrong_code = "000000" if code.group(0) != "000000" else "000001"
+        invalid = client.post(
+            "/api/customer/auth/verify-email-code",
+            json={"email": "customer@example.com", "code": wrong_code},
+        )
+        assert invalid.status_code == 400
+        assert invalid.json()["error"]["code"] == "invalid_email_code"
+        rate_limited_resend = client.post(
+            "/api/customer/auth/resend-verification",
+            json={"email": "customer@example.com"},
+        )
+        assert rate_limited_resend.status_code == 202
+        assert len(MockSMTP.messages) == 1
+        verified = client.post(
+            "/api/customer/auth/verify-email-code",
+            json={"email": "customer@example.com", "code": code.group(0)},
+        )
         assert verified.status_code == 200
-        replay = client.post("/api/customer/auth/verify-email", json={"token": latest_token})
+        assert verified.json()["authenticated"] is True
+        assert "toc_session=" in verified.headers["set-cookie"]
+        assert "httponly" in verified.headers["set-cookie"].lower()
+        replay = client.post(
+            "/api/customer/auth/verify-email-code",
+            json={"email": "customer@example.com", "code": code.group(0)},
+        )
         assert replay.status_code == 400
+        assert replay.json() == invalid.json()
+
+
+def test_verification_code_attempt_limit_and_resend_rotation(tmp_path: Path, client_factory) -> None:
+    client = ready_client(tmp_path / "verification-limits.db", client_factory)
+    with client:
+        client.post(
+            "/api/customer/auth/register",
+            json={"email": "customer@example.com", "password": "Very-Strong-Customer-Password-2026"},
+        )
+        first_code = re.search(r"(?<!\d)\d{6}(?!\d)", MockSMTP.messages[-1].get_content())
+        assert first_code is not None
+        wrong_code = "000000" if first_code.group(0) != "000000" else "000001"
+        for _ in range(5):
+            rejected = client.post(
+                "/api/customer/auth/verify-email-code",
+                json={"email": "customer@example.com", "code": wrong_code},
+            )
+            assert rejected.status_code == 400
+
+        blocked_correct_code = client.post(
+            "/api/customer/auth/verify-email-code",
+            json={"email": "customer@example.com", "code": first_code.group(0)},
+        )
+        assert blocked_correct_code.status_code == 400
+        with client.app.state.database.connect() as connection:
+            status = connection.execute("SELECT status FROM toc_accounts").fetchone()["status"]
+            connection.execute("UPDATE toc_email_tokens SET issued_at=issued_at-61")
+        assert status == "pending_email"
+
+        resent = client.post(
+            "/api/customer/auth/resend-verification",
+            json={"email": "customer@example.com"},
+        )
+        assert resent.status_code == 202
+        assert len(MockSMTP.messages) == 2
+        second_code = re.search(r"(?<!\d)\d{6}(?!\d)", MockSMTP.messages[-1].get_content())
+        assert second_code is not None
+        verified = client.post(
+            "/api/customer/auth/verify-email-code",
+            json={"email": "customer@example.com", "code": second_code.group(0)},
+        )
+        assert verified.status_code == 200
+        assert verified.json()["authenticated"] is True
 
 
 def test_expired_verification_token_does_not_activate_account(tmp_path: Path, client_factory) -> None:
@@ -141,15 +218,40 @@ def test_expired_verification_token_does_not_activate_account(tmp_path: Path, cl
             json={"email": "customer@example.com", "password": "Very-Strong-Customer-Password-2026"},
         )
         assert response.status_code == 202
-        token = MockSMTP.messages[-1].get_content().split("token=", 1)[1].split()[0]
+        code = re.search(r"(?<!\d)\d{6}(?!\d)", MockSMTP.messages[-1].get_content())
+        assert code is not None
         with client.app.state.database.connect() as connection:
             connection.execute("UPDATE toc_email_tokens SET expires_at='0'")
 
-        expired = client.post("/api/customer/auth/verify-email", json={"token": token})
+        expired = client.post(
+            "/api/customer/auth/verify-email-code",
+            json={"email": "customer@example.com", "code": code.group(0)},
+        )
         with client.app.state.database.connect() as connection:
             status = connection.execute("SELECT status FROM toc_accounts").fetchone()["status"]
         assert expired.status_code == 400
         assert status == "pending_email"
+
+
+def test_legacy_email_verification_link_also_creates_customer_session(tmp_path: Path, client_factory) -> None:
+    client = ready_client(tmp_path / "legacy-verification-link.db", client_factory)
+    with client:
+        client.post(
+            "/api/customer/auth/register",
+            json={"email": "customer@example.com", "password": "Very-Strong-Customer-Password-2026"},
+        )
+        token = secrets.token_urlsafe(32)
+        with client.app.state.database.connect() as connection:
+            connection.execute(
+                "UPDATE toc_email_tokens SET token_hash=?",
+                (hashlib.sha256(token.encode("utf-8")).hexdigest(),),
+            )
+
+        verified = client.post("/api/customer/auth/verify-email", json={"token": token})
+        assert verified.status_code == 200
+        assert verified.json()["authenticated"] is True
+        assert "toc_session=" in verified.headers["set-cookie"]
+        assert "httponly" in verified.headers["set-cookie"].lower()
 
 
 def test_login_requires_verified_account_and_sets_separate_secure_cookie(tmp_path: Path, client_factory) -> None:
@@ -211,12 +313,12 @@ def test_login_failures_are_generic_and_rate_limited_for_known_and_unknown_email
 def test_password_reset_is_single_use_and_revokes_customer_sessions(tmp_path: Path, client_factory) -> None:
     client = ready_client(tmp_path / "reset.db", client_factory)
     with client:
-        register_and_verify(client)
-        login = client.post(
-            "/api/customer/auth/login",
-            json={"email": "customer@example.com", "password": "Very-Strong-Customer-Password-2026"},
+        session, csrf = register_and_verify(client)
+        session_response = client.get(
+            "/api/customer/auth/session",
+            headers={"Cookie": f"toc_session={session}; toc_csrf={csrf}"},
         )
-        assert login.status_code == 200
+        assert session_response.status_code == 200
 
         requested = client.post(
             "/api/customer/auth/password-reset/request",
@@ -263,11 +365,14 @@ def test_mail_delivery_failure_keeps_generic_response_and_does_not_log_token(
         )
 
         assert response.status_code == 202
-        assert response.json() == {"message": "如果该邮箱可以注册，验证邮件将发送至该邮箱"}
+        assert response.json() == {
+            "message": "如果该邮箱可以注册，验证码将发送至该邮箱。请检查收件箱和垃圾邮件。",
+            "resendAfterSeconds": 60,
+        }
         assert "private smtp diagnostic" not in caplog.text
         assert "customer@example.com" not in caplog.text
         with client.app.state.database.connect() as connection:
             account = connection.execute("SELECT status FROM toc_accounts").fetchone()
             token_hash = connection.execute("SELECT token_hash FROM toc_email_tokens").fetchone()["token_hash"]
         assert account["status"] == "pending_email"
-        assert len(token_hash) == 64
+        assert token_hash.startswith("$argon2")

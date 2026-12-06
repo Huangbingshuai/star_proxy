@@ -1,3 +1,4 @@
+import re
 from email.message import EmailMessage
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -63,15 +64,14 @@ def login_session(client: TestClient) -> tuple[str, str]:
         json={"email": "customer@example.com", "password": "Very-Strong-Customer-Password-2026"},
     )
     assert registration.status_code == 202
-    token = MockSMTP.messages[-1].get_content().split("token=", 1)[1].split()[0]
-    assert client.post("/api/customer/auth/verify-email", json={"token": token}).status_code == 200
-    response = client.post(
-        "/api/customer/auth/login",
-        json={"email": "customer@example.com", "password": "Very-Strong-Customer-Password-2026"},
+    code = re.search(r"(?<!\d)\d{6}(?!\d)", MockSMTP.messages[-1].get_content())
+    assert code is not None
+    verified = client.post(
+        "/api/customer/auth/verify-email-code",
+        json={"email": "customer@example.com", "code": code.group(0)},
     )
-    assert response.status_code == 200
     cookies = SimpleCookie()
-    for item in response.headers.get_list("set-cookie"):
+    for item in verified.headers.get_list("set-cookie"):
         cookies.load(item)
     return cookies["toc_session"].value, cookies["toc_csrf"].value
 
@@ -123,9 +123,13 @@ def test_customer_cookie_attributes_and_csrf_are_returned_without_session_token(
             "/api/customer/auth/register",
             json={"email": "customer@example.com", "password": "Very-Strong-Customer-Password-2026"},
         )
-        token = MockSMTP.messages[-1].get_content().split("token=", 1)[1].split()[0]
         assert registration.status_code == 202
-        assert client.post("/api/customer/auth/verify-email", json={"token": token}).status_code == 200
+        code = re.search(r"(?<!\d)\d{6}(?!\d)", MockSMTP.messages[-1].get_content())
+        assert code is not None
+        assert client.post(
+            "/api/customer/auth/verify-email-code",
+            json={"email": "customer@example.com", "code": code.group(0)},
+        ).status_code == 200
         response = client.post(
             "/api/customer/auth/login",
             json={"email": "customer@example.com", "password": "Very-Strong-Customer-Password-2026"},

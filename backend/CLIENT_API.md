@@ -69,6 +69,10 @@ curl "$BASE_URL/v1/chat/completions" \
 
 ToC 用户可在同源 /workspace/ 注册并登录。账户 Cookie 仅用于工作台接口，调用模型和素材仍需独立的 vap_live_* Bearer Key。一个客户账户可创建多个 Key；所有 ToC 账户共用平台专用项目，账户下所有 Key 共用余额。免费余额由管理员手动发放，不开放在线充值；共享项目不得绑定 ToB Key 或启用 B2B 月结。
 
+模型广场展示平台启用的全部模型，不根据 ToC 项目是否配置渠道过滤；没有可用渠道时，实际调用统一返回 HTTP 403 `model_not_allowed`。
+
+注册时需填写邮箱、密码和确认密码。`POST /api/customer/auth/register` 会发送 6 位邮箱验证码；通过 `POST /api/customer/auth/verify-email-code` 验证后立即激活账户并登录，无需再提交登录请求。验证码有效 10 分钟、最多尝试 5 次，重发有 60 秒冷却且每账户每小时最多 5 封。旧的验证链接仍可使用，成功后也会自动登录。
+
 真实模型费用超过该请求预占时，账户会被冻结并返回 HTTP 423 `toc_wallet_frozen`。获授权普通管理员可在控制台按系统成功用量和请求受理时价目快照核对结算；余额不足时先发放免费额度后重试。结算需要当前密码，追加不可变账本和审计，账户全部待核对用量结清后才恢复调用。完整注册、会话与 CSRF、模型广场、Key 生命周期、钱包/用量字段和错误响应见[ToC 工作台客户 API](docs/client-api/toc-workspace.md)。
 
 

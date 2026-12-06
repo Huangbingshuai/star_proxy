@@ -186,6 +186,8 @@ CREATE TABLE IF NOT EXISTS toc_email_tokens (
     token_hash TEXT NOT NULL UNIQUE,
     expires_at TEXT NOT NULL,
     consumed_at TEXT,
+    issued_at INTEGER NOT NULL DEFAULT 0,
+    attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE CASCADE
 );
@@ -1375,6 +1377,26 @@ class Database:
         _upgrade_relay_table_constraints(self.path)
         with self.connect() as connection:
             connection.executescript(SCHEMA)
+            email_token_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(toc_email_tokens)")
+            }
+            if "issued_at" not in email_token_columns:
+                connection.execute(
+                    "ALTER TABLE toc_email_tokens ADD COLUMN issued_at INTEGER NOT NULL DEFAULT 0"
+                )
+            if "attempt_count" not in email_token_columns:
+                connection.execute(
+                    "ALTER TABLE toc_email_tokens ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0 "
+                    "CHECK(attempt_count >= 0)"
+                )
+            connection.execute(
+                "UPDATE toc_email_tokens SET issued_at=CAST(strftime('%s',created_at) AS INTEGER) "
+                "WHERE issued_at=0"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_toc_email_tokens_verification_issue "
+                "ON toc_email_tokens(account_id,purpose,issued_at DESC)"
+            )
             metric_columns = {row["name"] for row in connection.execute("PRAGMA table_info(provider_request_metrics)")}
             if "response_mode" not in metric_columns:
                 connection.execute("ALTER TABLE provider_request_metrics ADD COLUMN response_mode TEXT")

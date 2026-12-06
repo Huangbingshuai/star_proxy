@@ -4,7 +4,6 @@ from typing import Any
 
 from .billing import BillingManager
 from .provider_relay import ProviderRelay
-from .security import ApiPrincipal
 
 
 _PUBLIC_BOOLEAN_CAPABILITIES = (
@@ -265,9 +264,8 @@ class TocModelCatalog:
         self.billing = billing
 
     def list_models(self, project_name: str) -> dict[str, Any]:
-        principal = ApiPrincipal(id="toc-model-catalog", project_name=project_name)
-        available = self.provider_relay.available_models(principal)
-        price_book = self.billing.public_rates(project_name, available)
+        catalog = self.provider_relay.catalog()
+        price_book = self.billing.public_rates(project_name, catalog)
         rates_by_model = {
             str(rate.get("id")): rate
             for rate in price_book.get("data", [])
@@ -275,15 +273,13 @@ class TocModelCatalog:
         }
 
         models = []
-        for model in available:
+        for model in catalog:
             model_id = str(model.get("id") or "").strip()
             rate = rates_by_model.get(model_id)
             capabilities = _public_capabilities(model)
-            if not model_id or not rate or not rate.get("configured"):
+            if not model_id:
                 continue
-            prices = _public_prices(rate)
-            if not prices:
-                continue
+            prices = _public_prices(rate) if rate and rate.get("configured") else []
             if model.get("modality") == "image":
                 prices = [
                     price for price in prices
@@ -297,24 +293,31 @@ class TocModelCatalog:
                     or str(price["dimension"]).lower() in callable_resolutions
                 ]
             callable_capabilities = _safe_callable_capabilities(model, capabilities, prices)
-            if callable_capabilities is None:
-                continue
+            # The ToC plaza is a platform catalog, not a reflection of the
+            # shared project's current channel bindings. Only publish prices
+            # and request limits when the configured rates support safe
+            # metering; keep the model visible if they do not.
+            has_safe_price_profile = callable_capabilities is not None
+            if not has_safe_price_profile:
+                prices = []
             request_model = model
-            if model.get("modality") == "video":
+            if has_safe_price_profile and model.get("modality") == "video":
                 raw = dict(model)
                 raw_capabilities = model.get("capabilities")
                 raw["capabilities"] = dict(raw_capabilities) if isinstance(raw_capabilities, dict) else {}
                 raw["capabilities"]["resolutions"] = sorted(_video_resolutions(model, prices))
                 request_model = raw
-            models.append({
+            item = {
                 "id": model_id,
-                "displayName": str(model.get("display_name") or model_id),
+                "displayName": str(model.get("displayName") or model.get("display_name") or model_id),
                 "manufacturer": model.get("manufacturer") if isinstance(model.get("manufacturer"), str) else None,
                 "modality": model.get("modality"),
-                "capabilities": callable_capabilities,
+                "capabilities": callable_capabilities if has_safe_price_profile else capabilities,
                 "prices": prices,
-                "requestLimits": _request_limits(request_model, prices),
-            })
+            }
+            if has_safe_price_profile:
+                item["requestLimits"] = _request_limits(request_model, prices)
+            models.append(item)
 
         return {
             "month": price_book.get("month"),

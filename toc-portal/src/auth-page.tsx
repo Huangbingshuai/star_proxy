@@ -1,0 +1,316 @@
+import { type FormEvent, useEffect, useState } from "react";
+import { AlertCircle, CheckCircle2, Eye, EyeOff, KeyRound, LoaderCircle, Mail, ShieldCheck } from "./icons";
+
+import { CustomerApiError, customerApi, type CustomerAccount } from "./api";
+import { OtpCodeInput } from "./otp-code-input";
+import { friendlyError } from "./portal-utils";
+import { Brand } from "./portal-brand";
+
+export type AuthView = "checking" | "login" | "register" | "verify" | "forgot" | "reset" | "authenticated";
+export type CustomerSession = { authenticated: true; account: CustomerAccount; csrfToken: string };
+
+function PasswordField({
+  id,
+  label,
+  value,
+  onChange,
+  visible,
+  onToggle,
+  autoComplete,
+  describedBy,
+  invalid = false,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  visible: boolean;
+  onToggle: () => void;
+  autoComplete: string;
+  describedBy?: string;
+  invalid?: boolean;
+}) {
+  return (
+    <label htmlFor={id}>
+      {label}
+      <span className="inputWrap">
+        <KeyRound size={16} />
+        <input
+          id={id}
+          name={id}
+          type={visible ? "text" : "password"}
+          autoComplete={autoComplete}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          maxLength={256}
+          required
+          aria-describedby={describedBy}
+          aria-invalid={invalid || undefined}
+        />
+        <button type="button" className="inputAction" aria-label={`${visible ? "隐藏" : "显示"}${label}`} onClick={onToggle}>
+          {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+        </button>
+      </span>
+    </label>
+  );
+}
+
+function PasswordRule({ valid, children }: { valid: boolean; children: string }) {
+  return (
+    <li className={valid ? "passwordRule valid" : "passwordRule"}>
+      <span className="passwordRuleIcon" aria-hidden="true">{valid ? <CheckCircle2 size={15} /> : <span />}</span>
+      <span>{children}</span>
+    </li>
+  );
+}
+
+function authErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof CustomerApiError && error.code === "toc_workbench_unavailable") {
+    return "账户服务暂未就绪，请联系平台管理员完成工作台配置。";
+  }
+  return friendlyError(error, fallback);
+}
+
+export function AuthPanel({
+  view,
+  setView,
+  resetToken,
+  notice,
+  initialEmail = "",
+  onNotice,
+  onResetComplete,
+  onLogin,
+}: {
+  view: Exclude<AuthView, "checking" | "authenticated">;
+  setView: (view: AuthView) => void;
+  resetToken: string;
+  notice: string;
+  initialEmail?: string;
+  onNotice: (notice: string) => void;
+  onResetComplete: () => void;
+  onLogin: (session: CustomerSession) => void;
+}) {
+  const [email, setEmail] = useState(initialEmail);
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [verificationCode, setVerificationCode] = useState("");
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState(notice);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setTimeout(() => setResendCooldown((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown]);
+
+  const title = {
+    login: "登录工作台",
+    register: "创建账户",
+    verify: "验证邮箱",
+    forgot: "找回密码",
+    reset: "设置新密码",
+  }[view];
+  const visibleMessage = notice || message;
+  const passwordLength = Array.from(view === "reset" ? newPassword : password).length;
+  const passwordLengthValid = passwordLength >= 14 && passwordLength <= 128;
+  const passwordDiffersFromEmail = password.length > 0
+    && password.toLocaleLowerCase() !== email.trim().toLocaleLowerCase();
+  const passwordsMatch = confirmPassword.length > 0
+    && confirmPassword === (view === "reset" ? newPassword : password);
+  const registrationReady = passwordLengthValid && passwordDiffersFromEmail && passwordsMatch;
+  const resetReady = passwordLengthValid && passwordsMatch;
+  const submitDisabled = busy
+    || (view === "reset" && (!resetToken || !resetReady))
+    || (view === "register" && !registrationReady)
+    || (view === "verify" && verificationCode.length !== 6);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (view === "register" && !registrationReady) {
+      setError("请按密码要求填写，并确认两次输入一致。");
+      return;
+    }
+    if (view === "reset" && !resetReady) {
+      setError("请按密码要求填写，并确认两次输入一致。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setMessage("");
+    onNotice("");
+    try {
+      if (view === "login") {
+        const data = await customerApi<CustomerSession>("/api/customer/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ email, password }),
+        });
+        setPassword("");
+        onLogin(data);
+      } else if (view === "register") {
+        const data = await customerApi<{ message: string; resendAfterSeconds?: number }>("/api/customer/auth/register", {
+          method: "POST",
+          body: JSON.stringify({ email, password }),
+        });
+        setMessage(data.message);
+        setPassword("");
+        setConfirmPassword("");
+        setVerificationCode("");
+        setResendCooldown(data.resendAfterSeconds ?? 60);
+        setView("verify");
+      } else if (view === "verify") {
+        const data = await customerApi<CustomerSession>("/api/customer/auth/verify-email-code", {
+          method: "POST",
+          body: JSON.stringify({ email, code: verificationCode }),
+        });
+        setVerificationCode("");
+        onLogin(data);
+      } else if (view === "forgot") {
+        const data = await customerApi<{ message: string }>("/api/customer/auth/password-reset/request", {
+          method: "POST",
+          body: JSON.stringify({ email }),
+        });
+        setMessage(data.message);
+      } else {
+        const data = await customerApi<{ message: string }>("/api/customer/auth/password-reset/complete", {
+          method: "POST",
+          body: JSON.stringify({ token: resetToken, newPassword }),
+        });
+        onNotice(data.message);
+        onResetComplete();
+        setPassword("");
+        setConfirmPassword("");
+        setNewPassword("");
+        setView("login");
+      }
+    } catch (caught) {
+      setError(authErrorMessage(caught, "操作失败，请稍后重试"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  async function resendVerification() {
+    if (view !== "verify" || resendCooldown > 0 || busy) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    onNotice("");
+    try {
+      const data = await customerApi<{ message: string; resendAfterSeconds?: number }>("/api/customer/auth/resend-verification", {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      });
+      setMessage(data.message);
+      setVerificationCode("");
+      setResendCooldown(data.resendAfterSeconds ?? 60);
+    } catch (caught) {
+      setError(authErrorMessage(caught, "操作失败，请稍后重试"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="authScreen">
+      <div className="authGlow" aria-hidden="true" />
+      <header className="authBrand"><Brand /><a href="/workspace/docs/">API 文档</a></header>
+      <div className="authLayout">
+        <section className="authStory" aria-label="工作台简介">
+          <h1>管理模型调用，<br />从这里开始。</h1>
+          <p>选择模型、管理 API Key，并查看每次请求的用量。</p>
+        </section>
+        <section className="authCard" aria-labelledby="auth-title">
+          <div className="authCardHead"><div className="authCardMark"><KeyRound size={20} /></div><div><h2 id="auth-title">{title}</h2><p className="authIntro">
+            {view === "login" && "使用注册邮箱登录。"}
+            {view === "register" && "设置账户密码后，验证邮箱即可进入工作台。"}
+            {view === "verify" && "输入邮件中的 6 位验证码，验证后即可进入工作台。"}
+            {view === "forgot" && "输入邮箱地址，我们会发送重置链接。"}
+            {view === "reset" && "密码长度需为 14 至 128 个字符。"}
+          </p></div></div>
+          {visibleMessage && <div className="inlineNotice" role="status"><CheckCircle2 size={16} />{visibleMessage}</div>}
+          {error && <div className="inlineError" role="alert"><AlertCircle size={16} />{error}</div>}
+          <form className="authForm" onSubmit={(event) => void submit(event)}>
+            {(view === "login" || view === "register" || view === "forgot") && (
+              <label>
+                邮箱地址
+                <span className="inputWrap"><Mail size={16} /><input id="auth-email" name="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></span>
+              </label>
+            )}
+            {view === "verify" && (
+              <div className="authVerifyBlock">
+                <p id="auth-code-help">如果该邮箱可以注册，验证码会发送至</p>
+                <strong>{email}</strong>
+                <label className="authOtpLabel">邮箱验证码</label>
+                <OtpCodeInput value={verificationCode} onChange={setVerificationCode} invalid={Boolean(error)} />
+              </div>
+            )}
+            {(view === "login" || view === "register") && (
+              <PasswordField
+                id="auth-password"
+                label="密码"
+                value={password}
+                onChange={setPassword}
+                visible={showPassword}
+                onToggle={() => setShowPassword((visible) => !visible)}
+                autoComplete={view === "login" ? "current-password" : "new-password"}
+                describedBy={view === "register" ? "auth-password-rules" : undefined}
+                invalid={view === "register" && password.length > 0 && (!passwordLengthValid || !passwordDiffersFromEmail)}
+              />
+            )}
+            {view === "reset" && (
+              <PasswordField
+                id="auth-new-password"
+                label="新密码"
+                value={newPassword}
+                onChange={setNewPassword}
+                visible={showPassword}
+                onToggle={() => setShowPassword((visible) => !visible)}
+                autoComplete="new-password"
+                describedBy="auth-password-rules"
+                invalid={newPassword.length > 0 && !passwordLengthValid}
+              />
+            )}
+            {(view === "register" || view === "reset") && (
+              <>
+                <PasswordField
+                  id={view === "reset" ? "auth-confirm-new-password" : "auth-confirm-password"}
+                  label={view === "reset" ? "确认新密码" : "确认密码"}
+                  value={confirmPassword}
+                  onChange={setConfirmPassword}
+                  visible={showConfirmPassword}
+                  onToggle={() => setShowConfirmPassword((visible) => !visible)}
+                  autoComplete="new-password"
+                  describedBy="auth-password-rules"
+                  invalid={confirmPassword.length > 0 && !passwordsMatch}
+                />
+                <ul className="authPasswordRules" id="auth-password-rules" aria-label="密码要求" aria-live="polite">
+                  <li className="authPasswordRulesTitle">密码要求</li>
+                  <PasswordRule valid={passwordLengthValid}>长度为 14 至 128 个字符</PasswordRule>
+                  {view === "register" && <PasswordRule valid={passwordDiffersFromEmail}>不能与邮箱地址相同</PasswordRule>}
+                  <PasswordRule valid={passwordsMatch}>两次输入一致</PasswordRule>
+                </ul>
+              </>
+            )}
+            <button type="submit" className="button primary authSubmit" disabled={submitDisabled}>
+              {busy ? <LoaderCircle size={17} className="spin" /> : null}
+              {view === "login" ? "登录工作台" : view === "register" ? "发送验证码" : view === "verify" ? "验证并登录" : view === "forgot" ? "发送重置邮件" : "保存新密码"}
+            </button>
+          </form>
+          <div className="authLinks">
+            {view === "login" && <><button onClick={() => setView("forgot")}>忘记密码？</button><span>还没有账户？ <button onClick={() => setView("register")}>立即注册</button></span></>}
+            {view === "register" && <span>已有账户？ <button onClick={() => setView("login")}>返回登录</button></span>}
+            {view === "verify" && <><span>没有收到验证码？</span><button disabled={busy || resendCooldown > 0} onClick={() => void resendVerification()}>{resendCooldown > 0 ? `${resendCooldown} 秒后可重新发送` : "重新发送验证码"}</button><button disabled={busy} onClick={() => { setError(""); setMessage(""); setVerificationCode(""); setView("register"); }}>更换邮箱</button><span>已经注册？ <button onClick={() => { setError(""); setMessage(""); setVerificationCode(""); setView("login"); }}>返回登录</button></span></>}
+            {view === "forgot" && <button onClick={() => setView("login")}>返回登录</button>}
+            {view === "reset" && !resetToken && <button onClick={() => setView("forgot")}>重发密码重置邮件</button>}
+          </div>
+          <p className="authFoot"><ShieldCheck size={15} />工作台登录态与模型调用 Key 分开管理。</p>
+        </section>
+      </div>
+    </main>
+  );
+}

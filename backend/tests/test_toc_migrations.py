@@ -121,6 +121,60 @@ def test_legacy_database_upgrade_is_idempotent_and_preserves_unowned_keys(tmp_pa
     assert "toc_wallet_ledger" in migration_tables
 
 
+def test_legacy_email_tokens_gain_issue_time_and_attempt_count_without_data_loss(tmp_path: Path) -> None:
+    path = tmp_path / "legacy-email-tokens.db"
+    connection = sqlite3.connect(path)
+    try:
+        connection.executescript(
+            """
+            CREATE TABLE toc_accounts (
+                id TEXT PRIMARY KEY,
+                email TEXT NOT NULL,
+                email_normalized TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending_email',
+                email_verified_at TEXT,
+                disabled_at TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE toc_email_tokens (
+                id TEXT PRIMARY KEY,
+                account_id TEXT NOT NULL,
+                purpose TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                expires_at TEXT NOT NULL,
+                consumed_at TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE CASCADE
+            );
+            INSERT INTO toc_accounts(id,email,email_normalized,password_hash)
+            VALUES ('legacy-account','legacy@example.com','legacy@example.com','hash');
+            INSERT INTO toc_email_tokens(id,account_id,purpose,token_hash,expires_at)
+            VALUES ('legacy-token','legacy-account','verify_email','legacy-digest','9999999999');
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    database = Database(path)
+    database.initialize()
+    database.initialize()
+
+    with database.connect() as connection:
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(toc_email_tokens)")}
+        token = connection.execute(
+            "SELECT id,token_hash,attempt_count,issued_at FROM toc_email_tokens WHERE id='legacy-token'"
+        ).fetchone()
+
+    assert {"issued_at", "attempt_count"} <= columns
+    assert token["id"] == "legacy-token"
+    assert token["token_hash"] == "legacy-digest"
+    assert token["attempt_count"] == 0
+    assert token["issued_at"] > 0
+
+
 def test_wallet_and_reservation_constraints_prevent_invalid_references(tmp_path: Path) -> None:
     database = Database(tmp_path / "constraints.db")
     database.initialize()

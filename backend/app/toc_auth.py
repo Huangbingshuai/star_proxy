@@ -24,7 +24,11 @@ from .errors import ApiError
 
 logger = logging.getLogger(__name__)
 _EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
-_TOKEN_TTL_SECONDS = {"verify_email": 60 * 60, "reset_password": 60 * 60}
+_TOKEN_TTL_SECONDS = {"verify_email": 10 * 60, "reset_password": 60 * 60}
+_EMAIL_CODE_LENGTH = 6
+_EMAIL_CODE_MAX_ATTEMPTS = 5
+_EMAIL_SEND_COOLDOWN_SECONDS = 60
+_EMAIL_SEND_MAX_PER_HOUR = 5
 
 
 @dataclass(frozen=True)
@@ -69,16 +73,18 @@ class TocEmailSender:
             logger.warning("ToC 事务邮件未发送：配置不完整")
             return
 
-        page = "verify-email" if action.purpose == "verify_email" else "reset-password"
-        link = (
-            f"{self.settings.toc_public_base_url.rstrip('/')}/workspace/{page}"
-            f"?token={quote(action.token, safe='')}"
-        )
         if action.purpose == "verify_email":
-            subject = "验证你的 Star Proxy 邮箱"
-            body = f"请在一小时内打开以下链接完成邮箱验证：\n\n{link}\n"
+            subject = "Star Proxy 邮箱验证码"
+            body = (
+                f"你的 Star Proxy 邮箱验证码是：{action.token}\n\n"
+                "验证码 10 分钟内有效，只能使用一次。请勿将验证码转发给他人。\n"
+            )
         else:
             subject = "重置你的 Star Proxy 密码"
+            link = (
+                f"{self.settings.toc_public_base_url.rstrip('/')}/workspace/reset-password"
+                f"?token={quote(action.token, safe='')}"
+            )
             body = f"请在一小时内打开以下链接重置密码：\n\n{link}\n"
 
         message = EmailMessage()
@@ -156,19 +162,38 @@ class TocAuthService:
             "WHERE account_id=? AND purpose=? AND consumed_at IS NULL",
             (account_id, purpose),
         )
-        token = secrets.token_urlsafe(32)
+        token = (
+            f"{secrets.randbelow(10 ** _EMAIL_CODE_LENGTH):0{_EMAIL_CODE_LENGTH}d}"
+            if purpose == "verify_email"
+            else secrets.token_urlsafe(32)
+        )
+        token_hash = self.password_hasher.hash(token) if purpose == "verify_email" else _digest(token)
         connection.execute(
-            "INSERT INTO toc_email_tokens(id,account_id,purpose,token_hash,expires_at) "
-            "VALUES (?,?,?,?,?)",
+            "INSERT INTO toc_email_tokens(id,account_id,purpose,token_hash,expires_at,issued_at,attempt_count) "
+            "VALUES (?,?,?,?,?,?,0)",
             (
                 f"ttok_{uuid.uuid4().hex}",
                 account_id,
                 purpose,
-                _digest(token),
+                token_hash,
                 str(now + _TOKEN_TTL_SECONDS[purpose]),
+                now,
             ),
         )
         return EmailAction(recipient=recipient, purpose=purpose, token=token)
+
+    @staticmethod
+    def _can_issue_verification(connection, account_id: str, now: int) -> bool:
+        recent = connection.execute(
+            "SELECT COUNT(*) AS send_count,MAX(issued_at) AS last_issued_at "
+            "FROM toc_email_tokens WHERE account_id=? AND purpose='verify_email' AND issued_at>?",
+            (account_id, now - 60 * 60),
+        ).fetchone()
+        last_issued_at = recent["last_issued_at"]
+        return (
+            int(recent["send_count"]) < _EMAIL_SEND_MAX_PER_HOUR
+            and (last_issued_at is None or now - int(last_issued_at) >= _EMAIL_SEND_COOLDOWN_SECONDS)
+        )
 
     def register(self, email: str, password: str) -> EmailAction | None:
         normalized = normalize_email(email)
@@ -202,13 +227,14 @@ class TocAuthService:
                     now=now,
                 )
             elif existing["status"] == "pending_email":
-                action = self._issue_email_action(
-                    connection,
-                    account_id=existing["id"],
-                    recipient=existing["email"],
-                    purpose="verify_email",
-                    now=now,
-                )
+                if self._can_issue_verification(connection, existing["id"], now):
+                    action = self._issue_email_action(
+                        connection,
+                        account_id=existing["id"],
+                        recipient=existing["email"],
+                        purpose="verify_email",
+                        now=now,
+                    )
         return action
 
     def resend_verification(self, email: str) -> EmailAction | None:
@@ -222,6 +248,8 @@ class TocAuthService:
             ).fetchone()
             if account is None or account["status"] != "pending_email":
                 return None
+            if not self._can_issue_verification(connection, account["id"], now):
+                return None
             return self._issue_email_action(
                 connection,
                 account_id=account["id"],
@@ -230,12 +258,42 @@ class TocAuthService:
                 now=now,
             )
 
-    def verify_email(self, token: str) -> None:
+    def _create_session_in_connection(self, connection, account_id: str, email: str, now: int) -> dict[str, object]:
+        session_token = secrets.token_urlsafe(32)
+        csrf_token = secrets.token_urlsafe(32)
+        session_id = f"tses_{uuid.uuid4().hex}"
+        idle_expires_at = now + self.settings.toc_session_idle_seconds
+        absolute_expires_at = now + self.settings.toc_session_absolute_seconds
+        connection.execute(
+            "INSERT INTO toc_sessions("
+            "id,account_id,token_hash,csrf_token_hash,created_at,last_seen_at,"
+            "idle_expires_at,absolute_expires_at) VALUES (?,?,?,?,?,?,?,?)",
+            (
+                session_id,
+                account_id,
+                _digest(session_token),
+                _digest(csrf_token),
+                str(now),
+                str(now),
+                str(idle_expires_at),
+                str(absolute_expires_at),
+            ),
+        )
+        return {
+            "account": {"id": account_id, "email": email},
+            "sessionId": session_id,
+            "sessionToken": session_token,
+            "csrfToken": csrf_token,
+            "absoluteExpiresAt": absolute_expires_at,
+        }
+
+    def verify_email(self, token: str) -> dict[str, object]:
         now = int(self.clock())
+        session: dict[str, object] | None = None
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT t.id,t.account_id,t.expires_at,t.consumed_at,a.status "
+                "SELECT t.id,t.account_id,t.expires_at,t.consumed_at,a.status,a.email "
                 "FROM toc_email_tokens t JOIN toc_accounts a ON a.id=t.account_id "
                 "WHERE t.token_hash=? AND t.purpose='verify_email'",
                 (_digest(token),),
@@ -256,6 +314,77 @@ class TocAuthService:
                 "updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_email'",
                 (row["account_id"],),
             )
+            session = self._create_session_in_connection(connection, row["account_id"], row["email"], now)
+        assert session is not None
+        return session
+
+    def verify_email_code(self, email: str, code: str) -> dict[str, object]:
+        normalized = normalize_email(email)
+        if not re.fullmatch(r"\d{6}", code):
+            raise ApiError("验证码无效或已过期，请检查后重试", 400, "invalid_email_code")
+
+        now = int(self.clock())
+        session: dict[str, object] | None = None
+        verification_attempted = False
+        invalid = False
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            account = connection.execute(
+                "SELECT id,email,status FROM toc_accounts WHERE email_normalized=?",
+                (normalized,),
+            ).fetchone()
+            token = None
+            if account is not None and account["status"] == "pending_email":
+                token = connection.execute(
+                    "SELECT id,token_hash,expires_at,consumed_at,attempt_count "
+                    "FROM toc_email_tokens WHERE account_id=? AND purpose='verify_email' "
+                    "AND consumed_at IS NULL ORDER BY issued_at DESC LIMIT 1",
+                    (account["id"],),
+                ).fetchone()
+
+            if (
+                account is None
+                or account["status"] != "pending_email"
+                or token is None
+                or int(token["expires_at"]) <= now
+                or int(token["attempt_count"]) >= _EMAIL_CODE_MAX_ATTEMPTS
+            ):
+                invalid = True
+            else:
+                verification_attempted = True
+                try:
+                    code_matches = self.password_hasher.verify(token["token_hash"], code)
+                except VerificationError:
+                    code_matches = False
+                if not code_matches:
+                    connection.execute(
+                        "UPDATE toc_email_tokens SET attempt_count=attempt_count+1 WHERE id=?",
+                        (token["id"],),
+                    )
+                    invalid = True
+                else:
+                    connection.execute(
+                        "UPDATE toc_email_tokens SET consumed_at=CURRENT_TIMESTAMP WHERE id=?",
+                        (token["id"],),
+                    )
+                    connection.execute(
+                        "UPDATE toc_accounts SET status='active',email_verified_at=CURRENT_TIMESTAMP,"
+                        "updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_email'",
+                        (account["id"],),
+                    )
+                    session = self._create_session_in_connection(
+                        connection, account["id"], account["email"], now
+                    )
+
+        if invalid:
+            if not verification_attempted:
+                try:
+                    self.password_hasher.verify(self._dummy_hash, code)
+                except VerificationError:
+                    pass
+            raise ApiError("验证码无效或已过期，请检查后重试", 400, "invalid_email_code")
+        assert session is not None
+        return session
 
     def request_password_reset(self, email: str) -> EmailAction | None:
         normalized = normalize_email(email)
@@ -405,12 +534,8 @@ class TocAuthService:
             self._record_login_failure(identifier_hash, now)
             raise ApiError("邮箱或密码错误", 401, "invalid_customer_credentials")
 
-        session_token = secrets.token_urlsafe(32)
-        csrf_token = secrets.token_urlsafe(32)
-        session_id = f"tses_{uuid.uuid4().hex}"
-        idle_expires_at = now + self.settings.toc_session_idle_seconds
-        absolute_expires_at = now + self.settings.toc_session_absolute_seconds
         account_changed = False
+        session: dict[str, object] | None = None
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             current_account = connection.execute(
@@ -426,20 +551,8 @@ class TocAuthService:
             ):
                 account_changed = True
             else:
-                connection.execute(
-                    "INSERT INTO toc_sessions("
-                    "id,account_id,token_hash,csrf_token_hash,created_at,last_seen_at,"
-                    "idle_expires_at,absolute_expires_at) VALUES (?,?,?,?,?,?,?,?)",
-                    (
-                        session_id,
-                        account["id"],
-                        _digest(session_token),
-                        _digest(csrf_token),
-                        str(now),
-                        str(now),
-                        str(idle_expires_at),
-                        str(absolute_expires_at),
-                    ),
+                session = self._create_session_in_connection(
+                    connection, current_account["id"], current_account["email"], now
                 )
                 connection.execute(
                     "DELETE FROM toc_auth_login_limits WHERE identifier_hash=?", (identifier_hash,)
@@ -447,13 +560,8 @@ class TocAuthService:
         if account_changed or current_account is None:
             self._record_login_failure(identifier_hash, now)
             raise ApiError("邮箱或密码错误", 401, "invalid_customer_credentials")
-        return {
-            "account": {"id": current_account["id"], "email": current_account["email"]},
-            "sessionId": session_id,
-            "sessionToken": session_token,
-            "csrfToken": csrf_token,
-            "absoluteExpiresAt": absolute_expires_at,
-        }
+        assert session is not None
+        return session
 
     def authenticate_session(self, session_token: str | None) -> TocPrincipal:
         if not session_token:
