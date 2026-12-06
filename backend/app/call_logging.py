@@ -268,8 +268,18 @@ class ApiCallLoggingMiddleware:
 
     async def __call__(self, scope: dict[str, Any], receive, send) -> None:
         path = str(scope.get("path") or "")
-        if scope.get("type") != "http" or path.startswith("/api/internal") or not (
+        # A media URL contains a short-lived bearer capability in its path.
+        # Do not persist that token, even if the caller also sends an API key.
+        if path.startswith("/v1/media/"):
+            await self.app(scope, receive, send)
+            return
+        if (
+            scope.get("type") != "http"
+            or path.startswith("/api/internal")
+            or path.startswith("/api/customer/auth")
+            or not (
             path.startswith("/api/") or path.startswith("/v1/")
+            )
         ):
             await self.app(scope, receive, send)
             return
@@ -352,6 +362,17 @@ class ApiCallLoggingMiddleware:
                         response_bytes,
                         response_headers,
                     )
+                    rate_identity = state.get("model_rate_identity")
+                    if (status_code == 429 and isinstance(rate_identity, dict)
+                            and state.get("model_rate_outcome") == "allowed"
+                            and error_code == "model_rate_limited"):
+                        try:
+                            scope["app"].state.model_rate.monitor.record(
+                                rate_identity["project"], rate_identity["key"], rate_identity["model"],
+                                rate_identity["operation"], "upstream_rejected",
+                            )
+                        except Exception:
+                            logger.exception("Failed to aggregate upstream model rate rejection")
                     if failure is not None and not error_message:
                         error_code = "client_disconnected" if status_code == 499 else "unhandled_exception"
                         error_message = type(failure).__name__

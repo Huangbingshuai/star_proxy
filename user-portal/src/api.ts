@@ -70,8 +70,29 @@ export type RelayModel = {
   capabilities: Record<string, unknown>;
 };
 
+export type RelayPlatformUsage = {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  input_images?: number;
+  output_images?: number;
+  input_video_seconds?: number;
+  output_video_seconds?: number;
+  input_audio_seconds?: number;
+  output_audio_seconds?: number;
+  characters?: number;
+  generated_images?: number;
+  video_seconds?: number;
+};
+
 export type RelayApiResult = {
-  body: Record<string, unknown>;
+  body: Record<string, unknown> & {
+    usage?: RelayPlatformUsage;
+    platform_usage_status?: "pending";
+    platform_meter_version?: string;
+  };
   status: number;
   requestId?: string;
 };
@@ -626,10 +647,29 @@ export async function testRelaySpeech(
     throw new Error(errorMessage(body, response.status));
   }
   const audioUrl = URL.createObjectURL(await response.blob());
+  const usage: RelayPlatformUsage = {};
+  const usageHeaders: [keyof RelayPlatformUsage, string][] = [
+    ["characters", "x-platform-usage-characters"],
+    ["input_tokens", "x-platform-usage-input-tokens"],
+    ["output_tokens", "x-platform-usage-output-tokens"],
+    ["total_tokens", "x-platform-usage-total-tokens"],
+  ];
+  for (const [field, header] of usageHeaders) {
+    const value = response.headers.get(header);
+    if (value !== null && /^\d+(?:\.\d+)?$/.test(value)) usage[field] = Number(value);
+  }
+  const usageStatus = response.headers.get("x-platform-usage-status");
+  const meterVersion = response.headers.get("x-platform-meter-version");
   return {
     status: response.status,
     requestId: response.headers.get("x-request-id") || undefined,
-    body: { model, audio_url: audioUrl },
+    body: {
+      model,
+      audio_url: audioUrl,
+      ...(Object.keys(usage).length ? { usage } : {}),
+      ...(usageStatus === "pending" ? { platform_usage_status: "pending" as const } : {}),
+      ...(meterVersion ? { platform_meter_version: meterVersion } : {}),
+    },
   };
 }
 

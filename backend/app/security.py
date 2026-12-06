@@ -1,6 +1,7 @@
 import hashlib
 import secrets
 import uuid
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import Annotated, AsyncIterator
 
@@ -68,10 +69,10 @@ def require_business_admin(
     return principal
 
 
-async def require_api_key(
+def _authenticate_key(
     request: Request,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> AsyncIterator[ApiPrincipal]:
+    credentials: HTTPAuthorizationCredentials | None,
+) -> ApiPrincipal:
     if not credentials or credentials.scheme.lower() != "bearer":
         raise ApiError("请使用 Authorization: Bearer <API_KEY>", 401, "missing_api_key")
     database: Database = request.app.state.database
@@ -87,17 +88,53 @@ async def require_api_key(
     request.state.api_project_name = project_name or "unbound"
     if not project_name or not database.project_exists(project_name):
         raise ApiError("API Key 未绑定有效项目", 403, "invalid_project_binding")
-    principal = ApiPrincipal(id=row["id"], project_name=project_name)
+    return ApiPrincipal(id=row["id"], project_name=project_name)
+
+
+async def require_api_key(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> AsyncIterator[ApiPrincipal]:
+    principal = _authenticate_key(request, credentials)
     async with request.app.state.quota.request_slot(
         principal.project_name,
         principal.id,
         write=request.app.state.quota.is_write_request(request),
     ):
-        database.touch_api_key(row["id"])
+        request.app.state.database.touch_api_key(principal.id)
         yield principal
+
+
+async def require_model_api_key(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> ApiPrincipal:
+    return _authenticate_key(request, credentials)
+
+
+async def acquire_model_quota(request: Request, principal: ApiPrincipal) -> None:
+    stack = request.scope['state']['model_quota_stack']
+    await stack.enter_async_context(request.app.state.quota.request_slot(
+        principal.project_name, principal.id,
+        write=request.app.state.quota.is_write_request(request),
+    ))
+    request.app.state.database.touch_api_key(principal.id)
+
+
+class ModelQuotaLifetimeMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http':
+            return await self.app(scope, receive, send)
+        async with AsyncExitStack() as stack:
+            scope.setdefault('state', {})['model_quota_stack'] = stack
+            await self.app(scope, receive, send)
 
 
 AdminSessionDependency = Annotated[AdminPrincipal, Depends(require_admin_session)]
 AdminDependency = Annotated[AdminPrincipal, Depends(require_admin)]
 BusinessAdminDependency = Annotated[AdminPrincipal, Depends(require_business_admin)]
 PrincipalDependency = Annotated[ApiPrincipal, Depends(require_api_key)]
+ModelPrincipalDependency = Annotated[ApiPrincipal, Depends(require_model_api_key)]

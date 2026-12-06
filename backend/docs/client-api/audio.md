@@ -71,7 +71,7 @@ curl "$BASE_URL/v1/audio/transcriptions" \
 
 `GET /v1/audio/transcriptions/{taskId}`
 
-任务状态为 `queued`、`running`、`succeeded` 或 `failed`；成功时响应包含 `text` 和供应商返回的真实 `duration`。不要将创建返回 `202` 当成识别完成。
+任务状态为 `queued`、`running`、`succeeded` 或 `failed`；成功时响应包含 `text`、可用时的 `duration`，以及平台本地测得的 `usage`。`usage.input_audio_seconds` 是平台按提交时的音频文件测得的时长，不依赖供应商 usage；若平台规则无法完成最终计量，返回 `platform_usage_status: "pending"` 并省略不完整的 `usage`。轮询到 `succeeded` 后读取一次最终用量即可，重复查询不会重复记账；失败任务不产生成功用量。不要将创建返回 `202` 当成识别完成。
 
 将创建返回的 `id` 设置为环境变量 `TASK_ID`，使用创建时的同一枚业务 Key 每 5～10 秒查询，直到终态：
 
@@ -121,4 +121,6 @@ curl "$BASE_URL/v1/audio/generations" \
   -d '{"model":"doubao-seed-audio-1.0","prompt":"雨夜咖啡馆，轻柔爵士乐与窗外雨声","format":"mp3"}'
 ```
 
-响应可能包含临时 `url` 或音频 Base64。临时 URL 由供应商托管并可能过期，调用方应及时下载；中转站不会自动归档媒体。
+响应可能包含供应商 HTTPS `url` 或音频 Base64。URL 的有效期由供应商决定，域名和签名参数可能可见；请及时下载保存。计量读取失败不会影响结果返回，用量可能待核算。音频 Base64 可按原格式解码。本系统不会自动归档媒体。
+
+成功响应的 `usage` 由平台本地规则生成，不透传供应商 usage 或供应商费用。音频生成在可测得输出时长时返回 `usage.input_tokens` 和 `usage.output_audio_seconds`；无法测量时保留生成结果并返回 `platform_usage_status: "pending"`，不返回不完整用量。语音合成 `/v1/audio/speech` 返回原始音频二进制，平台用量和请求 ID 通过 `X-Platform-Usage-*`、`X-Platform-Usage-Status`、`X-Platform-Meter-Version` 和 `X-Platform-Request-Id` 响应头提供；`Content-Type` 与音频格式保持一致。

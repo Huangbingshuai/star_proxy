@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sqlite3
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -58,15 +59,23 @@ def test_byteplus_image_generation_editing_idempotency_and_billing(tmp_path: Pat
             assert payload["sequential_image_generation_options"] == {"max_images": 2}
         else:
             assert "sequential_image_generation" not in payload
-        data = [{"url": "https://example.com/image1.png", "size": "2048x2048"}]
+        data = [{"url": "https://image-result.tos-cn-beijing.volces.com/image1.png", "size": "2048x2048"}]
         if lite:
-            data.extend([{"url": "https://example.com/image2.png", "size": "2048x2048"}, {"error": {"code": "moderation", "message": "blocked"}}])
+            data.extend([{"url": "https://image-result.tos-cn-beijing.volces.com/image2.png", "size": "2048x2048"}, {"error": {"code": "moderation", "message": "blocked"}}])
         return httpx.Response(200, json={"model": upstream, "data": data}, headers={"x-request-id": "global-image-request"})
 
     with relay_client(tmp_path) as client:
         key_id, secret, channel = provision(client, provider="byteplus_modelark", alias=alias, upstream_model="ignored")
         relay = client.app.state.provider_relay
         relay.transport = httpx.MockTransport(handler)
+        if alias.endswith("pro"):
+            prices = {"rules": [
+                {"metric": "image", "dimension": "input:after_first", "unitSize": 1, "unitPriceYuan": "0.01"},
+                {"metric": "image", "dimension": "output:gt2610000", "unitSize": 1, "unitPriceYuan": "0.10"},
+            ]}
+        else:
+            prices = {"perImageYuan": "0.10"}
+        client.app.state.billing.set_rate(alias, current_month(), prices, SUPER_ACTOR)
         headers = {"Authorization": f"Bearer {secret}", "Idempotency-Key": "global-image"}
         payload = {
             "model": alias, "prompt": "Draw an ocean sunrise", "n": 2 if lite else 1,
@@ -139,6 +148,7 @@ def test_current_schema_upgrade_preserves_channels_credentials_and_history(tmp_p
     with sqlite3.connect(path) as connection:
         connection.executescript(SCHEMA.replace("'byteplus_modelark',", ""))
     database = Database(path)
+    database.initialize()
     database.create_project("existing", "Existing", "")
     database.create_api_key("old-key", "Existing key", "test", "test-hash", "existing")
     with database.connect() as connection:
@@ -151,7 +161,8 @@ def test_current_schema_upgrade_preserves_channels_credentials_and_history(tmp_p
         project_name="existing", name="Existing", provider="volcengine_ark",
         config={}, secret="existing-provider-secret", actor_id="owner",
     )
-    relay.set_project_models("existing", [{"model": "existing-video", "channelId": channel["id"]}], "owner")
+    database.initialize()
+    relay.set_model_channel_group("existing", "existing-video", [{"channelId": channel["id"], "weight": 1}], True, 0, "owner")
     principal = ApiPrincipal("old-key", "existing")
     route = relay.resolve(principal, "existing-video")
     task, _ = relay._create_task(principal, route, "video", {"prompt": "old"}, "old-idempotency")
@@ -178,7 +189,8 @@ def test_current_schema_upgrade_preserves_channels_credentials_and_history(tmp_p
 
 
 @pytest.mark.parametrize(("alias", "upstream"), MODELS)
-def test_byteplus_submit_query_rotation_idempotency_and_usage(tmp_path: Path, alias: str, upstream: str) -> None:
+def test_byteplus_submit_query_rotation_idempotency_and_usage(tmp_path: Path, alias: str, upstream: str, monkeypatch) -> None:
+    monkeypatch.setattr("app.provider_relay.measure_remote_duration", lambda *_args, **_kwargs: 5.125)
     calls: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -198,7 +210,7 @@ def test_byteplus_submit_query_rotation_idempotency_and_usage(tmp_path: Path, al
         assert request.url.path == TASKS + "/cgt-byteplus"
         return httpx.Response(200, json={
             "id": "cgt-byteplus", "status": "succeeded", "model": upstream,
-            "content": {"video_url": "https://video.example.com/global.mp4"},
+            "content": {"video_url": "https://video-result.tos-cn-beijing.volces.com/global.mp4"},
             "duration": 5, "resolution": "720p",
             "usage": {"completion_tokens": 1000, "total_tokens": 1000},
         }, headers={"x-request-id": "byteplus-query"})
@@ -229,8 +241,9 @@ def test_byteplus_submit_query_rotation_idempotency_and_usage(tmp_path: Path, al
         finished = client.get(task_url, headers=headers)
         assert finished.status_code == 200, finished.text
         assert finished.json()["model"] == alias
-        assert finished.json()["content"]["video_url"].endswith("global.mp4")
-        assert finished.json()["usage"]["completion_tokens"] == 1000
+        assert finished.json()["content"]["video_url"] == "https://video-result.tos-cn-beijing.volces.com/global.mp4"
+        assert finished.json()["usage"]["output_video_seconds"] == 5.125
+        assert "completion_tokens" not in finished.json()["usage"]
         assert client.get(task_url, headers=headers).json() == finished.json()
         usage = client.get("/api/internal/inference/usage?provider=byteplus_modelark", headers=ADMIN_HEADERS)
         assert usage.status_code == 200
@@ -257,10 +270,10 @@ def test_byteplus_channel_validation_project_boundary_and_free_probe(tmp_path: P
             assert rejected.value.code == "provider_config_field_forbidden"
         create_project(client, "other_project")
         with pytest.raises(ApiError) as cross_project:
-            relay.set_project_models("other_project", [{"model": MODELS[0][0], "channelId": channel["id"]}], "admin")
+            relay.set_model_channel_group("other_project", MODELS[0][0], [{"channelId": channel["id"], "weight": 1}], True, 0, "admin")
         assert cross_project.value.code == "cross_project_channel_forbidden"
         with pytest.raises(ApiError) as mismatch:
-            relay.set_project_models("relay_project", [{"model": "doubao-seedance-2.5", "channelId": channel["id"]}], "admin")
+            relay.set_model_channel_group("relay_project", "doubao-seedance-2.5", [{"channelId": channel["id"], "weight": 1}], True, 0, "admin")
         assert mismatch.value.code == "model_provider_mismatch"
         with client.app.state.database.connect() as connection:
             dump = " ".join(connection.iterdump())
@@ -277,7 +290,7 @@ def test_byteplus_channel_validation_project_boundary_and_free_probe(tmp_path: P
 @pytest.mark.parametrize(("extra", "code"), [
     ({"duration": 31}, "video_duration_invalid"),
     ({"duration": 3}, "video_duration_invalid"),
-    ({"resolution": "4k"}, "video_resolution_invalid"),
+    ({"resolution": "8k"}, "video_resolution_invalid"),
     ({"service_tier": "flex"}, "video_service_tier_invalid"),
     ({"seed": 1}, "video_seed_unsupported"),
     ({"camera_fixed": True}, "video_camera_unsupported"),
@@ -298,13 +311,17 @@ def test_byteplus_rejects_unsupported_requests_before_upstream(tmp_path: Path, e
         assert response.json()["error"]["code"] == code
 
 
-def test_byteplus_multimodal_mov_and_cancel(tmp_path: Path) -> None:
+def test_byteplus_multimodal_mov_and_cancel(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.provider_relay.measure_remote_duration",
+        lambda _url, kind, **_kwargs: Decimal("5.125") if kind == "video" else Decimal("2.5"),
+    )
     calls: list[httpx.Request] = []
     content = [
         {"type": "text", "text": "Ocean at sunrise"},
         {"type": "image_url", "image_url": {"url": "https://example.com/image.png"}, "role": "reference_image"},
-        {"type": "video_url", "video_url": {"url": "https://example.com/video.mp4"}, "role": "reference_video"},
-        {"type": "audio_url", "audio_url": {"url": "https://example.com/audio.mp3"}, "role": "reference_audio"},
+        {"type": "video_url", "video_url": {"url": "https://video-input.example/video.mp4"}, "role": "reference_video"},
+        {"type": "audio_url", "audio_url": {"url": "https://audio-input.example/audio.mp3"}, "role": "reference_audio"},
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -316,7 +333,8 @@ def test_byteplus_multimodal_mov_and_cancel(tmp_path: Path) -> None:
             return httpx.Response(204)
         return httpx.Response(200, json={
             "status": "succeeded", "duration": 5, "resolution": "1080p", "output_format": "mov",
-            "content": {"video_url": "https://example.com/out.mov", "last_frame_url": "https://example.com/last.jpg"},
+            "content": {"video_url": "https://video-result.tos-cn-beijing.volces.com/out.mov",
+                        "last_frame_url": "https://image-result.tos-cn-beijing.volces.com/last.jpg"},
         })
 
     with relay_client(tmp_path) as client:
@@ -329,7 +347,8 @@ def test_byteplus_multimodal_mov_and_cancel(tmp_path: Path) -> None:
         task_url = f"{TASKS}/{created.json()['id']}"
         finished = client.get(task_url, headers=headers).json()
         assert finished["output_format"] == "mov"
-        assert finished["content"]["last_frame_url"].endswith("last.jpg")
+        assert finished["content"]["last_frame_url"] == "https://image-result.tos-cn-beijing.volces.com/last.jpg"
+        assert finished["content"]["video_url"] == "https://video-result.tos-cn-beijing.volces.com/out.mov"
         with client.app.state.database.connect() as connection:
             usage = connection.execute("SELECT output_tokens,video_seconds FROM inference_usage").fetchone()
             assert tuple(usage) == (None, 5.0)
@@ -349,7 +368,6 @@ def test_byteplus_20_capability_limits_are_enforced(tmp_path: Path) -> None:
         cases = [
             ({"resolution": "1080p"}, "video_resolution_invalid"),
             ({"duration": 16}, "video_duration_invalid"),
-            ({"return_last_frame": True}, "video_last_frame_unsupported"),
             ({"output_format": "mov"}, "video_output_format_invalid"),
             ({"content": [image] * 10}, "video_content_limit"),
             ({"content": [{"type": "audio_url", "audio_url": {"url": "https://example.com/a.mp3"}, "role": "reference_audio"}]}, "video_content_invalid"),
@@ -408,10 +426,12 @@ def test_byteplus_token_billing_has_independent_prices_and_pending_unknown_usage
         key_id, secret, channel = provision(client, provider="byteplus_modelark", alias=MODELS[0][0], upstream_model="ignored")
         billing = client.app.state.billing
         month = current_month()
-        # Overseas models ship with a bundled price card, so drop it to observe
-        # the genuinely unconfigured state this scenario is about.
+        # Official reference rates exist independently of the sale price.
         with client.app.state.database.connect() as connection:
             connection.execute("DELETE FROM billing_model_rates WHERE model_alias=?", (MODELS[0][0],))
+            connection.execute("DELETE FROM billing_sales_rates WHERE model_alias=?", (MODELS[0][0],))
+            connection.execute("INSERT OR IGNORE INTO billing_sales_card_resets(model_alias,effective_month) VALUES (?,?)",
+                               (MODELS[0][0], month))
         rate = billing.get_rate(MODELS[0][0], month)
         assert not rate["configured"] and rate["officialSource"] == {
             "version": BYTEPLUS_RATE_VERSION,
@@ -419,7 +439,7 @@ def test_byteplus_token_billing_has_independent_prices_and_pending_unknown_usage
             "currency": "USD",
             "fxRateToCny": str(USD_CNY_FX),
         }
-        assert len(rate["editableRules"]) == 6
+        assert len(rate["editableRules"]) == 8
         assert all(rule["metric"] == "output_tokens" and rule["unitPriceYuan"] is None for rule in rate["editableRules"])
         billing.set_project_terms("relay_project", month, True, 8000, SUPER_ACTOR)
         relay = client.app.state.provider_relay

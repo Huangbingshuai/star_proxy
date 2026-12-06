@@ -1,0 +1,121 @@
+export class CustomerApiError extends Error {
+  status: number;
+  code: string;
+
+  constructor(message: string, status: number, code = "request_failed") {
+    super(message);
+    this.name = "CustomerApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+let csrfToken = "";
+const writes = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export function setCustomerCsrfToken(value: string) {
+  csrfToken = value;
+}
+
+export function clearCustomerSessionState() {
+  csrfToken = "";
+}
+
+export async function customerApi<T = Record<string, unknown>>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const headers = new Headers(init.headers);
+  headers.set("accept", "application/json");
+  if (init.body && !headers.has("content-type")) {
+    headers.set("content-type", "application/json");
+  }
+  if (writes.has(method) && csrfToken) headers.set("x-csrf-token", csrfToken);
+
+  const response = await fetch(path, {
+    ...init,
+    method,
+    headers,
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  const data: unknown = response.status === 204 ? {} : await response.json().catch(() => null);
+  if (!response.ok) {
+    if (
+      response.status === 401 &&
+      path.startsWith("/api/customer/") &&
+      !path.startsWith("/api/customer/auth/")
+    ) {
+      clearCustomerSessionState();
+      window.dispatchEvent(new Event("customer-session-expired"));
+    }
+    const body = data && typeof data === "object" ? data as {
+      error?: { message?: unknown; code?: unknown };
+      detail?: unknown;
+    } : {};
+    const message = typeof body.error?.message === "string"
+      ? body.error.message
+      : typeof body.detail === "string"
+        ? body.detail
+        : `请求失败（${response.status}）`;
+    const code = typeof body.error?.code === "string" ? body.error.code : "request_failed";
+    throw new CustomerApiError(message, response.status, code);
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new CustomerApiError("服务器返回了无法识别的响应", response.status, "invalid_response");
+  }
+  return data as T;
+}
+
+export type CustomerAccount = { id: string; email: string };
+
+export type ModelPrice = {
+  metric: string;
+  dimension: string | null;
+  unitSize: number;
+  unit: string;
+  listPriceYuan: string;
+  effectivePriceYuan: string;
+};
+
+export type TocModel = {
+  id: string;
+  displayName: string;
+  manufacturer: string | null;
+  modality: "text" | "image" | "video" | "embedding" | "audio";
+  capabilities: Record<string, boolean | number>;
+  prices: ModelPrice[];
+  requestLimits?: {
+    maxRequestBytes: number;
+    maxMessages?: number;
+    maxOutputTokens?: number;
+    maxImagesPerRequest?: number;
+    maxOutputPixels?: number;
+    defaultImageSize?: string;
+    maxReferenceImages?: number;
+    minDurationSeconds?: number;
+    maxDurationSeconds?: number;
+    maxResolution?: string;
+    supportedResolutions?: string[];
+    maxReservationYuan: string;
+  };
+};
+
+export type CustomerApiKey = {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  status: "active" | "disabled" | "deleted";
+  createdAt: string;
+  lastUsedAt: string | null;
+};
+
+export type WalletSnapshot = {
+  availableMicros: string;
+  availableYuan: string;
+  reservedMicros: string;
+  reservedYuan: string;
+  reviewRequired?: boolean;
+  reviewReason?: string | null;
+};

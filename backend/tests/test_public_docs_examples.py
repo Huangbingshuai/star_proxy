@@ -12,6 +12,7 @@ import pytest
 
 from app.database import BUILTIN_DISABLED_MODEL_ALIASES, BUILTIN_MODEL_CATALOG
 from app.modeltop import MODELTOP_MODELS
+from app.provider_relay import _channel_model, _model_providers
 from conftest import HEIF
 from test_provider_relay import provision, relay_client
 from test_storage_deep import SuccessfulTosClient, media_samples  # noqa: F401
@@ -19,6 +20,20 @@ from test_storage_deep import SuccessfulTosClient, media_samples  # noqa: F401
 
 DOCUMENT = Path(__file__).resolve().parents[1] / "CLIENT_API.html"
 TASKS = "/api/v3/contents/generations/tasks"
+
+
+def result_media_url(provider, kind):
+    hosts = {
+        "vega": "cos.ap-guangzhou.myqcloud.com",
+        "volcengine_ark": "tos-cn-beijing.volces.com",
+        "byteplus_modelark": "tos-cn-beijing.volces.com",
+        "aliyun_bailian": "oss-cn-beijing.aliyuncs.com",
+    }
+    host = hosts.get(provider)
+    if host is None:
+        return "https://unverified-output.example/media.bin"
+    prefix = "image-result" if kind == "image" else "video-result" if kind == "video" else "audio-result"
+    return f"https://{prefix}.{host}/{kind}.bin"
 
 
 def articles():
@@ -39,7 +54,7 @@ def requests(article):
 
 
 CASES = [(row[0], provider) for row in BUILTIN_MODEL_CATALOG if row[0] not in BUILTIN_DISABLED_MODEL_ALIASES
-         for provider in dict.fromkeys([row[2]] + (["modeltop"] if row[0] in MODELTOP_MODELS else []))]
+         for provider in _model_providers(row[0], row[2])]
 
 
 def mock_provider(provider, calls):
@@ -47,7 +62,22 @@ def mock_provider(provider, calls):
     def handle(request):
         calls.append(request)
         path = request.url.path
-        body = json.loads(request.content) if request.content else {}
+        try:
+            body = json.loads(request.content) if request.content else {}
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            body = {}
+        if provider == "maxmodel" and path.endswith("/audio/speech"):
+            return httpx.Response(200, content=b"mock-mp3", headers={"Content-Type": "audio/mpeg"})
+        if provider == "maxmodel" and path.endswith("/audio/transcriptions") and request.method == "POST":
+            return httpx.Response(200, json={"text": "hello"})
+        if provider == "maxmodel" and "/audio/transcriptions/" in path:
+            return httpx.Response(200, json={"id": path.rsplit("/", 1)[-1], "status": "succeeded", "text": "hello"})
+        if provider == "vega" and path.startswith("/v1/wand/vega-"):
+            if request.method == "POST":
+                return httpx.Response(200, json={"id": "mock-tokenhub-task", "task_id": "mock-tokenhub-task"})
+            if "/vega-images/" in path:
+                return httpx.Response(200, json={"status": "completed", "data": [{"url": result_media_url(provider, "image")}], "usage": {"total_tokens": 10}})
+            return httpx.Response(200, json={"status": "succeeded", "content": {"video_url": result_media_url(provider, "video")}})
         if provider == "vega" and request.headers.get("X-TC-Action"):
             if request.headers["X-TC-Action"] == "CreateAigcImageTask":
                 return httpx.Response(200, json={"Response": {"TaskId": "mock-image", "RequestId": "mock-request"}})
@@ -56,10 +86,10 @@ def mock_provider(provider, calls):
             if body.get("TaskId") == "mock-image":
                 return httpx.Response(200, json={"Response": {"AigcImageTask": {
                     "Status": "FINISH", "ErrCode": 0, "ErrCodeExt": "", "Input": {"FileInfos": []},
-                    "Output": {"FileInfos": [{"FileUrl": "https://example.com/image.png"}]}}}})
+                    "Output": {"FileInfos": [{"FileUrl": result_media_url(provider, "image")}]}}}})
             return httpx.Response(200, json={"Response": {"Status": "FINISH", "AigcVideoTask": {
                 "Status": "FINISH", "ErrCode": 0, "Output": {"Usage": {"OutputSeconds": 4, "InputSeconds": 0, "InputImageCount": 0},
-                "FileInfos": [{"FileUrl": "https://example.com/video.mp4", "UsageType": ""}]}}}})
+                "FileInfos": [{"FileUrl": result_media_url(provider, "video"), "UsageType": ""}]}}}})
         if path.endswith("/tts/unidirectional/sse"):
             audio = base64.b64encode(b"mock-mp3").decode()
             return httpx.Response(200, text=f'data: {{"code":0,"data":"{audio}"}}\n\n')
@@ -68,11 +98,11 @@ def mock_provider(provider, calls):
         if path.endswith("/bigmodel/query"):
             return httpx.Response(200, json={"audio_info": {"duration": 2500}, "result": {"text": "hello"}}, headers={"x-api-status-code": "20000000"})
         if path.endswith("/tts/create"):
-            return httpx.Response(200, json={"data": {"url": "https://example.com/audio.mp3", "original_duration": 2}})
+            return httpx.Response(200, json={"data": {"url": result_media_url(provider, "audio"), "original_duration": 2}})
         if "/embeddings" in path:
             return httpx.Response(200, json={"data": {"embedding": [0.1, 0.2]}, "usage": {"prompt_tokens": 2}})
-        if path.endswith("/images/generations"):
-            image = {"b64_json": "aGVsbG8="} if provider == "modeltop" or body.get("response_format") == "b64_json" else {"url": "https://example.com/image.png"}
+        if path.endswith(("/images/generations", "/si-image/generation")):
+            image = {"b64_json": "aGVsbG8="} if provider == "modeltop" or body.get("response_format") == "b64_json" else {"url": result_media_url(provider, "image")}
             data = {"model": body["model"], "data": [image]}
             return httpx.Response(200, json={"code": 200, "data": data} if provider == "maxmodel" else data)
         if path.endswith(("/chat/completions", "/responses")):
@@ -88,8 +118,8 @@ def mock_provider(provider, calls):
             video_tasks[task_id] = body
             return httpx.Response(200, json={"id": task_id, "task_id": task_id})
         if provider == "aliyun_bailian":
-            return httpx.Response(200, json={"output": {"task_status": "SUCCEEDED", "video_url": "https://example.com/video.mp4", "video_duration": 8}})
-        data = {"status": "succeeded", "duration": 4, "resolution": "480p", "content": {"video_url": "https://example.com/video.mp4"}}
+            return httpx.Response(200, json={"output": {"task_status": "SUCCEEDED", "video_url": result_media_url(provider, "video"), "video_duration": 8}})
+        data = {"status": "succeeded", "duration": 4, "resolution": "480p", "content": {"video_url": result_media_url(provider, "video")}}
         if provider == "volcengine_ark":
             submitted = video_tasks.get(path.rsplit("/", 1)[-1], {})
             data.update(draft=submitted.get("draft", False), resolution=submitted.get("resolution", "480p"))
@@ -98,7 +128,15 @@ def mock_provider(provider, calls):
 
 
 @pytest.mark.parametrize(("alias", "provider"), CASES, ids=[a + ":" + p for a, p in CASES])
-def test_every_model_html_example_reaches_correct_adapter(tmp_path, alias, provider):
+def test_every_model_html_example_reaches_correct_adapter(tmp_path, alias, provider, monkeypatch):
+    monkeypatch.setattr("app.provider_relay.measure_remote_duration", lambda *_args, **_kwargs: 4.125)
+    if provider == "maxmodel" and alias in {"gpt-4o-transcribe", "whisper-1"}:
+        from decimal import Decimal
+        def fetch_audio(_url, destination, *, response_metadata):
+            destination.write(b"ID3mock-audio")
+            response_metadata.update(content_type="audio/mpeg")
+        monkeypatch.setattr("app.provider_relay.fetch_media", fetch_audio)
+        monkeypatch.setattr("app.provider_relay.measure_local_duration", lambda *_args, **_kwargs: Decimal("1"))
     pages = articles()
     default = next(row[2] for row in BUILTIN_MODEL_CATALOG if row[0] == alias)
     page_id = "model-" + alias + ("-" + provider if provider != default else "")
@@ -135,14 +173,19 @@ def test_every_model_html_example_reaches_correct_adapter(tmp_path, alias, provi
                     draft_id = task_id
             if method == "GET" and path.startswith(TASKS + "/"):
                 assert response.json()["status"] == "succeeded"
-                assert response.json()["content"]["video_url"]
+                result = response.json()
+                if result.get("content"):
+                    assert result["content"]["video_url"].startswith("https://")
+                else:
+                    assert result.get("platform_media_status") == "unavailable"
         assert calls, "Model reference must exercise a generation endpoint, not only pricing"
         with client.app.state.database.connect() as connection:
             assert connection.execute("SELECT COUNT(*) FROM inference_usage WHERE api_key_id=?", (key_id,)).fetchone()[0] > 0
 
 
-def test_general_model_examples_use_real_routes(tmp_path):
+def test_general_model_examples_use_real_routes(tmp_path, monkeypatch):
     """Also cover the shared reference pages, not just generated model pages."""
+    monkeypatch.setattr("app.provider_relay.measure_remote_duration", lambda *_args, **_kwargs: 4.125)
     all_articles = articles()
     known = {row[0]: row for row in BUILTIN_MODEL_CATALOG}
     for page in ("text", "images", "videos", "embeddings", "audio"):
@@ -251,9 +294,11 @@ def test_generated_python_examples_execute_offline(monkeypatch):
 def test_supplier_documentation_capabilities_match_effective_backend_catalogue():
     source = "import {supplierCatalog} from './tools/client-docs/build.mjs'; console.log(JSON.stringify(supplierCatalog));"
     variants = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", source], cwd=DOCUMENT.parents[1]))
-    assert len(variants) == 59
+    assert {(variant["id"], variant["provider"]) for variant in variants} == set(CASES)
+    assert any(variant["provider"] == "maxmodel" for variant in variants)
     catalog = {row[0]: row for row in BUILTIN_MODEL_CATALOG}
     for variant in variants:
-        assert variant["provider"] == (catalog[variant["id"]][2] if variant["primary"] else "modeltop")
-        expected = MODELTOP_MODELS[variant["id"]][6] if variant["provider"] == "modeltop" else catalog[variant["id"]][6]
+        assert variant["provider"] in _model_providers(variant["id"], catalog[variant["id"]][2])
+        base = catalog[variant["id"]]
+        expected = _channel_model(variant["id"], variant["provider"], base[5], json.dumps(base[6]))[1]
         assert variant["capabilities"] == expected, (variant["id"], variant["provider"])

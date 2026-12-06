@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -11,7 +12,8 @@ class Settings(BaseSettings):
 
     volcengine_access_key: str = ""
     volcengine_secret_key: str = ""
-    multi_provider_enabled: bool = False
+    # Accepted only to warn existing deployments; it never controls routing.
+    multi_provider_enabled: bool | str = False
     provider_credential_encryption_key: SecretStr | None = None
     tos_access_key: str = ""
     tos_secret_key: str = ""
@@ -51,6 +53,21 @@ class Settings(BaseSettings):
     alert_email_recipients: str = ""
     smtp_security: Literal["ssl", "starttls"] = "ssl"
     smtp_timeout_seconds: float = Field(default=10.0, gt=0, le=30)
+    toc_shared_project_name: str = ""
+    toc_public_base_url: str = ""
+    toc_cookie_secure: bool = True
+    toc_email_smtp_host: str = ""
+    toc_email_smtp_port: int = Field(default=587, ge=1, le=65535)
+    toc_email_smtp_username: str = ""
+    toc_email_smtp_password: SecretStr | None = None
+    toc_email_from: str = ""
+    toc_email_smtp_security: Literal["ssl", "starttls"] = "starttls"
+    toc_email_smtp_timeout_seconds: float = Field(default=10.0, gt=0, le=30)
+    toc_login_window_seconds: int = Field(default=15 * 60, ge=60, le=24 * 60 * 60)
+    toc_login_lock_seconds: int = Field(default=15 * 60, ge=60, le=24 * 60 * 60)
+    toc_login_max_failures: int = Field(default=5, ge=2, le=20)
+    toc_session_idle_seconds: int = Field(default=30 * 60, ge=60, le=24 * 60 * 60)
+    toc_session_absolute_seconds: int = Field(default=12 * 60 * 60, ge=300, le=7 * 24 * 60 * 60)
     database_path: Path = Path("./data/avatar_proxy.db")
     cors_origins: str = (
         "http://localhost:3000,http://127.0.0.1:3000,"
@@ -67,11 +84,32 @@ class Settings(BaseSettings):
     model_stream_idle_timeout_seconds: float = Field(default=300.0, gt=0, le=3600)
     model_write_timeout_seconds: float = Field(default=120.0, gt=0, le=300)
     model_image_max_inflight: int = Field(default=16, ge=1, le=128)
+    model_channel_failure_threshold: int = Field(default=3, ge=1, le=100)
+    model_channel_cooldown_seconds: int = Field(default=60, ge=1, le=86400)
 
     @field_validator("system_monitor_path", mode="before")
     @classmethod
     def blank_system_monitor_path_uses_database_directory(cls, value):
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("toc_public_base_url")
+    @classmethod
+    def validate_toc_public_base_url(cls, value: str) -> str:
+        normalized = value.strip().rstrip("/")
+        if not normalized:
+            return ""
+        parsed = urlsplit(normalized)
+        if (
+            parsed.scheme not in {"https", "http"}
+            or not parsed.netloc
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.fragment
+        ):
+            raise ValueError("TOC_PUBLIC_BASE_URL 必须是仅包含协议、主机和可选端口的 HTTP(S) 根地址")
+        return normalized
 
     @property
     def allowed_origins(self) -> list[str]:
@@ -96,6 +134,15 @@ class Settings(BaseSettings):
             for address in self.alert_email_recipients.replace(";", ",").split(",")
             if address.strip()
         ]
+
+    @property
+    def toc_email_delivery_configured(self) -> bool:
+        public_url = self.toc_public_base_url.strip()
+        has_smtp = bool(self.toc_email_smtp_host.strip() and self.toc_email_from.strip())
+        has_auth_pair = bool(self.toc_email_smtp_username.strip()) == bool(
+            self.toc_email_smtp_password and self.toc_email_smtp_password.get_secret_value()
+        )
+        return bool(public_url) and has_smtp and has_auth_pair
 
 
 @lru_cache

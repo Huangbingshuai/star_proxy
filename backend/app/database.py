@@ -8,10 +8,11 @@ from typing import Any, Iterator
 
 from .token_usage import COMPLETE_TOKENS_SQL, KNOWN_TOKENS_SQL
 
-from .modeltop import MODELTOP_MODEL_CATALOG, MODELTOP_RATES, MODELTOP_RATE_VERSION, MODELTOP_RATE_EFFECTIVE_MONTH
+from .modeltop import MODELTOP_MODEL_CATALOG, MODELTOP_RATES, MODELTOP_RATE_VERSION, MODELTOP_RATE_EFFECTIVE_MONTH, MODELTOP_RETIRED_VIDEO_ALIASES
 from .vega import VEGA_MODEL_CATALOG, VEGA_RATES, VEGA_VERSION
 from .vega_image import MODEL_CATALOG as VEGA_IMAGE_CATALOG, RATES as VEGA_IMAGE_RATES
 from .vega_vl import MODEL_CATALOG as VEGA_VL_CATALOG, RATES as VEGA_VL_RATES
+from .maxmodel_catalog import MAXMODEL_MODEL_CATALOG
 
 from .official_rates import (
     BYTEPLUS_RATE_EFFECTIVE_MONTH,
@@ -31,7 +32,8 @@ BYTEPLUS_SEEDANCE_CAPABILITIES = {
     "smartDuration": True, "resolutions": ["480p", "720p"],
     "maxContent": 20, "maxN": 1, "cameraFixed": False, "seed": False,
     "serviceTiers": ["default"], "maxImages": 9, "maxVideos": 3,
-    "maxAudios": 3, "audioOnly": False, "returnLastFrame": False,
+    "maxAudios": 3, "audioOnly": False, "returnLastFrame": True,
+    "outputFormats": ["mp4"],
     "billingMetric": "output_tokens", "billingUnit": 1000000,
 }
 BYTEPLUS_SEEDREAM_CAPABILITIES = {
@@ -43,7 +45,7 @@ BYTEPLUS_SEEDREAM_CAPABILITIES = {
 
 
 BUILTIN_MODEL_CATALOG = (
-    ("deepseek-v4-flash", "DeepSeek V4 Flash", "volcengine_ark", "text", "openai_text", "deepseek-v4-flash-260425", {"chat": True, "responses": True, "stream": True}),
+    ("deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "volcengine_ark", "text", "openai_text", "deepseek-v4-1-flash-261017", {"chat": True, "responses": True, "stream": True, "imageInput": True, "vision": True}),
     ("deepseek-v4-pro", "DeepSeek V4 Pro", "volcengine_ark", "text", "openai_text", "deepseek-v4-pro-ga-260813", {"chat": True, "responses": True, "stream": True}),
     ("glm-5.2", "GLM 5.2", "volcengine_ark", "text", "openai_text", "glm-5-2-260617", {"chat": True, "responses": True, "stream": True}),
     ("doubao-seedream-5.0-pro", "Doubao Seedream 5.0 Pro", "volcengine_ark", "image", "openai_image", "doubao-seedream-5-0-pro-260628", {"generations": True, "imageInput": True, "maxInputImages": 10, "maxInputImageBytes": SEEDREAM_MAX_INPUT_IMAGE_BYTES, "maxN": 1}),
@@ -66,8 +68,8 @@ BUILTIN_MODEL_CATALOG = (
     ("doubao-seedance-2.0-mini", "Doubao Seedance 2.0 Mini", "volcengine_ark", "video", "async_video", "doubao-seedance-2-0-mini-260615", {"text": True, "image": True, "video": True, "audio": True, "durationMin": 4, "durationMax": 15, "smartDuration": True, "resolutions": ["480p", "720p"], "maxContent": 20, "maxN": 1}),
     ("doubao-seedance-1.0-pro", "Doubao Seedance 1.0 Pro", "volcengine_ark", "video", "async_video", "doubao-seedance-1-0-pro-250528", {"text": True, "image": True, "durationMin": 2, "durationMax": 12, "frames": True, "resolutions": ["480p", "720p", "1080p"], "maxN": 1}),
     ("doubao-seedance-1.0-pro-fast", "Doubao Seedance 1.0 Pro Fast", "volcengine_ark", "video", "async_video", "doubao-seedance-1-0-pro-fast-251015", {"text": True, "image": True, "durationMin": 2, "durationMax": 12, "frames": True, "resolutions": ["480p", "720p", "1080p"], "maxN": 1}),
-    ("dreamina-seedance-2.5", "Dreamina Seedance 2.5", "byteplus_modelark", "video", "async_video", "dreamina-seedance-2-5-260628", {**BYTEPLUS_SEEDANCE_CAPABILITIES, "durationMax": 30, "resolutions": ["480p", "720p", "1080p"], "maxContent": 50, "maxImages": 30, "maxVideos": 10, "maxAudios": 10, "audioOnly": True, "returnLastFrame": True, "outputFormats": ["mp4", "mov"]}),
-    ("dreamina-seedance-2.0", "Dreamina Seedance 2.0", "byteplus_modelark", "video", "async_video", "dreamina-seedance-2-0-260128", {**BYTEPLUS_SEEDANCE_CAPABILITIES, "resolutions": ["480p", "720p", "1080p"]}),
+    ("dreamina-seedance-2.5", "Dreamina Seedance 2.5", "byteplus_modelark", "video", "async_video", "dreamina-seedance-2-5-260628", {**BYTEPLUS_SEEDANCE_CAPABILITIES, "durationMax": 30, "resolutions": ["480p", "720p", "1080p", "4k"], "maxContent": 50, "maxImages": 30, "maxVideos": 10, "maxAudios": 10, "audioOnly": True, "returnLastFrame": True, "outputFormats": ["mp4", "mov"]}),
+    ("dreamina-seedance-2.0", "Dreamina Seedance 2.0", "byteplus_modelark", "video", "async_video", "dreamina-seedance-2-0-260128", {**BYTEPLUS_SEEDANCE_CAPABILITIES, "resolutions": ["480p", "720p", "1080p", "4k"]}),
     ("dreamina-seedance-2.0-fast", "Dreamina Seedance 2.0 Fast", "byteplus_modelark", "video", "async_video", "dreamina-seedance-2-0-fast-260128", {**BYTEPLUS_SEEDANCE_CAPABILITIES}),
     ("dreamina-seedance-2.0-mini", "Dreamina Seedance 2.0 Mini", "byteplus_modelark", "video", "async_video", "dreamina-seedance-2-0-mini-260615", {**BYTEPLUS_SEEDANCE_CAPABILITIES}),
     ("dola-seedream-5.0-pro", "Dola Seedream 5.0 Pro", "byteplus_modelark", "image", "openai_image", "dola-seedream-5-0-pro-260628", {**BYTEPLUS_SEEDREAM_CAPABILITIES, "optimizePromptModes": ["standard", "fast"], "billingPixelThreshold": 2610000}),
@@ -75,7 +77,6 @@ BUILTIN_MODEL_CATALOG = (
     ("dola-seedream-5.0-lite", "Dola Seedream 5.0 Lite", "byteplus_modelark", "image", "openai_image", "seedream-5-0-lite-260128", {**BYTEPLUS_SEEDREAM_CAPABILITIES, "maxInputImages": 14, "sequentialImages": True, "maxN": 15, "sizes": ["2K", "3K", "4K"], "defaultSize": "2K", "minPixels": 3686400, "maxPixels": 16777216, "optimizePromptModes": ["standard"]}),
     ("wan3.0-video", "Wan 3.0 Video", "aliyun_bailian", "video", "async_video", "wan3.0-video", {"image": True, "maxN": 1}),
     ("minimax-h3", "MiniMax H3", "minimax", "video", "async_video", "MiniMax-H3", {"image": True, "maxN": 1}),
-    ("gpt-image-2", "GPT Image 2", "maxmodel", "image", "openai_image", "gpt-image-2", {"generations": True}),
     ("doubao-embedding-vision", "Doubao Embedding Vision", "volcengine_ark", "embedding", "ark_embedding", "doubao-embedding-vision-251215", {"embeddings": True, "multimodal": True, "inputTypes": ["text", "image", "video"], "dimensions": [1024, 2048], "billingMetric": "input_tokens", "billingUnit": 1000000}),
     ("doubao-seed-tts-2.0", "Doubao Seed TTS 2.0", "volcengine_speech", "audio", "speech_tts", "seed-tts-2.0", {"speech": True, "formats": ["mp3", "pcm", "ogg_opus"], "billingMetric": "characters", "billingUnit": 10000}),
     ("doubao-seedasr-2.0", "Doubao Seed ASR 2.0", "volcengine_speech", "audio", "speech_asr", "volc.seedasr.auc", {"transcriptions": True, "async": True, "billingMetric": "audio_second", "billingUnit": 3600}),
@@ -86,6 +87,13 @@ BUILTIN_MODEL_CATALOG = (
 BUILTIN_MODEL_CATALOG += tuple(row for row in MODELTOP_MODEL_CATALOG if row[0] not in {item[0] for item in BUILTIN_MODEL_CATALOG})
 BUILTIN_MODEL_CATALOG += VEGA_MODEL_CATALOG
 BUILTIN_MODEL_CATALOG += VEGA_IMAGE_CATALOG + VEGA_VL_CATALOG
+_existing_model_aliases = {item[0] for item in BUILTIN_MODEL_CATALOG}
+_MAXMODEL_ONLY_MODEL_ALIASES = {
+    row[0] for row in MAXMODEL_MODEL_CATALOG if row[0] not in _existing_model_aliases
+}
+BUILTIN_MODEL_CATALOG += tuple(
+    row for row in MAXMODEL_MODEL_CATALOG if row[0] not in _existing_model_aliases
+)
 
 BUILTIN_MODEL_ALIAS_MIGRATIONS = (
     ("seedream-5.0-pro", "doubao-seedream-5.0-pro"),
@@ -116,6 +124,19 @@ BUILTIN_DISABLED_MODEL_ALIASES = frozenset({
     "seededit-3.0-i2i",
     "doubao-seed-1.8",
     "doubao-seed-1.6-vision",
+    "vega-1.0-pro",
+    "vega-1.0-pro-fast",
+    "vega-1.0-pro-mini",
+    "vega-1.5-pro",
+    "wand-vega-vl-1.0-lite",
+    "wand-vega-vl-1.0-flash",
+    "wand-vega-vl-1.0-pro",
+    # Legacy ModelTop video-only filter-off aliases are retained for history,
+    # but are no longer advertised or routable.
+    "dreamina-seedance-2.5-filter-off",
+    "dreamina-seedance-2.0-filter-off",
+    "dreamina-seedance-2.0-fast-filter-off",
+    "dreamina-seedance-2.0-mini-filter-off",
 })
 
 
@@ -124,7 +145,6 @@ BUILTIN_DISABLED_MODEL_ALIASES = frozenset({
 # unusable placeholders in upgraded databases.
 BUILTIN_REMOVED_MODEL_ALIASES = frozenset({
     "doubao-seed-code",
-    "glm-4.7",
     "qwen3-32b",
     "qwen3-14b",
     "qwen3-8b",
@@ -133,6 +153,53 @@ BUILTIN_REMOVED_MODEL_ALIASES = frozenset({
 
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS toc_accounts (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    email_normalized TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending_email'
+        CHECK(status IN ('pending_email','active','disabled')),
+    email_verified_at TEXT,
+    disabled_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS toc_sessions (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    csrf_token_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    idle_expires_at TEXT NOT NULL,
+    absolute_expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_toc_sessions_account_expiry
+    ON toc_sessions(account_id, revoked_at, idle_expires_at, absolute_expires_at);
+CREATE TABLE IF NOT EXISTS toc_email_tokens (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    purpose TEXT NOT NULL CHECK(purpose IN ('verify_email','reset_password')),
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    consumed_at TEXT,
+    issued_at INTEGER NOT NULL DEFAULT 0,
+    attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_toc_email_tokens_account_purpose
+    ON toc_email_tokens(account_id, purpose, created_at DESC);
+CREATE TABLE IF NOT EXISTS toc_auth_login_limits (
+    identifier_hash TEXT PRIMARY KEY,
+    failed_attempts INTEGER NOT NULL DEFAULT 0 CHECK(failed_attempts >= 0),
+    window_started_at INTEGER NOT NULL,
+    locked_until INTEGER,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS projects (
     name TEXT PRIMARY KEY,
     display_name TEXT NOT NULL,
@@ -145,11 +212,84 @@ CREATE TABLE IF NOT EXISTS api_keys (
     key_prefix TEXT NOT NULL,
     key_hash TEXT NOT NULL UNIQUE,
     project_name TEXT NOT NULL,
+    toc_account_id TEXT,
     status TEXT NOT NULL DEFAULT 'active',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_used_at TEXT,
     deleted_at TEXT,
-    FOREIGN KEY(project_name) REFERENCES projects(name)
+    FOREIGN KEY(project_name) REFERENCES projects(name),
+    FOREIGN KEY(toc_account_id) REFERENCES toc_accounts(id) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS toc_wallet_accounts (
+    account_id TEXT PRIMARY KEY,
+    available_micro INTEGER NOT NULL DEFAULT 0 CHECK(available_micro >= 0),
+    reserved_micro INTEGER NOT NULL DEFAULT 0 CHECK(reserved_micro >= 0),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS toc_wallet_ledger (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    entry_type TEXT NOT NULL CHECK(entry_type IN ('grant','adjustment','reserve','release','charge')),
+    amount_micro INTEGER NOT NULL CHECK(amount_micro >= 0),
+    available_delta_micro INTEGER NOT NULL,
+    reserved_delta_micro INTEGER NOT NULL,
+    source_type TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    actor_admin_id TEXT,
+    usage_id TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(account_id, source_type, source_id, entry_type),
+    FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS idx_toc_wallet_ledger_account_created
+    ON toc_wallet_ledger(account_id, created_at DESC, id);
+CREATE TRIGGER IF NOT EXISTS toc_wallet_ledger_no_update
+BEFORE UPDATE ON toc_wallet_ledger
+BEGIN
+    SELECT RAISE(ABORT, 'ToC wallet ledger is immutable');
+END;
+CREATE TRIGGER IF NOT EXISTS toc_wallet_ledger_no_delete
+BEFORE DELETE ON toc_wallet_ledger
+BEGIN
+    SELECT RAISE(ABORT, 'ToC wallet ledger is immutable');
+END;
+CREATE TABLE IF NOT EXISTS toc_usage_reservations (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    api_key_id TEXT NOT NULL,
+    source_request_id TEXT NOT NULL UNIQUE,
+    idempotency_key TEXT,
+    review_reason TEXT,
+    model_alias TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    pricing_snapshot_json TEXT NOT NULL,
+    reserved_micro INTEGER NOT NULL CHECK(reserved_micro >= 0),
+    actual_micro INTEGER CHECK(actual_micro IS NULL OR actual_micro >= 0),
+    status TEXT NOT NULL DEFAULT 'reserved'
+        CHECK(status IN ('reserved','settled','released','pending_review')),
+    usage_id TEXT,
+    provider_task_id TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    settled_at TEXT,
+    FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE RESTRICT,
+    FOREIGN KEY(api_key_id) REFERENCES api_keys(id) ON DELETE RESTRICT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_toc_reservations_key_idempotency
+    ON toc_usage_reservations(account_id, api_key_id, operation, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_toc_reservations_usage
+    ON toc_usage_reservations(usage_id) WHERE usage_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_toc_reservations_account_status
+    ON toc_usage_reservations(account_id, status, created_at);
+CREATE TABLE IF NOT EXISTS toc_wallet_freezes (
+    account_id TEXT PRIMARY KEY,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(account_id) REFERENCES toc_accounts(id) ON DELETE RESTRICT
 );
 CREATE TABLE IF NOT EXISTS request_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -180,6 +320,31 @@ CREATE TABLE IF NOT EXISTS api_call_totals (
     requests_total INTEGER NOT NULL DEFAULT 0,
     errors_total INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS model_rate_settings (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1))
+);
+INSERT OR IGNORE INTO model_rate_settings(id,enabled) VALUES (1,1);
+CREATE TABLE IF NOT EXISTS model_rate_overrides (
+    api_key_id TEXT NOT NULL,
+    model_alias TEXT NOT NULL,
+    operation TEXT NOT NULL CHECK(operation IN ('inference','query','cancel')),
+    qps INTEGER NOT NULL CHECK(qps > 0),
+    PRIMARY KEY(api_key_id, model_alias, operation),
+    FOREIGN KEY(api_key_id) REFERENCES api_keys(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS model_rate_metrics (
+    minute TEXT NOT NULL,
+    project_name TEXT NOT NULL,
+    api_key_id TEXT NOT NULL,
+    model_alias TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    allowed INTEGER NOT NULL DEFAULT 0,
+    local_rejected INTEGER NOT NULL DEFAULT 0,
+    upstream_rejected INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(minute,project_name,api_key_id,model_alias,operation)
+);
+CREATE INDEX IF NOT EXISTS idx_model_rate_metrics_minute ON model_rate_metrics(minute);
 CREATE TABLE IF NOT EXISTS video_usage (
     api_key_id TEXT NOT NULL,
     project_name TEXT NOT NULL,
@@ -445,7 +610,7 @@ CREATE TABLE IF NOT EXISTS provider_channels (
     id TEXT PRIMARY KEY,
     project_name TEXT NOT NULL,
     name TEXT NOT NULL,
-    provider TEXT NOT NULL CHECK(provider IN ('openai','maxmodel','modeltop','volcengine_ark','byteplus_modelark','volcengine_speech','aliyun_bailian','minimax','vega')),
+    provider TEXT NOT NULL CHECK(provider IN ('openai','deepseek','maxmodel','modeltop','volcengine_ark','byteplus_modelark','volcengine_speech','aliyun_bailian','minimax','vega')),
     config_json TEXT NOT NULL DEFAULT '{}',
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled')),
     last_test_status TEXT CHECK(last_test_status IN ('success','failed','manual')),
@@ -456,6 +621,9 @@ CREATE TABLE IF NOT EXISTS provider_channels (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     deleted_at TEXT,
+    legacy_retired_at TEXT,
+    max_qps INTEGER CHECK(max_qps IS NULL OR max_qps > 0),
+    max_concurrency INTEGER CHECK(max_concurrency IS NULL OR max_concurrency > 0),
     FOREIGN KEY(project_name) REFERENCES projects(name) ON DELETE RESTRICT,
     UNIQUE(project_name, name)
 );
@@ -485,15 +653,14 @@ CREATE TABLE IF NOT EXISTS model_catalog (
 CREATE TABLE IF NOT EXISTS project_model_bindings (
     project_name TEXT NOT NULL,
     model_alias TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    upstream_model TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
+    routing_mode TEXT NOT NULL DEFAULT 'manual' CHECK(routing_mode IN ('manual','automatic')),
     updated_by TEXT,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    version INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY(project_name, model_alias),
     FOREIGN KEY(project_name) REFERENCES projects(name) ON DELETE CASCADE,
-    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT,
-    FOREIGN KEY(channel_id) REFERENCES provider_channels(id) ON DELETE RESTRICT
+    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT
 );
 CREATE TABLE IF NOT EXISTS api_key_model_permissions (
     api_key_id TEXT NOT NULL,
@@ -505,6 +672,17 @@ CREATE TABLE IF NOT EXISTS api_key_model_permissions (
     FOREIGN KEY(api_key_id) REFERENCES api_keys(id) ON DELETE CASCADE,
     FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS project_model_channels (
+    project_name TEXT NOT NULL,
+    model_alias TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    weight INTEGER NOT NULL DEFAULT 1 CHECK(weight BETWEEN 1 AND 10000),
+    PRIMARY KEY(project_name,model_alias,channel_id),
+    FOREIGN KEY(project_name,model_alias) REFERENCES project_model_bindings(project_name,model_alias) ON UPDATE CASCADE ON DELETE CASCADE,
+    FOREIGN KEY(channel_id) REFERENCES provider_channels(id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS idx_project_model_channels_channel_id
+    ON project_model_channels(channel_id);
 CREATE TABLE IF NOT EXISTS inference_tasks (
     id TEXT PRIMARY KEY,
     api_key_id TEXT NOT NULL,
@@ -572,6 +750,7 @@ CREATE TABLE IF NOT EXISTS inference_usage (
     video_height INTEGER,
     input_characters INTEGER,
     audio_seconds REAL,
+    meter_policy_started_at INTEGER,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     settled_at TEXT,
     FOREIGN KEY(task_id) REFERENCES inference_tasks(id) ON DELETE SET NULL,
@@ -580,6 +759,94 @@ CREATE TABLE IF NOT EXISTS inference_usage (
     FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT,
     FOREIGN KEY(channel_id) REFERENCES provider_channels(id) ON DELETE RESTRICT
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_inference_usage_identity
+    ON inference_usage(id, model_alias, channel_id);
+CREATE TABLE IF NOT EXISTS platform_usage_measurements (
+    usage_id TEXT PRIMARY KEY,
+    model_alias TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('complete','pending')),
+    metrics_json TEXT NOT NULL,
+    meter_version TEXT NOT NULL,
+    tokenizer_version TEXT,
+    measurement_method TEXT NOT NULL,
+    pending_reason TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK((status='complete' AND pending_reason IS NULL) OR (status='pending' AND pending_reason IS NOT NULL)),
+    FOREIGN KEY(usage_id, model_alias, channel_id)
+        REFERENCES inference_usage(id, model_alias, channel_id) ON UPDATE CASCADE ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS platform_media_resources (
+    owner_id TEXT NOT NULL,
+    media_kind TEXT NOT NULL CHECK(media_kind IN ('image','video','audio')),
+    position INTEGER NOT NULL CHECK(position >= 0),
+    api_key_id TEXT NOT NULL,
+    project_name TEXT NOT NULL,
+    model_alias TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
+    source_url_ciphertext TEXT NOT NULL,
+    public_token_hash TEXT NOT NULL UNIQUE,
+    public_token_ciphertext TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(owner_id,media_kind,position)
+);
+CREATE INDEX IF NOT EXISTS idx_platform_media_resources_expiry
+    ON platform_media_resources(expires_at);
+CREATE TABLE IF NOT EXISTS platform_meter_cutovers (
+    id INTEGER PRIMARY KEY DEFAULT 1 CHECK(id=1),
+    effective_month TEXT NOT NULL CHECK(length(effective_month)=7 AND effective_month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]' AND substr(effective_month,1,4) >= '1970' AND substr(effective_month,6,2) BETWEEN '01' AND '12'),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TRIGGER IF NOT EXISTS platform_meter_cutover_no_update BEFORE UPDATE ON platform_meter_cutovers
+BEGIN SELECT RAISE(ABORT, 'platform meter cutover is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS platform_meter_cutover_no_delete BEFORE DELETE ON platform_meter_cutovers
+BEGIN SELECT RAISE(ABORT, 'platform meter cutover is immutable'); END;
+CREATE TABLE IF NOT EXISTS platform_meter_operation_controls (
+    model_alias TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('active','paused')),
+    reason TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(model_alias,operation),
+    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS platform_sales_rate_drafts (
+    model_alias TEXT NOT NULL,
+    effective_month TEXT NOT NULL,
+    metric TEXT NOT NULL,
+    dimension TEXT NOT NULL DEFAULT '',
+    unit_size INTEGER NOT NULL CHECK(unit_size > 0),
+    unit_price_micros INTEGER NOT NULL CHECK(unit_price_micros >= 0),
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(model_alias,effective_month,metric,dimension),
+    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS provider_request_metrics (
+    id TEXT PRIMARY KEY,
+    api_key_id TEXT NOT NULL,
+    project_name TEXT NOT NULL,
+    model_alias TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    channel_name TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('succeeded','failed','unknown')),
+    duration_ms INTEGER NOT NULL CHECK(duration_ms >= 0),
+    response_mode TEXT,
+    score_operation TEXT,
+    score_duration_ms INTEGER CHECK(score_duration_ms IS NULL OR score_duration_ms >= 0),
+    score_status TEXT CHECK(score_status IS NULL OR score_status IN ('succeeded','failed','unknown')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_provider_request_metrics_project_created
+    ON provider_request_metrics(project_name, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_provider_request_metrics_model_channel_created
+    ON provider_request_metrics(model_alias, channel_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS billing_model_rates (
     id TEXT PRIMARY KEY,
     model_alias TEXT NOT NULL,
@@ -596,6 +863,48 @@ CREATE TABLE IF NOT EXISTS billing_model_rates (
 CREATE TABLE IF NOT EXISTS app_migrations (
     id TEXT PRIMARY KEY,
     applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS billing_sales_rates (
+    id TEXT PRIMARY KEY,
+    model_alias TEXT NOT NULL,
+    metric TEXT NOT NULL CHECK(metric IN ('input_tokens','cached_input_tokens','output_tokens','image','video_second','characters','audio_second')),
+    dimension TEXT NOT NULL DEFAULT '',
+    effective_month TEXT NOT NULL,
+    unit_size INTEGER NOT NULL CHECK(unit_size > 0),
+    unit_price_micros INTEGER NOT NULL CHECK(unit_price_micros >= 0),
+    revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT,
+    UNIQUE(model_alias,metric,dimension,effective_month,revision)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_sales_active
+    ON billing_sales_rates(model_alias,metric,dimension,effective_month) WHERE active=1;
+CREATE TABLE IF NOT EXISTS billing_sales_card_resets (
+    model_alias TEXT NOT NULL,
+    effective_month TEXT NOT NULL,
+    PRIMARY KEY(model_alias,effective_month),
+    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS billing_reference_rates (
+    legacy_rate_id TEXT PRIMARY KEY,
+    model_alias TEXT NOT NULL,
+    metric TEXT NOT NULL,
+    dimension TEXT NOT NULL DEFAULT '',
+    effective_month TEXT NOT NULL,
+    unit_size INTEGER NOT NULL,
+    unit_price_micros INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS billing_sales_migration_conflicts (
+    model_alias TEXT PRIMARY KEY,
+    candidates_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','resolved')),
+    resolved_by TEXT,
+    resolved_at TEXT,
+    FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT
 );
 CREATE TABLE IF NOT EXISTS project_billing_terms (
     id TEXT PRIMARY KEY,
@@ -639,6 +948,7 @@ CREATE TABLE IF NOT EXISTS billing_usage_items (
     project_name TEXT NOT NULL,
     model_alias TEXT NOT NULL,
     usage_month TEXT NOT NULL,
+    rate_policy_month TEXT,
     billing_month TEXT NOT NULL,
     late_from_month TEXT,
     occurred_at TEXT NOT NULL,
@@ -663,13 +973,27 @@ CREATE TABLE IF NOT EXISTS billing_usage_components (
     quantity TEXT NOT NULL,
     unit_size INTEGER NOT NULL,
     rate_id TEXT,
+    sales_rate_id TEXT,
     unit_price_micros INTEGER,
     list_amount_micros INTEGER,
     net_amount_micros INTEGER,
     PRIMARY KEY(item_id,metric,resolution),
     FOREIGN KEY(item_id) REFERENCES billing_usage_items(id) ON DELETE CASCADE,
     FOREIGN KEY(rate_id) REFERENCES billing_model_rates(id) ON DELETE RESTRICT
+    ,FOREIGN KEY(sales_rate_id) REFERENCES billing_sales_rates(id) ON DELETE RESTRICT
 );
+CREATE TABLE IF NOT EXISTS billing_usage_resolutions (
+    id TEXT PRIMARY KEY,
+    item_id TEXT NOT NULL,
+    measurements_json TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(item_id) REFERENCES billing_usage_items(id) ON DELETE RESTRICT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_usage_resolution_active
+    ON billing_usage_resolutions(item_id) WHERE active=1;
 CREATE TABLE IF NOT EXISTS billing_statement_lines (
     id TEXT PRIMARY KEY,
     statement_id TEXT NOT NULL,
@@ -727,8 +1051,6 @@ CREATE INDEX IF NOT EXISTS idx_provider_channels_project_status
     ON provider_channels(project_name, status);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_credentials_active
     ON provider_credentials(channel_id) WHERE status='active';
-CREATE INDEX IF NOT EXISTS idx_project_model_bindings_channel
-    ON project_model_bindings(channel_id, enabled);
 CREATE INDEX IF NOT EXISTS idx_api_key_model_permissions_key
     ON api_key_model_permissions(api_key_id, enabled);
 CREATE INDEX IF NOT EXISTS idx_inference_tasks_lookup
@@ -790,6 +1112,151 @@ def _seed_official_rates(
                 )
 
 
+def _legacy_price_origin(dimension: str) -> tuple[str, str]:
+    for source in ("modeltop", "domestic", "international"):
+        if dimension == source:
+            return source, ""
+        if dimension.startswith(source + ":"):
+            return source, dimension[len(source) + 1:]
+    return "original", dimension
+
+
+def _migrate_sales_rate_snapshots(connection: sqlite3.Connection) -> None:
+    """Preserve manual sales prices and stage ambiguous candidates for review."""
+    migration = "model-sales-rate-snapshots-v1"
+    if connection.execute("SELECT 1 FROM app_migrations WHERE id=?", (migration,)).fetchone():
+        return
+    rows = [dict(row) for row in connection.execute(
+        "SELECT * FROM billing_model_rates ORDER BY model_alias,effective_month,metric,resolution"
+    )]
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        if row["created_by"].startswith("system:"):
+            connection.execute(
+                "INSERT INTO billing_reference_rates(legacy_rate_id,model_alias,metric,dimension,effective_month,unit_size,unit_price_micros,source) VALUES (?,?,?,?,?,?,?,?)",
+                (row["id"], row["model_alias"], row["metric"], row["resolution"], row["effective_month"], row["unit_size"], row["unit_price_micros"], row["created_by"]),
+            )
+            continue
+        grouped.setdefault(row["model_alias"], []).append(row)
+    for alias, rates in grouped.items():
+        origins = {_legacy_price_origin(row["resolution"])[0] for row in rates}
+        if len(origins) > 1:
+            connection.execute(
+                "INSERT INTO billing_sales_migration_conflicts(model_alias,candidates_json) VALUES (?,?)",
+                (alias, json.dumps(rates, ensure_ascii=False, separators=(",", ":"))),
+            )
+            continue
+        for row in rates:
+            connection.execute(
+                "INSERT INTO billing_sales_rates(id,model_alias,metric,dimension,effective_month,unit_size,unit_price_micros,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (f"bsale_{uuid.uuid4().hex}", alias, row["metric"], _legacy_price_origin(row["resolution"])[1], row["effective_month"], row["unit_size"], row["unit_price_micros"], row["created_by"], row["created_at"]),
+            )
+    connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (migration,))
+
+
+def _separate_system_reference_rates_from_sales(connection: sqlite3.Connection) -> None:
+    """Stop charging from legacy system-seeded reference rates without deleting history."""
+    migration = "system-reference-rates-not-sales-v1"
+    if connection.execute("SELECT 1 FROM app_migrations WHERE id=?", (migration,)).fetchone():
+        return
+
+    # Older versions copied system price-list rows into the active sales card.
+    # Deactivate those snapshots in place so prior usage and statement references
+    # remain valid while future usage requires an explicitly configured sale price.
+    connection.execute(
+        "UPDATE billing_sales_rates SET active=0 WHERE active=1 AND created_by LIKE 'system:%'"
+    )
+
+    # Old migrations could also have turned several system reference lists into
+    # a pending sales-price conflict. Keep its candidate history but remove the
+    # false blocker when every candidate was system-seeded.
+    conflicts = connection.execute(
+        "SELECT model_alias,candidates_json FROM billing_sales_migration_conflicts WHERE status='pending'"
+    ).fetchall()
+    for conflict in conflicts:
+        try:
+            candidates = json.loads(conflict["candidates_json"])
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(candidates, list) and candidates and all(
+            isinstance(row, dict) and str(row.get("created_by", "")).startswith("system:")
+            for row in candidates
+        ):
+            connection.execute(
+                "UPDATE billing_sales_migration_conflicts SET status='resolved',resolved_by=?,resolved_at=CURRENT_TIMESTAMP "
+                "WHERE model_alias=? AND status='pending'",
+                ("system:reference-rates-not-sales", conflict["model_alias"]),
+            )
+    connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (migration,))
+
+
+def _migrate_deepseek_flash(connection: sqlite3.Connection) -> None:
+    """Replace old project bindings while retaining immutable historical references."""
+    migration = "deepseek-v4-1-flash-replacement-v1"
+    old, new = "deepseek-v4-flash", "deepseek-v4.1-flash"
+    if connection.execute("SELECT 1 FROM app_migrations WHERE id=?", (migration,)).fetchone():
+        return
+    if not connection.execute("SELECT 1 FROM model_catalog WHERE alias=?", (old,)).fetchone():
+        connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (migration,))
+        return
+    binding_columns = {
+        row["name"] for row in connection.execute("PRAGMA table_info(project_model_bindings)")
+    }
+    if "channel_id" in binding_columns:
+        bindings = connection.execute(
+            "SELECT b.*,c.provider FROM project_model_bindings b "
+            "LEFT JOIN provider_channels c ON c.id=b.channel_id WHERE b.model_alias=?", (old,)
+        ).fetchall()
+    else:
+        bindings = connection.execute(
+            "SELECT b.*,NULL AS provider FROM project_model_bindings b WHERE b.model_alias=?", (old,)
+        ).fetchall()
+    for binding in bindings:
+        project = binding["project_name"]
+        connection.execute(
+            "INSERT OR IGNORE INTO project_model_bindings(project_name,model_alias,enabled,updated_by,updated_at,version) "
+            "VALUES (?,?,?,?,?,?)",
+            (project, new, binding["enabled"], binding["updated_by"], binding["updated_at"], binding["version"]),
+        )
+        members = connection.execute(
+            "SELECT g.channel_id,g.weight,c.provider FROM project_model_channels g "
+            "JOIN provider_channels c ON c.id=g.channel_id "
+            "WHERE g.project_name=? AND g.model_alias=? AND c.provider IN ('volcengine_ark','deepseek')",
+            (project, old),
+        ).fetchall()
+        if (
+            not members and "channel_id" in binding_columns
+            and binding["provider"] in {"volcengine_ark", "deepseek"}
+        ):
+            members = [{"channel_id": binding["channel_id"], "weight": 1, "provider": binding["provider"]}]
+        connection.executemany(
+            "INSERT OR IGNORE INTO project_model_channels(project_name,model_alias,channel_id,weight) "
+            "VALUES (?,?,?,?)",
+            [(project, new, member["channel_id"], member["weight"]) for member in members],
+        )
+    connection.execute(
+        "INSERT OR IGNORE INTO api_key_model_permissions(api_key_id,model_alias,enabled,updated_by) SELECT api_key_id,?,enabled,updated_by FROM api_key_model_permissions WHERE model_alias=?", (new, old)
+    )
+    connection.execute("DELETE FROM project_model_bindings WHERE model_alias=?", (old,))
+    connection.execute("DELETE FROM api_key_model_permissions WHERE model_alias=?", (old,))
+    historical = any(connection.execute(sql, (old,)).fetchone() for sql in (
+        "SELECT 1 FROM inference_tasks WHERE model_alias=? LIMIT 1",
+        "SELECT 1 FROM inference_usage WHERE model_alias=? LIMIT 1",
+        "SELECT 1 FROM billing_usage_items WHERE model_alias=? LIMIT 1",
+        "SELECT 1 FROM billing_statement_lines WHERE model_alias=? LIMIT 1",
+        "SELECT 1 FROM request_logs WHERE model_alias=? LIMIT 1",
+        "SELECT 1 FROM billing_usage_components c JOIN billing_model_rates r ON r.id=c.rate_id WHERE r.model_alias=? LIMIT 1",
+        "SELECT 1 FROM billing_usage_components c JOIN billing_sales_rates r ON r.id=c.sales_rate_id WHERE r.model_alias=? LIMIT 1",
+    ))
+    if historical:
+        connection.execute("UPDATE model_catalog SET enabled=0,updated_at=CURRENT_TIMESTAMP WHERE alias=?", (old,))
+    else:
+        for table in ("billing_sales_migration_conflicts", "billing_sales_card_resets", "billing_reference_rates", "billing_sales_rates", "billing_model_rates"):
+            connection.execute(f"DELETE FROM {table} WHERE model_alias=?", (old,))
+        connection.execute("DELETE FROM model_catalog WHERE alias=?", (old,))
+    connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (migration,))
+
+
 def _upgrade_relay_table_constraints(path: Path) -> None:
     """Rebuild the three relay tables whose legacy SQLite CHECKs cannot be altered."""
     if not path.exists():
@@ -806,7 +1273,7 @@ def _upgrade_relay_table_constraints(path: Path) -> None:
         }
         rebuild_provider = definitions.get("provider_channels") and any(
             value not in definitions["provider_channels"]
-            for value in ("volcengine_speech", "maxmodel", "byteplus_modelark", "modeltop", "manual", "'vega'")
+            for value in ("volcengine_speech", "maxmodel", "byteplus_modelark", "modeltop", "manual", "'vega'", "'deepseek'")
         )
         rebuild_catalog = definitions.get("model_catalog") and "'embedding'" not in definitions["model_catalog"]
         rebuild_rates = definitions.get("billing_model_rates") and any(
@@ -817,26 +1284,43 @@ def _upgrade_relay_table_constraints(path: Path) -> None:
             return
         connection.execute("BEGIN IMMEDIATE")
         if rebuild_provider:
-            connection.executescript(
+            provider_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(provider_channels)").fetchall()
+            }
+            deleted_at_expression = "deleted_at" if "deleted_at" in provider_columns else "NULL"
+            legacy_retired_expression = "legacy_retired_at" if "legacy_retired_at" in provider_columns else "NULL"
+            max_qps_expression = "max_qps" if "max_qps" in provider_columns else "NULL"
+            max_concurrency_expression = "max_concurrency" if "max_concurrency" in provider_columns else "NULL"
+            connection.execute(
                 """
                 CREATE TABLE provider_channels_new (
                     id TEXT PRIMARY KEY, project_name TEXT NOT NULL, name TEXT NOT NULL,
-                    provider TEXT NOT NULL CHECK(provider IN ('openai','maxmodel','modeltop','volcengine_ark','byteplus_modelark','volcengine_speech','aliyun_bailian','minimax','vega')),
+                    provider TEXT NOT NULL CHECK(provider IN ('openai','deepseek','maxmodel','modeltop','volcengine_ark','byteplus_modelark','volcengine_speech','aliyun_bailian','minimax','vega')),
                     config_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled')),
                     last_test_status TEXT CHECK(last_test_status IN ('success','failed','manual')),
                     last_test_at TEXT, last_test_latency_ms INTEGER, last_test_error TEXT,
                     created_by TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, deleted_at TEXT,
+                    legacy_retired_at TEXT,
+                    max_qps INTEGER CHECK(max_qps IS NULL OR max_qps > 0),
+                    max_concurrency INTEGER CHECK(max_concurrency IS NULL OR max_concurrency > 0),
                     FOREIGN KEY(project_name) REFERENCES projects(name) ON DELETE RESTRICT,
                     UNIQUE(project_name,name)
-                );
-                INSERT INTO provider_channels_new SELECT id,project_name,name,provider,config_json,status,
-                    last_test_status,last_test_at,last_test_latency_ms,last_test_error,created_by,
-                    created_at,updated_at,deleted_at FROM provider_channels;
-                DROP TABLE provider_channels;
-                ALTER TABLE provider_channels_new RENAME TO provider_channels;
+                )
                 """
             )
+            connection.execute(
+                "INSERT INTO provider_channels_new "
+                "(id,project_name,name,provider,config_json,status,last_test_status,last_test_at,"
+                "last_test_latency_ms,last_test_error,created_by,created_at,updated_at,deleted_at,"
+                "legacy_retired_at,max_qps,max_concurrency) "
+                "SELECT id,project_name,name,provider,config_json,status,last_test_status,last_test_at,"
+                "last_test_latency_ms,last_test_error,created_by,created_at,updated_at,"
+                f"{deleted_at_expression},{legacy_retired_expression},{max_qps_expression},"
+                f"{max_concurrency_expression} FROM provider_channels"
+            )
+            connection.execute("DROP TABLE provider_channels")
+            connection.execute("ALTER TABLE provider_channels_new RENAME TO provider_channels")
         if rebuild_catalog:
             connection.executescript(
                 """
@@ -893,6 +1377,43 @@ class Database:
         _upgrade_relay_table_constraints(self.path)
         with self.connect() as connection:
             connection.executescript(SCHEMA)
+            email_token_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(toc_email_tokens)")
+            }
+            if "issued_at" not in email_token_columns:
+                connection.execute(
+                    "ALTER TABLE toc_email_tokens ADD COLUMN issued_at INTEGER NOT NULL DEFAULT 0"
+                )
+            if "attempt_count" not in email_token_columns:
+                connection.execute(
+                    "ALTER TABLE toc_email_tokens ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0 "
+                    "CHECK(attempt_count >= 0)"
+                )
+            connection.execute(
+                "UPDATE toc_email_tokens SET issued_at=CAST(strftime('%s',created_at) AS INTEGER) "
+                "WHERE issued_at=0"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_toc_email_tokens_verification_issue "
+                "ON toc_email_tokens(account_id,purpose,issued_at DESC)"
+            )
+            metric_columns = {row["name"] for row in connection.execute("PRAGMA table_info(provider_request_metrics)")}
+            if "response_mode" not in metric_columns:
+                connection.execute("ALTER TABLE provider_request_metrics ADD COLUMN response_mode TEXT")
+            if "score_operation" not in metric_columns:
+                connection.execute("ALTER TABLE provider_request_metrics ADD COLUMN score_operation TEXT")
+            if "score_duration_ms" not in metric_columns:
+                connection.execute("ALTER TABLE provider_request_metrics ADD COLUMN score_duration_ms INTEGER CHECK(score_duration_ms IS NULL OR score_duration_ms >= 0)")
+            if "score_status" not in metric_columns:
+                connection.execute("ALTER TABLE provider_request_metrics ADD COLUMN score_status TEXT CHECK(score_status IS NULL OR score_status IN ('succeeded','failed','unknown'))")
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_provider_metrics_score_profile "
+                "ON provider_request_metrics(project_name, model_alias, operation, response_mode, channel_id, created_at DESC)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_provider_metrics_score_profile_v2 "
+                "ON provider_request_metrics(project_name, model_alias, COALESCE(score_operation,operation), response_mode, channel_id, created_at DESC)"
+            )
             asset_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(asset_records)").fetchall()
             }
@@ -907,8 +1428,28 @@ class Database:
             api_key_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(api_keys)").fetchall()
             }
+            if "toc_account_id" not in api_key_columns:
+                connection.execute(
+                    "ALTER TABLE api_keys ADD COLUMN toc_account_id TEXT "
+                    "REFERENCES toc_accounts(id) ON DELETE RESTRICT"
+                )
             if "deleted_at" not in api_key_columns:
                 connection.execute("ALTER TABLE api_keys ADD COLUMN deleted_at TEXT")
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_api_keys_toc_account_status "
+                "ON api_keys(toc_account_id,status,created_at DESC)"
+            )
+            toc_reservation_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(toc_usage_reservations)").fetchall()
+            }
+            if toc_reservation_columns and "review_reason" not in toc_reservation_columns:
+                connection.execute("ALTER TABLE toc_usage_reservations ADD COLUMN review_reason TEXT")
+            connection.execute("DROP INDEX IF EXISTS idx_toc_reservations_key_idempotency")
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_toc_reservations_key_idempotency "
+                "ON toc_usage_reservations(account_id,api_key_id,operation,idempotency_key) "
+                "WHERE idempotency_key IS NOT NULL"
+            )
             request_log_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(request_logs)").fetchall()
             }
@@ -1008,9 +1549,25 @@ class Database:
             }
             if provider_channel_columns and "deleted_at" not in provider_channel_columns:
                 connection.execute("ALTER TABLE provider_channels ADD COLUMN deleted_at TEXT")
+            if provider_channel_columns and "legacy_retired_at" not in provider_channel_columns:
+                connection.execute("ALTER TABLE provider_channels ADD COLUMN legacy_retired_at TEXT")
+            if provider_channel_columns and "max_qps" not in provider_channel_columns:
+                connection.execute(
+                    "ALTER TABLE provider_channels ADD COLUMN max_qps INTEGER CHECK(max_qps IS NULL OR max_qps > 0)"
+                )
+            if provider_channel_columns and "max_concurrency" not in provider_channel_columns:
+                connection.execute(
+                    "ALTER TABLE provider_channels ADD COLUMN max_concurrency INTEGER "
+                    "CHECK(max_concurrency IS NULL OR max_concurrency > 0)"
+                )
             model_catalog_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(model_catalog)").fetchall()
             }
+            binding_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(project_model_bindings)").fetchall()
+            }
+            if "version" not in binding_columns:
+                connection.execute("ALTER TABLE project_model_bindings ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
             if model_catalog_columns and "upstream_model" not in model_catalog_columns:
                 connection.execute(
                     "ALTER TABLE model_catalog ADD COLUMN upstream_model TEXT NOT NULL DEFAULT ''"
@@ -1030,11 +1587,18 @@ class Database:
                 connection.execute("ALTER TABLE inference_usage ADD COLUMN cached_input_tokens INTEGER")
             if inference_usage_columns and "usage_dimension" not in inference_usage_columns:
                 connection.execute("ALTER TABLE inference_usage ADD COLUMN usage_dimension TEXT")
+            if inference_usage_columns and "meter_policy_started_at" not in inference_usage_columns:
+                connection.execute("ALTER TABLE inference_usage ADD COLUMN meter_policy_started_at INTEGER")
             billing_item_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(billing_usage_items)").fetchall()
             }
             if billing_item_columns and "late_from_month" not in billing_item_columns:
                 connection.execute("ALTER TABLE billing_usage_items ADD COLUMN late_from_month TEXT")
+            if billing_item_columns and "rate_policy_month" not in billing_item_columns:
+                connection.execute("ALTER TABLE billing_usage_items ADD COLUMN rate_policy_month TEXT")
+            component_columns = {row["name"] for row in connection.execute("PRAGMA table_info(billing_usage_components)")}
+            if component_columns and "sales_rate_id" not in component_columns:
+                connection.execute("ALTER TABLE billing_usage_components ADD COLUMN sales_rate_id TEXT REFERENCES billing_sales_rates(id) ON DELETE RESTRICT")
             billing_adjustment_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(billing_adjustments)").fetchall()
             }
@@ -1054,6 +1618,17 @@ class Database:
             connection.execute(
                 "INSERT OR IGNORE INTO system_monitor_state(id) VALUES (1)"
             )
+            # Mark only channels that existed before this migration. Future
+            # MaxModel channels keep a NULL marker across every later startup.
+            maxmodel_channel_migration = "maxmodel-existing-channels-history-v1"
+            if not connection.execute(
+                "SELECT 1 FROM app_migrations WHERE id=?", (maxmodel_channel_migration,)
+            ).fetchone():
+                connection.execute(
+                    "UPDATE provider_channels SET status='disabled',legacy_retired_at=CURRENT_TIMESTAMP,"
+                    "updated_at=CURRENT_TIMESTAMP WHERE provider='maxmodel' AND legacy_retired_at IS NULL"
+                )
+                connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (maxmodel_channel_migration,))
             # The legacy image2.0 alias originally used direct OpenAI access.
             # Clear those bindings before the alias migration so an existing
             # OpenAI key can never be sent to MaxModel by mistake. Bindings that
@@ -1066,6 +1641,11 @@ class Database:
                     "DELETE FROM project_model_bindings WHERE model_alias='image2.0'"
                 )
             for alias, display_name, provider, modality, protocol, upstream_model, capabilities in BUILTIN_MODEL_CATALOG:
+                # Some official snapshot IDs were formerly retired aliases. Let
+                # the one-time history-preserving alias migrations run first;
+                # the current MaxModel IDs are reintroduced below afterward.
+                if alias in _MAXMODEL_ONLY_MODEL_ALIASES:
+                    continue
                 connection.execute(
                     "INSERT INTO model_catalog "
                     "(alias,display_name,provider,modality,protocol,upstream_model,capabilities_json) "
@@ -1092,6 +1672,33 @@ class Database:
                 f"WHERE alias IN ({disabled_placeholders})",
                 tuple(sorted(BUILTIN_DISABLED_MODEL_ALIASES)),
             )
+            # ModelTop now serves only its three GPT Image models. Remove its
+            # retired video channels from persisted project groups, while keeping
+            # the shared Dreamina aliases available through BytePlus. Historical
+            # inference tasks and usage rows keep their pinned channel unchanged.
+            retired_video_placeholders = ",".join("?" for _ in MODELTOP_RETIRED_VIDEO_ALIASES)
+            retired_groups = connection.execute(
+                "SELECT DISTINCT g.project_name,g.model_alias FROM project_model_channels g "
+                "JOIN provider_channels c ON c.id=g.channel_id "
+                f"WHERE g.model_alias IN ({retired_video_placeholders}) AND c.provider='modeltop'",
+                MODELTOP_RETIRED_VIDEO_ALIASES,
+            ).fetchall()
+            if retired_groups:
+                connection.execute(
+                    "DELETE FROM project_model_channels WHERE model_alias IN ("
+                    f"{retired_video_placeholders}) AND channel_id IN ("
+                    "SELECT id FROM provider_channels WHERE provider='modeltop')",
+                    MODELTOP_RETIRED_VIDEO_ALIASES,
+                )
+                for group in retired_groups:
+                    connection.execute(
+                        "UPDATE project_model_bindings SET enabled=CASE WHEN EXISTS ("
+                        "SELECT 1 FROM project_model_channels WHERE project_name=? AND model_alias=?"
+                        ") THEN enabled ELSE 0 END,version=version+1,updated_at=CURRENT_TIMESTAMP "
+                        "WHERE project_name=? AND model_alias=?",
+                        (group["project_name"], group["model_alias"], group["project_name"], group["model_alias"]),
+                    )
+            _migrate_deepseek_flash(connection)
             removed_placeholders = ",".join("?" for _ in BUILTIN_REMOVED_MODEL_ALIASES)
             removed_aliases = tuple(sorted(BUILTIN_REMOVED_MODEL_ALIASES))
             for table in (
@@ -1161,6 +1768,81 @@ class Database:
                         (canonical_alias, legacy_alias),
                     )
                 connection.execute("DELETE FROM model_catalog WHERE alias=?", (legacy_alias,))
+            for alias, display_name, provider, modality, protocol, upstream_model, capabilities in MAXMODEL_MODEL_CATALOG:
+                if alias not in _MAXMODEL_ONLY_MODEL_ALIASES:
+                    continue
+                connection.execute(
+                    "INSERT INTO model_catalog "
+                    "(alias,display_name,provider,modality,protocol,upstream_model,capabilities_json,enabled) "
+                    "VALUES (?,?,?,?,?,?,?,1) ON CONFLICT(alias) DO UPDATE SET "
+                    "display_name=excluded.display_name,provider=excluded.provider,"
+                    "modality=excluded.modality,protocol=excluded.protocol,"
+                    "upstream_model=excluded.upstream_model,capabilities_json=excluded.capabilities_json,"
+                    "enabled=1,updated_at=CURRENT_TIMESTAMP",
+                    (alias, display_name, provider, modality, protocol, upstream_model,
+                     json.dumps(capabilities, separators=(",", ":"))),
+                )
+            group_migration = "project-model-channel-groups-v1"
+            if not connection.execute("SELECT 1 FROM app_migrations WHERE id=?", (group_migration,)).fetchone():
+                if "channel_id" in binding_columns:
+                    connection.execute(
+                        "INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight) "
+                        "SELECT b.project_name,b.model_alias,b.channel_id,1 FROM project_model_bindings b "
+                        "WHERE NOT EXISTS (SELECT 1 FROM project_model_channels g "
+                        "WHERE g.project_name=b.project_name AND g.model_alias=b.model_alias)"
+                    )
+                connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (group_migration,))
+            routing_migration = "weighted-model-routing-remove-primary-v2"
+            if not connection.execute("SELECT 1 FROM app_migrations WHERE id=?", (routing_migration,)).fetchone():
+                connection.execute("DROP INDEX IF EXISTS idx_project_model_bindings_channel")
+                channel_members = connection.execute(
+                    "SELECT project_name,model_alias,channel_id,weight FROM project_model_channels"
+                ).fetchall()
+                connection.execute("DROP TABLE project_model_channels")
+                legacy_binding_columns = {
+                    row["name"] for row in connection.execute("PRAGMA table_info(project_model_bindings)")
+                }
+                if {"channel_id", "upstream_model", "group_managed"} & legacy_binding_columns:
+                    connection.execute(
+                        "CREATE TABLE project_model_bindings_new ("
+                        "project_name TEXT NOT NULL,model_alias TEXT NOT NULL,"
+                        "enabled INTEGER NOT NULL DEFAULT 1,updated_by TEXT,"
+                        "updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,version INTEGER NOT NULL DEFAULT 1,"
+                        "PRIMARY KEY(project_name,model_alias),"
+                        "FOREIGN KEY(project_name) REFERENCES projects(name) ON DELETE CASCADE,"
+                        "FOREIGN KEY(model_alias) REFERENCES model_catalog(alias) ON DELETE RESTRICT)"
+                    )
+                    connection.execute(
+                        "INSERT INTO project_model_bindings_new "
+                        "(project_name,model_alias,enabled,updated_by,updated_at,version) "
+                        "SELECT project_name,model_alias,enabled,updated_by,updated_at,version "
+                        "FROM project_model_bindings"
+                    )
+                    connection.execute("DROP TABLE project_model_bindings")
+                    connection.execute(
+                        "ALTER TABLE project_model_bindings_new RENAME TO project_model_bindings"
+                    )
+                connection.execute(
+                    "CREATE TABLE project_model_channels ("
+                    "project_name TEXT NOT NULL,model_alias TEXT NOT NULL,channel_id TEXT NOT NULL,"
+                    "weight INTEGER NOT NULL DEFAULT 1 CHECK(weight BETWEEN 1 AND 10000),"
+                    "PRIMARY KEY(project_name,model_alias,channel_id),"
+                    "FOREIGN KEY(project_name,model_alias) REFERENCES project_model_bindings(project_name,model_alias) ON UPDATE CASCADE ON DELETE CASCADE,"
+                    "FOREIGN KEY(channel_id) REFERENCES provider_channels(id) ON DELETE RESTRICT)"
+                )
+                connection.executemany(
+                    "INSERT INTO project_model_channels(project_name,model_alias,channel_id,weight) "
+                    "VALUES (?,?,?,?)",
+                    [tuple(member) for member in channel_members],
+                )
+                connection.execute(
+                    "CREATE INDEX idx_project_model_channels_channel_id "
+                    "ON project_model_channels(channel_id)"
+                )
+                connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (routing_migration,))
+            binding_columns = {row["name"] for row in connection.execute("PRAGMA table_info(project_model_bindings)")}
+            if "routing_mode" not in binding_columns:
+                connection.execute("ALTER TABLE project_model_bindings ADD COLUMN routing_mode TEXT NOT NULL DEFAULT 'manual' CHECK(routing_mode IN ('manual','automatic'))")
             official_rate_migration = f"official-volcengine-rates-{VOLCENGINE_RATE_VERSION}"
             if not connection.execute(
                 "SELECT 1 FROM app_migrations WHERE id=?", (official_rate_migration,)
@@ -1202,6 +1884,8 @@ class Database:
                 _seed_official_rates(connection, actor="system:vega-image-vl:2026-10-22", effective_month="2026-10",
                                      card={**VEGA_IMAGE_RATES, **VEGA_VL_RATES})
                 connection.execute("INSERT INTO app_migrations(id) VALUES (?)", (image_vl_migration,))
+            _migrate_sales_rate_snapshots(connection)
+            _separate_system_reference_rates_from_sales(connection)
             connection.execute("UPDATE api_keys SET status = 'disabled' WHERE status = 'revoked'")
             # A process can stop after reserving quota but before committing or rolling it
             # back. No requests are in flight during startup, so all persisted reservations
@@ -1219,6 +1903,27 @@ class Database:
                     ),
                 )
             connection.execute("DELETE FROM quota_reservations")
+            # Create after legacy channel-group rebuilds, which replace their parent table.
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS channel_health (
+                    project_name TEXT NOT NULL,
+                    model_alias TEXT NOT NULL,
+                    channel_id TEXT NOT NULL,
+                    state TEXT NOT NULL DEFAULT 'healthy' CHECK(state IN ('healthy','open','half_open')),
+                    failure_count INTEGER NOT NULL DEFAULT 0 CHECK(failure_count >= 0),
+                    last_error_class TEXT,
+                    last_failure_at REAL,
+                    cooldown_until REAL,
+                    probe_token TEXT,
+                    probe_expires_at REAL,
+                    generation INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(project_name,model_alias,channel_id),
+                    FOREIGN KEY(project_name,model_alias,channel_id)
+                        REFERENCES project_model_channels(project_name,model_alias,channel_id)
+                        ON UPDATE CASCADE ON DELETE CASCADE
+                )
+            """)
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_channel_health_cooldown ON channel_health(state,cooldown_until)")
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -1388,6 +2093,145 @@ class Database:
             """).fetchall()
         return [dict(row) for row in rows]
 
+    def list_toc_accounts_for_admin(self) -> list[dict[str, Any]]:
+        with self.connect() as connection:
+            rows = connection.execute("""
+                SELECT a.id, a.email, a.status, a.email_verified_at AS emailVerifiedAt,
+                    a.disabled_at AS disabledAt, a.created_at AS createdAt,
+                    COUNT(k.id) AS totalKeyCount,
+                    SUM(CASE WHEN k.status='active' THEN 1 ELSE 0 END) AS activeKeyCount
+                FROM toc_accounts a
+                LEFT JOIN api_keys k ON k.toc_account_id=a.id AND k.status!='deleted'
+                GROUP BY a.id
+                ORDER BY a.created_at DESC, a.id
+            """).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_toc_api_keys(self, account_id: str) -> list[dict[str, Any]]:
+        with self.connect() as connection:
+            rows = connection.execute("""
+                SELECT id, name, key_prefix AS keyPrefix, status,
+                    created_at AS createdAt, last_used_at AS lastUsedAt
+                FROM api_keys
+                WHERE toc_account_id=?
+                ORDER BY created_at DESC, id
+            """, (account_id,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def create_toc_api_key(
+        self,
+        *,
+        account_id: str,
+        key_id: str,
+        name: str,
+        prefix: str,
+        key_hash: str,
+        configured_project_name: str,
+    ) -> dict[str, Any] | None:
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            account = connection.execute(
+                "SELECT status,email_verified_at FROM toc_accounts WHERE id=?", (account_id,)
+            ).fetchone()
+            project = connection.execute(
+                "SELECT name FROM projects WHERE name=? COLLATE NOCASE", (configured_project_name,)
+            ).fetchone()
+            if account is None or account["status"] != "active" or account["email_verified_at"] is None:
+                return None
+            if project is None or connection.execute(
+                "SELECT 1 FROM api_keys WHERE project_name=? AND toc_account_id IS NULL LIMIT 1",
+                (project["name"],),
+            ).fetchone() is not None:
+                return None
+            connection.execute(
+                "INSERT INTO api_keys(id,name,key_prefix,key_hash,project_name,toc_account_id,status) "
+                "VALUES (?,?,?,?,?,?, 'active')",
+                (key_id, name, prefix, key_hash, project["name"], account_id),
+            )
+            row = connection.execute("""
+                SELECT id, name, key_prefix AS keyPrefix, status,
+                    created_at AS createdAt, last_used_at AS lastUsedAt
+                FROM api_keys WHERE id=? AND toc_account_id=?
+            """, (key_id, account_id)).fetchone()
+            return dict(row)
+
+    def disable_toc_api_key(self, account_id: str, key_id: str) -> bool:
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT status FROM api_keys WHERE id=? AND toc_account_id=?", (key_id, account_id)
+            ).fetchone()
+            if row is None or row["status"] == "deleted":
+                return False
+            if row["status"] == "active":
+                connection.execute(
+                    "UPDATE api_keys SET status='disabled' WHERE id=? AND toc_account_id=? AND status='active'",
+                    (key_id, account_id),
+                )
+        return True
+
+    def disable_toc_account_by_admin(
+        self,
+        account_id: str,
+        *,
+        actor: str,
+        actor_id: str,
+        source_ip: str | None,
+        user_agent: str | None,
+    ) -> dict[str, Any] | None:
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            account = connection.execute(
+                "SELECT id,status FROM toc_accounts WHERE id=?", (account_id,)
+            ).fetchone()
+            if account is None:
+                return None
+
+            previous_status = str(account["status"])
+            connection.execute(
+                "UPDATE toc_accounts SET status='disabled',disabled_at=COALESCE(disabled_at,CURRENT_TIMESTAMP),"
+                "updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (account_id,),
+            )
+            revoked_sessions = connection.execute(
+                "UPDATE toc_sessions SET revoked_at=CURRENT_TIMESTAMP "
+                "WHERE account_id=? AND revoked_at IS NULL",
+                (account_id,),
+            ).rowcount
+            disabled_keys = connection.execute(
+                "UPDATE api_keys SET status='disabled' "
+                "WHERE toc_account_id=? AND status='active'",
+                (account_id,),
+            ).rowcount
+            self.write_admin_audit(
+                actor=actor,
+                actor_id=actor_id,
+                source_ip=source_ip,
+                user_agent=user_agent,
+                action="admin.toc_account.disable",
+                target_type="toc_account",
+                target_id=account_id,
+                before={"status": previous_status},
+                after={
+                    "status": "disabled",
+                    "revokedSessions": revoked_sessions,
+                    "disabledKeys": disabled_keys,
+                    "historyPreserved": True,
+                },
+                connection=connection,
+            )
+            row = connection.execute("""
+                SELECT a.id, a.email, a.status, a.email_verified_at AS emailVerifiedAt,
+                    a.disabled_at AS disabledAt, a.created_at AS createdAt,
+                    COUNT(k.id) AS totalKeyCount,
+                    SUM(CASE WHEN k.status='active' THEN 1 ELSE 0 END) AS activeKeyCount
+                FROM toc_accounts a
+                LEFT JOIN api_keys k ON k.toc_account_id=a.id AND k.status!='deleted'
+                WHERE a.id=?
+                GROUP BY a.id
+            """, (account_id,)).fetchone()
+            return dict(row)
+
     def create_api_key(self, key_id: str, name: str, prefix: str, key_hash: str, project_name: str) -> None:
         with self.connect() as connection:
             connection.execute(
@@ -1475,7 +2319,11 @@ class Database:
     def find_api_key(self, key_hash: str) -> dict[str, Any] | None:
         with self.connect() as connection:
             row = connection.execute(
-                "SELECT id, project_name AS projectName FROM api_keys WHERE key_hash = ? AND status = 'active' LIMIT 1",
+                "SELECT k.id,k.project_name AS projectName FROM api_keys k "
+                "LEFT JOIN toc_accounts a ON a.id=k.toc_account_id "
+                "WHERE k.key_hash=? AND k.status='active' AND "
+                "(k.toc_account_id IS NULL OR (a.status='active' AND a.email_verified_at IS NOT NULL)) "
+                "LIMIT 1",
                 (key_hash,),
             ).fetchone()
         return self._dict(row)

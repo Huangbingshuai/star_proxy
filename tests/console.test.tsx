@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import ConsolePage from "../app/page";
+import TocWalletAdmin from "../app/toc-wallet-admin";
 
 type MockData = {
   projects?: Array<Record<string, unknown>>;
@@ -45,6 +46,7 @@ function installFetch(data: MockData = {}) {
   const audits = data.audits ?? [{ id: 8, sourceIp: "10.0.0.8", action: "quota.project.update", targetType: "project", targetId: "customer_a", createdAt: "2026-08-13 00:00:00" }];
   const currentUser = { id: "admin-1", username: "owner", displayName: "系统管理员", role: data.role ?? "admin", status: "active", mustChangePassword: Boolean(data.mustChangePassword), totpEnabled: data.role === "super_admin" && !data.mfaSetupRequired, mfaSetupRequired: Boolean(data.mfaSetupRequired), mfaVerified: !data.loginTotpBypass && (data.role !== "super_admin" || !data.mfaSetupRequired), loginTotpBypass: Boolean(data.loginTotpBypass), createdAt: "2026-08-10 00:00:00", lastLoginAt: "2026-08-19 08:00:00", lastLoginIp: "127.0.0.1" };
   let users = [currentUser, { id: "admin-2", username: "operator", displayName: "运营管理员", role: "admin", status: "active", mustChangePassword: false, createdAt: "2026-08-11 00:00:00", lastLoginAt: "2026-08-18 08:00:00", lastLoginIp: "10.0.0.8" }];
+  const tocAccounts = [{ id: "toc-account-1", email: "customer@example.test", status: "active", emailVerifiedAt: "2026-08-12 00:00:00", createdAt: "2026-08-11 00:00:00", totalKeyCount: 2, activeKeyCount: 2 }];
   const sessions = [
     { id: "session-current", current: true, createdAt: 1787107200, lastSeenAt: 1787107800, absoluteExpiresAt: 1787150400, sourceIp: "127.0.0.1", userAgent: "Windows Chrome" },
     { id: "session-old", current: false, createdAt: 1787020800, lastSeenAt: 1787024400, absoluteExpiresAt: 1787110800, sourceIp: "10.0.0.8", userAgent: "Macintosh Safari" },
@@ -61,8 +63,8 @@ function installFetch(data: MockData = {}) {
     lastTestStatus?: string; lastTestLatencyMs?: number;
   }> = [{ id: "channel-ark", projectName: "customer_a", name: "客户A方舟", provider: "volcengine_ark", config: { projectName: "customer_a" }, status: "active", secretHint: "ark****1234", lastTestStatus: "success", lastTestLatencyMs: 88 }];
   const modelCatalog = [
-    { id: "glm-5.2", displayName: "GLM 5.2", provider: "volcengine_ark", modality: "text", upstreamModel: "glm-5-2-260617", enabled: true },
-    { id: "gpt-image-2", displayName: "GPT Image 2", provider: "maxmodel", modality: "image", upstreamModel: "gpt-image-2", enabled: true },
+    { id: "glm-5.2", displayName: "GLM 5.2", manufacturer: "zhipu", provider: "volcengine_ark", modality: "text", upstreamModel: "glm-5-2-260617", enabled: true },
+    { id: "gpt-image-2", displayName: "GPT Image 2", manufacturer: "openai", provider: "modeltop", modality: "image", upstreamModel: "gpt-image-2", enabled: true },
   ];
   const calls: Array<{ path: string; init?: RequestInit }> = [];
   let authenticated = false;
@@ -107,6 +109,15 @@ function installFetch(data: MockData = {}) {
       }
       return jsonResponse({ users });
     }
+    if (/^\/api\/internal\/admin\/toc\/accounts\/[^/]+\/disable$/.test(url.pathname) && init?.method === "PUT") {
+      const accountId = url.pathname.split("/").at(-2);
+      const account = tocAccounts.find((item) => item.id === accountId);
+      if (!account) return jsonResponse({ error: { message: "账户不存在", code: "toc_account_not_found" } }, 404);
+      account.status = "disabled";
+      account.activeKeyCount = 0;
+      return jsonResponse({ account });
+    }
+    if (url.pathname === "/api/internal/admin/toc/accounts") return jsonResponse({ accounts: tocAccounts });
     if (url.pathname === "/api/internal/admin/audits") return jsonResponse({ audits: [{ id: 19, actor: "owner", sourceIp: "10.0.0.8", userAgent: "Windows Chrome", action: "admin.auth.login", targetType: "admin_user", targetId: "admin-1", outcome: "success", createdAt: "2026-08-19 08:00:00" }] });
     if (url.pathname === "/api/internal/admin/security-alerts") return jsonResponse({ alerts: [{ id: 21, eventType: "super_admin_login", severity: "critical", message: "超级管理员账号已登录", actor: "owner", sourceIp: "127.0.0.1", targetType: "admin_session", targetId: "session-current", acknowledgedAt: null, createdAt: "2026-08-19 08:00:00" }] });
     if (url.pathname === "/api/internal/admin/security-alerts/ack") return jsonResponse({ alert: { id: 21, acknowledged_at: "2026-08-19 08:05:00" } });
@@ -127,7 +138,7 @@ function installFetch(data: MockData = {}) {
       providerChannels = [...providerChannels, { id: "channel-new", projectName: body.projectName, name: body.name, provider: body.provider, config: body.config, status: "active", secretHint: "new****cret", lastTestStatus: undefined, lastTestLatencyMs: undefined }];
       return jsonResponse({ channel: providerChannels.at(-1) }, 201);
     }
-    if (url.pathname === "/api/internal/provider/channels") return jsonResponse({ channels: [...(url.searchParams.get("projectName") ? providerChannels.filter((item) => item.projectName === url.searchParams.get("projectName")) : providerChannels), ...(data.modeltop ? [{ id: "channel-modeltop", projectName: "customer_a", name: "客户A ModelTop", provider: "modeltop", status: "active" }, { id: "channel-maxmodel", projectName: "customer_a", name: "客户A MaxModel", provider: "maxmodel", status: "active" }] : [])] });
+    if (url.pathname === "/api/internal/provider/channels") return jsonResponse({ channels: [...(url.searchParams.get("projectName") ? providerChannels.filter((item) => item.projectName === url.searchParams.get("projectName")) : providerChannels), ...(data.modeltop ? [{ id: "channel-modeltop", projectName: "customer_a", name: "客户A ModelTop", provider: "modeltop", status: "active" }] : [])] });
     if (/\/api\/internal\/provider\/channels\/[^/]+\/test$/.test(url.pathname)) return jsonResponse({ test: { status: "success", latencyMs: 77 } });
     if (/\/api\/internal\/provider\/channels\/[^/]+\/name$/.test(url.pathname) && init?.method === "PUT") {
       const channelId = url.pathname.split("/").at(-2);
@@ -138,15 +149,20 @@ function installFetch(data: MockData = {}) {
     if (/\/api\/internal\/provider\/channels\/[^/]+\/(rotate-key|status)$/.test(url.pathname)) return jsonResponse({ channel: providerChannels[0] });
     if (/\/api\/internal\/provider\/channels\/[^/]+$/.test(url.pathname) && init?.method === "DELETE") return jsonResponse({ deleted: true });
     if (url.pathname === "/api/internal/model/catalog") return jsonResponse({ models: modelCatalog });
+    if (/\/api\/internal\/project\/[^/]+\/models\/[^/]+\/channels$/.test(url.pathname) && init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      return jsonResponse({model:{model:"glm-5.2",displayName:"GLM 5.2",provider:"volcengine_ark",manufacturer:"zhipu",providers:["volcengine_ark"],modality:"text",channelId:"channel-ark",channelName:"客户A方舟",version:body.version+1,channels:body.channels.map((item: Record<string,unknown>)=>({...item,name:"客户A方舟",provider:"volcengine_ark",status:"active"})),enabled:body.enabled}});
+    }
     if (/\/api\/internal\/project\/[^/]+\/models$/.test(url.pathname)) {
       const body = init?.method === "PUT" ? JSON.parse(String(init.body)) : null;
       const enabled = body?.bindings?.some((item: { model: string }) => item.model === "glm-5.2") ?? true;
       return jsonResponse({ projectName: "customer_a", models: [
-        { model: "glm-5.2", displayName: "GLM 5.2", provider: "volcengine_ark", modality: "text", channelId: enabled ? "channel-ark" : null, channelName: enabled ? "客户A方舟" : null, upstreamModel: "glm-5-2-260617", enabled },
-        { model: "gpt-image-2", displayName: "GPT Image 2", provider: "maxmodel", providers: data.modeltop ? ["maxmodel", "modeltop"] : ["maxmodel"], upstreamModels: { maxmodel: "gpt-image-2", modeltop: "gpt-image-2" }, modality: "image", channelId: null, upstreamModel: "gpt-image-2", enabled: false },
+        { model: "glm-5.2", displayName: "GLM 5.2", provider: "volcengine_ark", manufacturer: "zhipu", providers: ["volcengine_ark"], modality: "text", channelId: "channel-ark", channelName: "客户A方舟", version: 1, channels: [{channelId:"channel-ark",name:"客户A方舟",provider:"volcengine_ark",status:"active",weight:1,primary:true}], upstreamModel: "glm-5-2-260617", enabled },
+        { model: "gpt-image-2", displayName: "GPT Image 2", provider: "modeltop", manufacturer: "openai", channels: [], version: 0, providers: ["modeltop"], upstreamModels: { modeltop: "gpt-image-2" }, modality: "image", channelId: null, upstreamModel: "gpt-image-2", enabled: false },
       ] });
     }
     if (url.pathname === "/api/internal/inference/usage") return jsonResponse({ usage: [{ id: "usage-1", projectName: "customer_a", apiKeyId: "key-a", model: "glm-5.2", provider: "volcengine_ark", status: "succeeded", inputTokens: 10, outputTokens: 20, generatedImages: null, videoSeconds: null, createdAt: "2026-09-02 08:00:00" }] });
+    if (url.pathname === "/api/internal/inference/channel-stats") return jsonResponse({ stats: [] });
     if (url.pathname === "/api/internal/inference/tasks") return jsonResponse({ tasks: [{ id: "task-1", object: "video", model: "wan3.0-video", status: "running", progress: 50, created_at: 1_788_000_000 }] });
     if (url.pathname === "/api/internal/billing/rates") return jsonResponse({ month: url.searchParams.get("month"), rates: [
       { model: "glm-5.2", displayName: "GLM 5.2", provider: "volcengine_ark", modality: "text", configured: true, sourceMonths: ["2026-09"], prices: { inputPerMillionYuan: "8.000000", outputPerMillionYuan: "28.000000" }, rules: [{ metric: "input_tokens", dimension: "", unitSize: 1000000, unitPriceYuan: "8.000000" }, { metric: "output_tokens", dimension: "", unitSize: 1000000, unitPriceYuan: "28.000000" }], editableRules: [{ metric: "input_tokens", dimension: "", unitSize: 1000000, unitPriceYuan: "8.000000" }, { metric: "output_tokens", dimension: "", unitSize: 1000000, unitPriceYuan: "28.000000" }], officialSource: { version: "2026-09-04", url: "https://www.volcengine.com/docs/82379/1544106" } },
@@ -176,6 +192,9 @@ function installFetch(data: MockData = {}) {
     if (/\/api\/internal\/auth\/sessions\/[^/]+$/.test(url.pathname) && init?.method === "DELETE") return jsonResponse({ revoked: true, sessionId: "session-old" });
     if (url.pathname === "/api/internal/project/list") return jsonResponse({ projects });
     if (url.pathname === "/api/internal/apikey/list") return jsonResponse({ apiKeys });
+    if (url.pathname === "/api/internal/model-rate/settings" && init?.method === "PUT") return jsonResponse({ enabled: JSON.parse(String(init.body)).enabled });
+    if (url.pathname === "/api/internal/model-rate/settings") return jsonResponse({ enabled: true, overrides: [], keys: [], models: [{ model: "glm-5.2", displayName: "GLM 5.2", modality: "text", limits: { inference: { defaultQps: 5, maxQps: 50 }, query: { defaultQps: 5, maxQps: 20 }, cancel: { defaultQps: 2, maxQps: 20 } } }] });
+    if (url.pathname === "/api/internal/model-rate/monitor") return jsonResponse({ points: [], complete: true, lastFlush: "2026-12-03T10:00:00Z" });
     if (url.pathname === "/api/internal/overview") return jsonResponse({ stats: { projects: projects.length, activeKeys: apiKeys.length, requestsTotal: 5891, errorsTotal: 8, assetsTotal: 573, uploadsTotal: 32, uploadBytesTotal: 137153741, modelCalls: 126, tokenUsage: data.overviewTokenUsage ?? 982144, tokenUsageIncompleteCalls: data.overviewTokenIncomplete ?? 0 }, recent: [] });
     if (url.pathname === "/api/internal/call-logs") return jsonResponse({ items: [{ id: 1, requestId: "request-log-1", apiKeyId: "key-a", apiKeyName: "生产 Key", apiKeyPrefix: "vap_live_a…", projectName: "customer_a", method: "POST", path: "/v1/chat/completions", routeTemplate: "/v1/chat/completions", action: "chat_completions", modelAlias: "glm-5.2", requestParams: { body: { model: "glm-5.2", messages: [{ role: "user", content: "测试" }] } }, statusCode: 200, success: true, responseSummary: { contentType: "application/json", bodyBytes: 256 }, durationMs: 831, responseBytes: 256, sourceIp: "10.0.0.8", userAgent: "OpenAI/Python", isModelCall: true, createdAt: "2026-09-11 08:00:00" }], total: 1, limit: 50, offset: 0 });
     if (url.pathname === "/api/internal/quota/events") return jsonResponse({ events });
@@ -220,13 +239,77 @@ describe("内部控制台", () => {
   it("使用独立管理员账号登录，并以同源 Session 加载控制台", async () => {
     const { calls } = installFetch();
     await login();
-    expect(screen.getByText("INTERNAL CONTROL PLANE")).toBeInTheDocument();
+    expect(screen.getByText("控制台 / 业务管理")).toBeInTheDocument();
     expect(calls.some((call) => call.path === "/api/internal/auth/me")).toBe(true);
     expect(calls.some((call) => call.path === "/api/internal/auth/login")).toBe(true);
     expect(calls.every((call) => !new Headers(call.init?.headers).has("x-admin-token"))).toBe(true);
     expect(calls.every((call) => call.init?.credentials === "same-origin")).toBe(true);
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it("登录窗口将焦点保持在认证表单", async () => {
+    installFetch();
+    const user = userEvent.setup();
+    render(<ConsolePage />);
+    const dialog = await screen.findByRole("dialog", { name: "登录内部控制台" });
+    expect(within(dialog).getByLabelText("用户名")).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("普通管理员可查看模型限流", async () => {
+    installFetch();
+    const user = await login();
+    await user.click(screen.getByRole("button", { name: "模型限流" }));
+    expect(await screen.findByRole("switch", { name: "模型限流总开关", checked: true })).toBeInTheDocument();
+    expect(await screen.findByText("最近 24 小时暂无模型请求数据。")).toBeInTheDocument();
+  });
+
+  it("项目对话框约束键盘焦点并在关闭后返回入口", async () => {
+    installFetch();
+    const user = await login();
+    await user.click(screen.getByRole("button", { name: "项目" }));
+    const opener = screen.getByRole("button", { name: "新建项目" });
+    await user.click(opener);
+    const dialog = screen.getByRole("dialog", { name: "新建项目" });
+    const close = within(dialog).getByRole("button", { name: "关闭" });
+    expect(close).toHaveFocus();
+    await user.type(within(dialog).getByLabelText("火山 ProjectName"), "demo");
+    close.focus();
+    await user.tab({ shift: true });
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    await user.click(close);
+    expect(opener).toHaveFocus();
+  });
+
+  it("移动导航选择后关闭并将焦点移到页面标题", async () => {
+    installFetch();
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }));
+    try {
+      const user = await login();
+      const menu = screen.getByRole("button", { name: "打开导航" });
+      await user.click(menu);
+      expect(menu).toHaveAttribute("aria-expanded", "true");
+      await user.click(screen.getByRole("button", { name: "项目" }));
+      expect(menu).toHaveAttribute("aria-expanded", "false");
+      expect(screen.getByRole("heading", { name: "项目", level: 1 })).toHaveFocus();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("超级管理员导航不显示业务限流配置", async () => {
+    installFetch({ role: "super_admin" });
+    await login();
+    expect(screen.queryByRole("button", { name: "模型限流" })).not.toBeInTheDocument();
+  });
+
+  it("模型限流设置请求遇到过期会话时返回登录态", async () => {
+    installFetch({ expireOnPath: "/api/internal/model-rate/settings" });
+    const user = await login();
+    await user.click(screen.getByRole("button", { name: "模型限流" }));
+    expect(await screen.findByRole("heading", { name: "登录内部控制台" })).toBeInTheDocument();
   });
 
   it("概览慢请求不阻塞项目和Key，统计加载时不显示假0", async () => {
@@ -277,8 +360,9 @@ describe("内部控制台", () => {
     installFetch({ overviewTokenUsage: 912000, overviewTokenIncomplete: 5 });
     await login();
     const card = screen.getByText("Token 消耗").closest("article")!;
+    await waitFor(() => expect(card).toHaveAttribute("aria-busy", "false"));
     expect(within(card).getByText("912,000")).toBeInTheDocument();
-    expect(within(card).getByText("已知用量 · 5 次调用未返回完整 Token")).toBeInTheDocument();
+    expect(within(card).getByText("已知用量 / 5 次调用未返回完整 Token")).toBeInTheDocument();
     expect(card).toHaveAttribute("aria-busy", "false");
   });
 
@@ -286,6 +370,7 @@ describe("内部控制台", () => {
     installFetch({ overviewTokenUsage: 0, overviewTokenIncomplete: 3 });
     await login();
     const card = screen.getByText("Token 消耗").closest("article")!;
+    await waitFor(() => expect(card).toHaveAttribute("aria-busy", "false"));
     expect(within(card).getByLabelText("Token 消耗未返回完整用量")).toHaveTextContent("—");
     expect(card).toHaveAttribute("aria-busy", "false");
     expect(within(card).queryByLabelText("Token 消耗等待加载")).not.toBeInTheDocument();
@@ -295,6 +380,7 @@ describe("内部控制台", () => {
     installFetch({ overviewTokenUsage: 0, overviewTokenIncomplete: 0 });
     await login();
     const card = screen.getByText("Token 消耗").closest("article")!;
+    await waitFor(() => expect(card).toHaveAttribute("aria-busy", "false"));
     expect(within(card).getByText("0")).toBeInTheDocument();
     expect(within(card).queryByLabelText("Token 消耗未返回完整用量")).not.toBeInTheDocument();
   });
@@ -305,7 +391,7 @@ describe("内部控制台", () => {
     expect(screen.getByText("累计请求")).toBeInTheDocument();
     expect(screen.getByText("模型调用次数")).toBeInTheDocument();
     expect(screen.getByText("Token 消耗")).toBeInTheDocument();
-    expect(screen.getByText((content) => content.replace(/\D/g, "") === "982144")).toBeInTheDocument();
+    expect(await screen.findByText((content) => content.replace(/\D/g, "") === "982144")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "调用日志" }));
     expect(await screen.findByRole("heading", { name: "业务调用日志" })).toBeInTheDocument();
@@ -329,7 +415,7 @@ describe("内部控制台", () => {
     expect(screen.getByText("实时更新")).toBeInTheDocument();
     expect(await screen.findByText("/v1/chat/completions")).toBeInTheDocument();
     expect(screen.getByText("glm-5.2")).toBeInTheDocument();
-    expect(screen.getByText("vap_live_a… · customer_a")).toBeInTheDocument();
+    expect(screen.getByText("vap_live_a… / customer_a")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "导出近 30 天" })).toHaveAttribute(
       "href",
       "/api/internal/call-logs/export.csv?apiKeyId=key-a",
@@ -407,6 +493,7 @@ describe("内部控制台", () => {
     await user.type(screen.getByLabelText("动态验证码或恢复码"), "123456");
     await user.click(screen.getByRole("button", { name: "验证并登录" }));
     expect(await screen.findByRole("heading", { name: "超级管理员控制中心" })).toBeInTheDocument();
+    expect(screen.getByText("TOTP安全会话")).toBeInTheDocument();
     const loginCalls = calls.filter((call) => call.path === "/api/internal/auth/login");
     expect(JSON.parse(String(loginCalls.at(-1)?.init?.body))).toMatchObject({ totpCode: "123456" });
     expect(screen.queryByRole("button", { name: "项目" })).not.toBeInTheDocument();
@@ -417,6 +504,7 @@ describe("内部控制台", () => {
     const { calls } = installFetch({ role: "super_admin", totpRequired: true, loginTotpBypass: true });
     const user = await login();
     expect(await screen.findByRole("heading", { name: "超级管理员控制中心" })).toBeInTheDocument();
+    expect(screen.getByText("免TOTP登录会话")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "超级管理员二次验证" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "安全管理" }));
     await user.click(await screen.findByRole("button", { name: "恢复TOTP登录" }));
@@ -426,6 +514,7 @@ describe("内部控制台", () => {
     await user.click(within(dialog).getByLabelText("确认修改登录验证方式"));
     await user.click(within(dialog).getByRole("button", { name: "确认恢复TOTP登录" }));
     expect(await screen.findByRole("button", { name: "开启免TOTP登录" })).toBeInTheDocument();
+    expect(screen.getByText("TOTP安全会话")).toBeInTheDocument();
     const saved = calls.find((call) => call.path.endsWith("/security/login-policy") && call.init?.method === "PUT");
     expect(JSON.parse(String(saved?.init?.body))).toEqual({ loginTotpBypass: false, currentPassword: "correct-password", totpCode: "654321" });
     expect(new Headers(saved?.init?.headers).get("x-csrf-token")).toBe("csrf-test");
@@ -502,7 +591,7 @@ describe("内部控制台", () => {
     expect(section).not.toBeNull();
 
     expect(within(section!).getByText("显示 2 / 2 个模型")).toBeInTheDocument();
-    await user.click(within(section!).getByRole("button", { name: "MaxModel" }));
+    await user.click(within(section!).getByRole("button", { name: "OpenAI" }));
     expect(within(section!).getByText("gpt-image-2")).toBeInTheDocument();
     expect(within(section!).queryByText("glm-5.2")).not.toBeInTheDocument();
 
@@ -587,6 +676,27 @@ describe("内部控制台", () => {
     expect(await screen.findByText("当前不限额")).toBeInTheDocument();
   });
 
+  it("切换 Key 时等待新子额度，避免提交上一个 Key 的值", async () => {
+    installFetch({ apiKeys: [
+      { id: "key-a", name: "Key A", keyPrefix: "vap_live_a…", projectName: "customer_a", status: "active", createdAt: "2026-08-13 00:00:00" },
+      { id: "key-b", name: "Key B", keyPrefix: "vap_live_b…", projectName: "customer_a", status: "active", createdAt: "2026-08-13 00:00:00" },
+    ] });
+    const user = await login();
+    const originalFetch = globalThis.fetch;
+    let resolveKey!: (value: Response) => void;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => String(input).includes("apikey/quota?keyId=key-b")
+      ? new Promise<Response>((resolve) => { resolveKey = resolve; }) : originalFetch(input, init)));
+    await user.click(screen.getByRole("button", { name: "额度与用量" }));
+    const form = screen.getByRole("heading", { name: "API Key 子额度" }).closest("form")!;
+    await waitFor(() => expect(within(form).getByRole("button", { name: "保存 Key 子额度" })).toBeEnabled());
+    await user.selectOptions(within(form).getByLabelText("选择 Key"), "key-b");
+    expect(within(form).getByRole("button", { name: "保存 Key 子额度" })).toBeDisabled();
+    expect(within(form).getByLabelText("查询 QPM")).toHaveValue(null);
+    resolveKey(jsonResponse({ quota: { readQpm: 12 } }));
+    await waitFor(() => expect(within(form).getByLabelText("查询 QPM")).toHaveValue(12));
+    expect(within(form).getByRole("button", { name: "保存 Key 子额度" })).toBeEnabled();
+  });
+
   it("保存项目额度时发送正确契约和 CSRF", async () => {
     const { calls } = installFetch();
     const user = await login();
@@ -614,6 +724,27 @@ describe("内部控制台", () => {
     await user.click(screen.getByRole("button", { name: "安全管理" }));
     await user.click(await screen.findByRole("button", { name: "撤销" }));
     await waitFor(() => expect(calls.some((call) => call.path === "/api/internal/auth/sessions/session-old" && call.init?.method === "DELETE")).toBe(true));
+  });
+
+  it("超级管理员使用当前密码和TOTP停用ToC账户并撤销业务Key", async () => {
+    const { calls } = installFetch({ role: "super_admin" });
+    const user = await login();
+    await user.click(screen.getByRole("button", { name: "管理员账号" }));
+    expect(await screen.findByText("customer@example.test")).toBeInTheDocument();
+    expect(screen.getByText("2 启用 / 2 个")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "停用账户" }));
+    const dialog = screen.getByRole("dialog", { name: "停用客户账户" });
+    await user.type(within(dialog).getByLabelText("超级管理员当前密码"), "correct-password");
+    await user.type(within(dialog).getByLabelText("停用 ToC 账户的 TOTP 动态验证码"), "654321");
+    await user.click(within(dialog).getByRole("button", { name: "验证并停用" }));
+
+    await waitFor(() => expect(calls.some((call) => call.path === "/api/internal/admin/toc/accounts/toc-account-1/disable" && call.init?.method === "PUT")).toBe(true));
+    const disableCall = calls.find((call) => call.path.endsWith("/toc-account-1/disable"));
+    expect(JSON.parse(String(disableCall?.init?.body))).toEqual({ currentPassword: "correct-password", totpCode: "654321" });
+    expect(new Headers(disableCall?.init?.headers).get("x-csrf-token")).toBe("csrf-test");
+    expect(await screen.findByRole("button", { name: "已停用" })).toBeDisabled();
+    expect(screen.getByText("0 启用 / 2 个")).toBeInTheDocument();
   });
 
   it("服务器备份校验通过后要求密码、TOTP和确认文字才能恢复", async () => {
@@ -823,7 +954,7 @@ describe("内部控制台", () => {
     const catalogSection = screen.getByRole("heading", { name: "项目模型绑定" }).closest("section");
     expect(catalogSection).not.toBeNull();
     expect(within(catalogSection!).queryByText("全局价格")).not.toBeInTheDocument();
-    await user.click(within(catalogSection!).getByRole("button", { name: "MaxModel" }));
+    await user.click(within(catalogSection!).getByRole("button", { name: "OpenAI" }));
     expect(within(catalogSection!).getAllByText("gpt-image-2").length).toBeGreaterThan(0);
     await user.clear(within(catalogSection!).getByRole("textbox", { name: "搜索项目模型" }));
     await user.type(within(catalogSection!).getByRole("textbox", { name: "搜索项目模型" }), "GLM");
@@ -831,15 +962,12 @@ describe("内部控制台", () => {
     await user.click(within(catalogSection!).getAllByRole("button", { name: "全部" })[0]);
     expect(within(catalogSection!).getAllByText("glm-5.2").length).toBeGreaterThan(0);
 
-    expect(screen.queryByRole("button", { name: "保存绑定" })).not.toBeInTheDocument();
     const glmSwitch = within(catalogSection!).getByRole("checkbox", { name: "启用GLM 5.2" });
     await user.click(glmSwitch);
-    await waitFor(() => expect(calls.filter((call) => call.path === "/api/internal/project/customer_a/models" && call.init?.method === "PUT")).toHaveLength(1));
-    await user.click(within(catalogSection!).getByRole("checkbox", { name: "启用GLM 5.2" }));
-    await waitFor(() => expect(calls.filter((call) => call.path === "/api/internal/project/customer_a/models" && call.init?.method === "PUT")).toHaveLength(2));
-    const modelCall = calls.filter((call) => call.path === "/api/internal/project/customer_a/models" && call.init?.method === "PUT").at(-1);
+    await waitFor(() => expect(calls.some((call) => call.path === "/api/internal/project/customer_a/models/glm-5.2/channels" && call.init?.method === "PUT")).toBe(true));
+    const modelCall = calls.find((call) => call.path === "/api/internal/project/customer_a/models/glm-5.2/channels" && call.init?.method === "PUT");
     expect(new Headers(modelCall?.init?.headers).get("x-csrf-token")).toBe("csrf-test");
-    expect(JSON.parse(String(modelCall?.init?.body)).bindings).toEqual([{ model: "glm-5.2", channelId: "channel-ark", upstreamModel: "glm-5-2-260617", enabled: true }]);
+    expect(JSON.parse(String(modelCall?.init?.body))).toEqual({version:1,enabled:false,channels:[{channelId:"channel-ark",weight:1}]});
   });
 
   it("普通管理员通过独立只读页面查看完整模型价格", async () => {
@@ -861,18 +989,16 @@ describe("内部控制台", () => {
     expect(within(page!).queryByLabelText("超级管理员密码")).not.toBeInTheDocument();
   });
 
-  it("同名GPT模型只展示一行并允许选择MaxModel或ModelTop渠道", async () => {
+  it("GPT模型只展示一行并允许选择ModelTop渠道", async () => {
     installFetch({ modeltop: true });
     const user = await login();
     await user.click(screen.getByRole("button", { name: "项目模型" }));
     await screen.findByRole("heading", { name: "项目模型绑定" });
-    const channel = await screen.findByLabelText("GPT Image 2渠道");
-    expect(within(channel).getByRole("option", { name: "客户A ModelTop" })).toBeInTheDocument();
-    expect(within(channel).getByRole("option", { name: "客户A MaxModel" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "配置GPT Image 2渠道" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByLabelText("添加客户A ModelTop")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("添加客户A MaxModel")).not.toBeInTheDocument();
     expect(document.querySelectorAll('[data-model="gpt-image-2"]')).toHaveLength(1);
-    await user.selectOptions(channel, "channel-modeltop");
-    expect(channel).toHaveValue("channel-modeltop");
-    expect(within(channel.closest("article")!).getByText("ModelTop")).toBeInTheDocument();
   });
 
   it.each(["byteplus_modelark", "modeltop"])("超级管理员创建%s渠道时使用独立Key且无需重复填写项目", async (provider) => {
@@ -880,6 +1006,7 @@ describe("内部控制台", () => {
     const user = await login();
     await user.click(screen.getByRole("button", { name: "供应商渠道" }));
     await screen.findByRole("heading", { name: "供应商渠道", level: 3 });
+    await user.click(screen.getByRole("button", { name: /客户 A/ }));
     await user.click(screen.getByRole("button", { name: "创建渠道" }));
     const dialog = screen.getByRole("dialog", { name: "创建供应商渠道" });
     await user.selectOptions(within(dialog).getByLabelText("供应商"), provider);
@@ -909,6 +1036,7 @@ describe("内部控制台", () => {
     const user = await login();
     await user.click(screen.getByRole("button", { name: "供应商渠道" }));
     await screen.findByRole("heading", { name: "供应商渠道", level: 3 });
+    await user.click(screen.getByRole("button", { name: /客户 A/ }));
     await user.click(screen.getByRole("button", { name: "创建渠道" }));
     const dialog = screen.getByRole("dialog", { name: "创建供应商渠道" });
     await user.type(within(dialog).getByLabelText("渠道名称"), "ModelTop渠道");
@@ -920,7 +1048,7 @@ describe("内部控制台", () => {
     const writes = () => calls.filter((call) => call.path === "/api/internal/provider/channels" && call.init?.method === "POST");
     if (identityChanged) {
       await screen.findByText("安全校验已失效或登录身份已变化，请重新登录后再操作");
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "创建供应商渠道" })).not.toBeInTheDocument();
       expect(screen.getByLabelText("密码")).toHaveValue("");
     } else {
       expect(await within(dialog).findByRole("alert")).toHaveTextContent("安全校验已更新");
@@ -943,6 +1071,7 @@ describe("内部控制台", () => {
     const user = await login();
     await user.click(screen.getByRole("button", { name: "供应商渠道" }));
     expect(await screen.findByRole("heading", { name: "供应商渠道", level: 3 })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /客户 A/ }));
     expect(screen.getByText("ark****1234")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "改名" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "修改“客户A方舟”名称" }));
@@ -958,9 +1087,8 @@ describe("内部控制台", () => {
     await user.click(screen.getByRole("button", { name: "创建渠道" }));
     const dialog = screen.getByRole("dialog", { name: "创建供应商渠道" });
     expect(within(dialog).queryByLabelText(/火山 ProjectName/)).not.toBeInTheDocument();
-    await user.selectOptions(within(dialog).getByLabelText("供应商"), "maxmodel");
-    expect(within(dialog).getByText(/固定请求 https:\/\/aiapi\.maxmaas\.com/)).toBeInTheDocument();
-    await user.type(within(dialog).getByLabelText("渠道名称"), "MaxModel 图片渠道");
+    await user.selectOptions(within(dialog).getByLabelText("供应商"), "modeltop");
+    await user.type(within(dialog).getByLabelText("渠道名称"), "ModelTop 图片渠道");
     await user.type(within(dialog).getByLabelText(/^供应商 API Key/), "provider-secret-value");
     await user.type(within(dialog).getByLabelText("超级管理员当前密码"), "correct-password");
     await user.type(within(dialog).getByLabelText("TOTP 动态验证码"), "123456");
@@ -968,7 +1096,114 @@ describe("内部控制台", () => {
     await waitFor(() => expect(calls.some((call) => call.path === "/api/internal/provider/channels" && call.init?.method === "POST")).toBe(true));
     const createCall = calls.find((call) => call.path === "/api/internal/provider/channels" && call.init?.method === "POST");
     expect(new Headers(createCall?.init?.headers).get("x-csrf-token")).toBe("csrf-test");
-    expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({ provider: "maxmodel", config: {}, secret: "provider-secret-value", currentPassword: "correct-password", totpCode: "123456" });
+    expect(JSON.parse(String(createCall?.init?.body))).toMatchObject({ provider: "modeltop", config: {}, secret: "provider-secret-value", currentPassword: "correct-password", totpCode: "123456" });
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+});
+
+describe("ToC 额度管理", () => {
+  it("普通管理员可通过再认证发放额度，并在成功后清除密码", async () => {
+    const user = userEvent.setup();
+    const calls: Array<{ path: string; init?: RequestInit }> = [];
+    const adminApi = vi.fn(async (path: string, init?: RequestInit): Promise<Record<string, unknown>> => {
+      calls.push({ path, init });
+      if (path === "/api/internal/billing/toc/accounts") {
+        return {
+          accounts: [{
+            accountId: "toc-account-1",
+            email: "customer@example.test",
+            status: "active",
+            createdAt: "2026-12-01T00:00:00Z",
+            availableMicros: "0",
+            availableYuan: "0.000000",
+            reservedMicros: "0",
+            reservedYuan: "0.000000",
+            keyCount: 2,
+            activeKeyCount: 2,
+          }],
+        };
+      }
+      if (path.endsWith("/ledger")) return { entries: [] };
+      if (path.endsWith("/wallet/reviews")) return { reviews: [] };
+      if (path.endsWith("/wallet/grants")) {
+        return { entry: { id: "grant-1" }, wallet: { availableYuan: "10.000000" } };
+      }
+      throw new Error(`未模拟接口 ${path}`);
+    });
+
+    render(<TocWalletAdmin adminApi={adminApi} />);
+    expect(await screen.findAllByText("customer@example.test")).toHaveLength(2);
+    const grantForm = screen.getByRole("heading", { name: "发放免费额度" }).closest("form");
+    expect(grantForm).not.toBeNull();
+    const grantFields = within(grantForm as HTMLFormElement);
+    await user.type(grantFields.getByLabelText("发放金额（元）"), "10");
+    await user.type(grantFields.getByLabelText("发放原因"), "新用户体验额度");
+    await user.type(grantFields.getByLabelText("当前管理员密码"), "correct-password");
+    await user.click(grantFields.getByRole("button", { name: "发放额度" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("额度已发放，可用余额 ¥10.000000");
+    const grantCall = calls.find((call) => call.path.endsWith("/wallet/grants"));
+    expect(grantCall?.path).toBe("/api/internal/billing/toc/accounts/toc-account-1/wallet/grants");
+    expect(JSON.parse(String(grantCall?.init?.body))).toMatchObject({
+      amountYuan: "10",
+      reason: "新用户体验额度",
+      currentPassword: "correct-password",
+    });
+    expect(grantFields.getByLabelText("当前管理员密码")).toHaveValue("");
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it("展示真实用量并要求管理员密码确认结算", async () => {
+    const user = userEvent.setup();
+    const calls: Array<{ path: string; init?: RequestInit }> = [];
+    let settled = false;
+    const adminApi = vi.fn(async (path: string, init?: RequestInit): Promise<Record<string, unknown>> => {
+      calls.push({ path, init });
+      if (path === "/api/internal/billing/toc/accounts") {
+        return { accounts: [{
+          accountId: "toc-review-account", email: "review@example.test", status: "active",
+          createdAt: "2026-12-01T00:00:00Z", availableMicros: settled ? "500" : "0",
+          availableYuan: settled ? "0.000500" : "0.000000", reservedMicros: settled ? "0" : "100",
+          reservedYuan: settled ? "0.000000" : "0.000100", reviewRequired: !settled,
+          reviewReason: "model_usage_exceeded_reserved_maximum", keyCount: 1, activeKeyCount: 1,
+        }] };
+      }
+      if (path.endsWith("/ledger")) return { entries: [] };
+      if (path.endsWith("/wallet/reviews")) return { reviews: settled ? [] : [{
+        reservationId: "reservation-review-ui", usageId: "usage-review-ui", model: "glm-5.2",
+        operation: "chat", reviewReason: "actual_charge_exceeds_reservation", usageStatus: "succeeded",
+        reservedYuan: "0.000100", actualYuan: "0.000600", additionalChargeYuan: "0.000500",
+        availableYuan: "0.000000", settlementSupported: true,
+        usage: { inputTokens: 100, outputTokens: 50 }, createdAt: "2026-12-01T00:00:00Z",
+      }] };
+      if (path.endsWith("/settle")) {
+        settled = true;
+        return { review: {
+          status: "settled", actualYuan: "0.000600", wallet: { availableYuan: "0.000500" },
+          reviewRequired: false,
+        } };
+      }
+      throw new Error(`未模拟接口 ${path}`);
+    });
+
+    render(<TocWalletAdmin adminApi={adminApi} />);
+    await user.click(await screen.findByRole("button", { name: "核对并结算" }));
+    const dialog = screen.getByRole("dialog", { name: "核对并结算真实用量" });
+    expect(dialog).toHaveTextContent("输入 100 Token / 输出 50 Token");
+    expect(dialog).toHaveTextContent("系统核算真实费用 ¥0.000600");
+    await user.type(within(dialog).getByLabelText("当前管理员密码"), "correct-password");
+    await user.click(within(dialog).getByRole("button", { name: "确认真实用量并结算" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("真实用量已结算 ¥0.000600；账户已解除冻结，可用余额 ¥0.000500");
+    const settleCall = calls.find((call) => call.path.endsWith("/settle"));
+    expect(settleCall?.path).toBe("/api/internal/billing/toc/accounts/toc-review-account/wallet/reviews/reservation-review-ui/settle");
+    expect(JSON.parse(String(settleCall?.init?.body))).toMatchObject({
+      reason: "已核对系统记录的真实用量，按请求价目快照结算",
+      currentPassword: "correct-password",
+    });
+    expect(within(dialog).queryByLabelText("当前管理员密码")).not.toBeInTheDocument();
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
   });

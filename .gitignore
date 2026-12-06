@@ -61,5 +61,7 @@ yarn-error.log*
 /backend/data/
 /user-portal/node_modules/
 /user-portal/dist/
+/toc-portal/node_modules/
+/toc-portal/dist/
 *.py[cod]
 /.idea/

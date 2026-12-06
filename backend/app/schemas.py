@@ -1,7 +1,9 @@
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt, field_validator, model_validator
+
+from .provider_capacity import MAX_CHANNEL_CAPACITY
 
 
 PROJECT_NAME_PATTERN = r"^[A-Za-z0-9._-]+$"
@@ -41,18 +43,99 @@ class AdminSensitiveAction(ApiModel):
     current_password: str = Field(min_length=1, max_length=128)
 
 
+class AdminTocAccountDisable(ApiModel):
+    current_password: SecretStr
+    totp_code: SecretStr
+
+    @field_validator("current_password")
+    @classmethod
+    def validate_current_password(cls, value: SecretStr) -> SecretStr:
+        if not 1 <= len(value.get_secret_value()) <= 128:
+            raise ValueError("当前管理员密码长度无效")
+        return value
+
+    @field_validator("totp_code")
+    @classmethod
+    def validate_totp_code(cls, value: SecretStr) -> SecretStr:
+        code = value.get_secret_value()
+        if len(code) != 6 or not code.isascii() or not code.isdecimal():
+            raise ValueError("请输入6位数字动态验证码")
+        return value
+
+
+class TocApiKeyCreate(ApiModel):
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Key 名称不能为空")
+        return normalized
+
+
+class TocWalletSensitiveOperation(ApiModel):
+    reason: str = Field(min_length=1, max_length=500)
+    current_password: SecretStr
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("额度原因不能为空")
+        return normalized
+
+    @field_validator("current_password")
+    @classmethod
+    def validate_current_password(cls, value: SecretStr) -> SecretStr:
+        if not 1 <= len(value.get_secret_value()) <= 128:
+            raise ValueError("当前管理员密码长度无效")
+        return value
+
+
+class TocWalletSourceOperation(TocWalletSensitiveOperation):
+    source_id: str = Field(min_length=1, max_length=160)
+
+    @field_validator("source_id")
+    @classmethod
+    def validate_source_id(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("幂等来源不能为空")
+        return normalized
+
+
+class TocWalletGrant(TocWalletSourceOperation):
+    amount_yuan: str = Field(min_length=1, max_length=40)
+
+
+class TocWalletAdjustment(TocWalletSourceOperation):
+    delta_yuan: str = Field(min_length=1, max_length=40)
+
+
 class AdminProviderChannelCreate(ApiModel):
     project_name: str = Field(min_length=1, max_length=64, pattern=PROJECT_NAME_PATTERN)
     name: str = Field(min_length=1, max_length=100)
-    provider: str = Field(pattern=r"^(openai|maxmodel|modeltop|volcengine_ark|byteplus_modelark|volcengine_speech|aliyun_bailian|minimax|vega)$")
+    provider: str = Field(pattern=r"^(openai|deepseek|modeltop|volcengine_ark|byteplus_modelark|volcengine_speech|aliyun_bailian|minimax|vega)$")
     config: dict[str, Any] = Field(default_factory=dict)
     secret: str = Field(min_length=8, max_length=4096)
+    max_qps: StrictInt | None = Field(default=None, ge=1, le=MAX_CHANNEL_CAPACITY)
+    max_concurrency: StrictInt | None = Field(default=None, ge=1, le=MAX_CHANNEL_CAPACITY)
     current_password: str = Field(min_length=1, max_length=128)
     totp_code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
 class AdminProviderChannelRename(ApiModel):
     name: str = Field(min_length=1, max_length=100)
+
+
+class AdminProviderChannelCapacityUpdate(ApiModel):
+    max_qps: StrictInt | None = Field(default=None, ge=1, le=MAX_CHANNEL_CAPACITY)
+    max_concurrency: StrictInt | None = Field(default=None, ge=1, le=MAX_CHANNEL_CAPACITY)
+    current_password: str = Field(min_length=1, max_length=128)
+    totp_code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
 class AdminProviderSecretRotate(ApiModel):
@@ -162,6 +245,16 @@ class BillingRateUpdate(ApiModel):
     current_password: str = Field(min_length=1, max_length=128)
 
 
+class PlatformMeterCutover(ApiModel):
+    effective_month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    current_password: str = Field(min_length=1, max_length=128)
+
+
+class PlatformMeterOperationControl(ApiModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    reason: str = Field(min_length=1, max_length=256)
+
+
 class ProjectBillingUpdate(ApiModel):
     effective_month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     enabled: bool
@@ -176,6 +269,11 @@ class BillingSensitiveAction(ApiModel):
 class BillingAdjustmentCreate(BillingSensitiveAction):
     amount_yuan: str = Field(min_length=1, max_length=40)
     reason: str = Field(min_length=1, max_length=500)
+
+
+class BillingUsageResolution(BillingSensitiveAction):
+    evidence: str = Field(min_length=1, max_length=500)
+    measurements: list[dict[str, Any]] = Field(min_length=1, max_length=20)
 
 
 class BillingPaymentCreate(BillingSensitiveAction):
@@ -235,6 +333,18 @@ class ProjectModelBinding(ApiModel):
 
 class ProjectModelsUpdate(ApiModel):
     bindings: list[ProjectModelBinding] = Field(default_factory=list, max_length=100)
+
+
+class ProjectModelChannel(ApiModel):
+    channel_id: str = Field(min_length=1, max_length=80)
+    weight: int = Field(ge=1, le=10000, strict=True)
+
+
+class ProjectModelChannelsUpdate(ApiModel):
+    version: int = Field(ge=0, strict=True)
+    enabled: bool = Field(strict=True)
+    routing_mode: Literal['manual', 'automatic'] | None = None
+    channels: list[ProjectModelChannel] = Field(min_length=1, max_length=100)
 
 
 class ProjectQuotaUpdate(ApiModel):

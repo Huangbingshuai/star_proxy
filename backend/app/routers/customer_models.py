@@ -1,0 +1,29 @@
+from fastapi import APIRouter, Request
+
+from ..errors import ApiError
+from ..toc_readiness import evaluate_toc_readiness
+
+
+router = APIRouter(prefix="/api/customer/models", tags=["ToC 模型广场"])
+
+
+def _shared_project_name(request: Request) -> str:
+    readiness = evaluate_toc_readiness(request.app.state.settings, request.app.state.database)
+    if not readiness.ready or readiness.project_name is None:
+        raise ApiError("ToC 工作台暂不可用", 503, "toc_workbench_unavailable")
+    return readiness.project_name
+
+
+@router.get("")
+def list_customer_models(request: Request) -> dict:
+    project_name = _shared_project_name(request)
+    return request.app.state.toc_model_catalog.list_models(project_name)
+
+
+@router.get("/{model_id}")
+def get_customer_model(model_id: str, request: Request) -> dict:
+    project_name = _shared_project_name(request)
+    model = request.app.state.toc_model_catalog.get_model(project_name, model_id)
+    if model is None:
+        raise ApiError("模型不存在或当前不可用", 404, "toc_model_not_found")
+    return {"model": model}

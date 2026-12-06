@@ -17,6 +17,9 @@ export const pages = [
   ['start', '开始接入', '快速开始', 'backend/CLIENT_API.md'],
   ['basics', '开始接入', '鉴权与通用约定', 'backend/docs/client-api/basics.md'],
   ['models', '开始接入', '模型目录与价格', 'backend/docs/client-api/models.md'],
+  ['toc-workspace', '开始接入', 'ToC 自助工作台', 'backend/docs/client-api/toc-workspace.md'],
+  ['maxmodel-catalog', '开始接入', 'MaxModel 与阿里模型目录', 'backend/MAXMODEL_MODEL_CATALOG.md'],
+  ['metering', '开始接入', '平台用量与计量规则', 'backend/docs/platform-meter-inventory.md'],
   ['text', '模型接口', '文本与视觉', 'backend/docs/client-api/text.md'],
   ['images', '模型接口', '图片生成', 'backend/docs/client-api/images.md'],
   ['videos', '模型接口', '异步视频', 'backend/docs/client-api/videos.md'],
@@ -49,8 +52,8 @@ export async function loadSources() {
   })));
   const refs = Object.fromEntries(sources.map(page => [page.id, page.source]));
   for (const model of supplierCatalog) {
-    sources.push({ id: supplierPageId(model), group: model.supplierLabel, provider: model.provider,
-      label: model.id, navLabel: model.id,
+    sources.push({ id: supplierPageId(model), group: model.supplierLabel, provider: model.provider, manufacturer: model.manufacturer,
+      label: model.id, navLabel: model.id + " · " + model.supplierLabel,
       file: 'backend/docs/client-api/model-reference.md', kind: 'model',
       source: modelGuide(model, refs).replace(/^## /gm, '# ').replace(/^### /gm, '## '),
     });
@@ -152,22 +155,23 @@ export async function build() {
     return `<article class="docs-page" id="${page.id}" data-kind="${page.kind}" data-label="${escapeHtml(page.label)}"${page.provider ? ` data-provider="${page.provider}"` : ''}>${enhanced}</article>`;
   }).join('\n');
   const navLink = page => `<a class="page-link" href="#${page.id}" data-page="${page.id}" title="${escapeHtml(page.label)}"><span>${escapeHtml(page.navLabel || page.label)}</span>${['asset', 'model'].includes(page.kind) ? `<small class="method method-${(page.method || 'POST').toLowerCase()}">${page.method || 'POST'}</small>` : ''}</a>`;
-  const intro = sources.filter(p => ['start', 'basics', 'models', 'errors'].includes(p.id)).map(navLink).join('\n');
+  const intro = sources.filter(p => ['start', 'basics', 'models', 'toc-workspace', 'maxmodel-catalog', 'errors'].includes(p.id)).map(navLink).join('\n');
   const assetNav = (provider, referenceId) => {
     const operations = sources.filter(p => p.kind === 'asset' && p.provider === provider);
     return `<details class="nav-folder asset-folder"><summary>素材接口<span>${operations.length}</span></summary><div>${navLink(sources.find(p => p.id === referenceId))}${operations.map(navLink).join('\n')}</div></details>`;
   };
   const modelNav = supplierGroups.map(group => {
-    const models = group.providers.flatMap(provider => sources.filter(p => p.kind === 'model' && p.provider === provider));
-    const materialCount = sources.filter(p => p.kind === 'asset' && group.providers.includes(p.provider)).length;
+    const models = sources.filter(p => p.kind === 'model' && p.manufacturer === group.id);
+    const materialProvider = group.id === 'bytedance' ? 'volcengine_ark' : group.id === 'tencent' ? 'vega' : '';
+    const materialCount = sources.filter(p => p.kind === 'asset' && p.provider === materialProvider).length;
     const count = models.length + ' 模型' + (materialCount ? ' / ' + materialCount + ' 素材' : '');
     const entries = models.map(navLink).join('\n');
-    const materialNav = group.id === 'volcengine' ? assetNav('volcengine_ark', 'assets') : group.id === 'vega' ? assetNav('vega', 'vega-materials') : '';
+    const materialNav = group.id === 'bytedance' ? assetNav('volcengine_ark', 'assets') : group.id === 'tencent' ? assetNav('vega', 'vega-materials') : '';
     const channels = materialNav ? `<p class="nav-label">模型接口</p>${entries}${materialNav}` : entries;
     return `<details class="nav-folder supplier-folder" data-supplier="${group.id}"><summary>${escapeHtml(group.label)}<span>${count}</span></summary><div>${channels}</div></details>`;
   }).join('\n');
   const referenceNav = `<details class="nav-folder"><summary>通用协议参考</summary><div>${sources.filter(p => ['text', 'images', 'videos', 'audio', 'embeddings'].includes(p.id)).map(navLink).join('\n')}</div></details>`;
-  const nav = intro + '<p class="nav-label">供应商 API</p>' + modelNav + '<p class="nav-label">其他参考</p>' + referenceNav;
+  const nav = intro + '<p class="nav-label">模型厂商 API</p>' + modelNav + '<p class="nav-label">其他参考</p>' + referenceNav;
   const sourceHash = createHash('sha256').update(sources.map(p => p.file + '\n' + p.source).join('\n') + css + js).update(logo).digest('hex');
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -187,7 +191,7 @@ export async function build() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const sources = await loadSources();
-  const modelMarkdown = '# 按供应商和模型接入\n\n[文档首页](../../CLIENT_API.md) · [模型目录与价格](models.md) · [素材接口](assets.md)\n\n' + supplierGroups.map(group => '## ' + group.label + '\n\n' + sources.filter(p => p.kind === 'model' && group.providers.includes(p.provider)).map(p => p.source.replace(/^## /gm, '#### ').replace(/^# /gm, '### ')).join('\n')).join('\n');
+  const modelMarkdown = '# 按供应商和模型接入\n\n[文档首页](../../CLIENT_API.md) · [模型目录与价格](models.md) · [素材接口](assets.md)\n\n' + supplierGroups.map(group => '## ' + group.label + '\n\n' + sources.filter(p => p.kind === 'model' && p.manufacturer === group.id).map(p => p.source.replace(/^## /gm, '#### ').replace(/^# /gm, '### ')).join('\n')).join('\n');
   const modelTarget = path.join(root, 'backend/docs/client-api/model-reference.md');
   const materialTarget = path.join(root, 'backend/docs/client-api/vega-materials.md');
   if (process.argv.includes('--check')) {

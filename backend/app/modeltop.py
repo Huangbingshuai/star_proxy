@@ -9,17 +9,23 @@ MODELTOP_FX = Decimal("6.706494")
 MODELTOP_FX_SOURCE_URL = "https://open.er-api.com/v6/latest/USD"
 MODELTOP_FX_TIMESTAMP = "2026-10-15T00:02:31Z"
 MODELTOP_IMAGE_IDS = ("gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst")
+# Retired ModelTop video aliases, including the four filter-off variants. Keep
+# these identifiers for safe cleanup of persisted channel groups; the models
+# remain available through other compatible providers where applicable.
+MODELTOP_RETIRED_VIDEO_ALIASES = (
+    "dreamina-seedance-2.5", "dreamina-seedance-2.5-filter-off",
+    "dreamina-seedance-2.0", "dreamina-seedance-2.0-filter-off",
+    "dreamina-seedance-2.0-fast", "dreamina-seedance-2.0-fast-filter-off",
+    "dreamina-seedance-2.0-mini", "dreamina-seedance-2.0-mini-filter-off",
+)
 
 
 def modeltop_alias(model: str) -> str:
     return model.replace("dreamina-seedance-2-5", "dreamina-seedance-2.5").replace("dreamina-seedance-2-0", "dreamina-seedance-2.0")
-MODELTOP_VIDEO_PRICES = {
-    "dreamina-seedance-2-5": {"480p": ("10.70", "6.40"), "720p": ("10.70", "6.40"), "1080p": ("11.70", "7.00")},
-    "dreamina-seedance-2-0": {"480p": ("7.00", "4.30"), "720p": ("7.00", "4.30"), "1080p": ("7.70", "4.70"), "4k": ("4.00", "2.40")},
-    "dreamina-seedance-2-0-fast": {"480p": ("5.60", "3.30"), "720p": ("5.60", "3.30")},
-    "dreamina-seedance-2-0-mini": {"480p": ("3.50", "2.10"), "720p": ("3.50", "2.10")},
-}
-MODELTOP_VIDEO_IDS = tuple(model + suffix for model in MODELTOP_VIDEO_PRICES for suffix in ("", "-filter-off"))
+# Video aliases remain in the global catalogue for other providers, but ModelTop
+# currently exposes only the image models listed above.
+MODELTOP_VIDEO_PRICES: dict[str, dict[str, tuple[str, str]]] = {}
+MODELTOP_VIDEO_IDS: tuple[str, ...] = ()
 # USD / million tokens. GPT Image 2 has no separately published cache-input
 # row in ModelTop's detail table: leave that price missing, not free/guessed.
 MODELTOP_IMAGE_PRICES = {
@@ -37,31 +43,12 @@ MODELTOP_RATES = {
     modeltop_alias(model): tuple((metric, "modeltop:" + dimension, 1_000_000, modeltop_cny(usd)) for metric, dimension, usd in prices)
     for model, prices in MODELTOP_IMAGE_PRICES.items()
 }
-for _model, _prices in MODELTOP_VIDEO_PRICES.items():
-    for _suffix in ("", "-filter-off"):
-        MODELTOP_RATES[modeltop_alias(_model + _suffix)] = tuple(
-            ("output_tokens", f"modeltop:{resolution}:{variant}", 1_000_000, modeltop_cny(prices[index]))
-            for resolution, prices in _prices.items()
-            for index, variant in enumerate(("no_video", "video"))
-        )
-
 MODELTOP_MODEL_CATALOG = tuple(
     (modeltop_alias(model), modeltop_alias(model), "modeltop", "image", "openai_image", model,
      {"generations": True, "maxN": 10, "billingMetric": "image_tokens", "billingUnit": 1_000_000,
       "imageTokenBilling": True, "qualityLevels": ["auto", "low", "medium", "high"] + (["xhigh", "max"] if "2.5" in model else []),
       "customSizes": "2.5" in model, "outputFormat": "2.5" in model})
     for model in MODELTOP_IMAGE_IDS
-) + tuple(
-    (modeltop_alias(model), modeltop_alias(model), "modeltop", "video", "async_video", model,
-     {"text": True, "image": True, "video": True, "audio": True, "generateAudio": True,
-      "durationMin": 4, "durationMax": 30 if "2-5" in model else 15, "smartDuration": True,
-      "resolutions": list(MODELTOP_VIDEO_PRICES[model.removesuffix("-filter-off")]),
-      "maxContent": 50 if "2-5" in model else 20, "maxN": 1, "cameraFixed": False,
-      "seed": True, "serviceTiers": ["default"], "maxImages": 30 if "2-5" in model else 9,
-      "maxVideos": 10 if "2-5" in model else 3, "maxAudios": 10 if "2-5" in model else 3,
-      "audioOnly": "2-5" in model, "returnLastFrame": True,
-      "cancelSupported": False, "billingMetric": "output_tokens", "billingUnit": 1_000_000})
-    for model in MODELTOP_VIDEO_IDS
 )
 
 MODELTOP_MODELS = {row[0]: row for row in MODELTOP_MODEL_CATALOG}

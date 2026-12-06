@@ -1,0 +1,114 @@
+# ToC 工作台客户 API
+
+ToC 用户使用独立账户会话访问工作台；模型调用仍使用业务 Bearer Key。工作台账户、模型广场、多 Key、钱包、用量筛选和错误约定如下。
+
+## 账户与会话
+
+ToC 用户可在 `/workspace/` 注册并登录工作台。工作台账户会话与 ToB 管理员签发的业务 API Key 是两套凭据：账户 Cookie 只用于工作台账户接口，不能代替业务 Key 调用模型或素材接口。下面的认证接口相对 `TOC_PUBLIC_BASE_URL` 所配置的同源站点地址请求，JSON 请求使用 `Content-Type: application/json`。
+
+| 方法 | 路径 | 请求字段 | 说明 |
+|---|---|---|---|
+| `POST` | `/api/customer/auth/register` | `email`、`password` | 创建待验证账户并发送 6 位邮箱验证码，返回 HTTP 202 与 `resendAfterSeconds`。密码长度为 14–128 个字符，不能与邮箱相同。 |
+| `POST` | `/api/customer/auth/verify-email-code` | `email`、`code` | 验证 6 位验证码；有效期 10 分钟且只能使用一次。成功后立即激活账户、设置会话 Cookie 并返回 `account`、`csrfToken` 和 `absoluteExpiresAt`。 |
+| `POST` | `/api/customer/auth/verify-email` | `token` | 兼容已发出的旧验证链接；成功后同样立即登录。 |
+| `POST` | `/api/customer/auth/resend-verification` | `email` | 申请重发验证码，返回 HTTP 202 与 `resendAfterSeconds`。页面需提供 60 秒冷却提示；每个账户最多每小时发送 5 封。 |
+| `POST` | `/api/customer/auth/login` | `email`、`password` | 登录成功后设置账户会话 Cookie，并返回 `account`、`csrfToken` 和 `absoluteExpiresAt`。 |
+| `GET` | `/api/customer/auth/session` | 无 | 使用会话 Cookie 查询当前账户，并取得当前 CSRF 令牌。 |
+| `POST` | `/api/customer/auth/logout` | 无 | 需要有效会话和 CSRF 校验；撤销当前会话并清除 Cookie。 |
+| `POST` | `/api/customer/auth/password-reset/request` | `email` | 请求密码重置邮件，返回 HTTP 202。 |
+| `POST` | `/api/customer/auth/password-reset/complete` | `token`、`newPassword` | 使用一次性重置令牌修改密码；完成后撤销该账户的全部会话。 |
+
+### 模型广场目录
+
+工作台模型广场使用客户账户会话读取平台启用的完整模型目录，不需要先创建业务 Key。不同账户读取相同的模型列表；项目是否配置渠道、是否发布价格都不影响模型展示。客户不能通过查询参数选择项目、渠道或供应商。
+
+| 方法 | 路径 | 请求字段 | 说明 |
+|---|---|---|---|
+| `GET` | `/api/customer/models` | 无 | 返回共享目录，字段为 `month`、`currency`、`taxInclusive` 和 `data`。 |
+| `GET` | `/api/customer/models/{modelId}` | 无 | 返回 `{"model":{...}}`；模型不在平台启用目录中时返回 HTTP 404 `toc_model_not_found`。 |
+
+模型项包含：
+
+- `id`：客户在模型请求中使用的公开模型 ID；`displayName`、`manufacturer` 和 `modality` 用于展示和筛选。
+- `capabilities`：平台模型目录公开的能力信息；模型被列入目录不代表当前项目已配置可调用渠道。实际调用仍会检查项目渠道和请求能力。
+- `prices`：当前模型已发布且可安全计量的销售价规则；没有可公开价格时返回空数组。每项包含 `metric`、`dimension`、`unitSize`、`unit`、`listPriceYuan` 和 `effectivePriceYuan`。价格是人民币税前十进制字符串，按 `unitSize` 个 `unit` 计价；例如 `input_tokens` 且 `unitSize=1000000` 表示每百万输入 Token。`dimension` 用于区分模型的计价维度，例如视频分辨率。显式配置的 `0.000000` 与缺少价目不同。
+- `requestLimits`：存在完整、安全的计价与预占规则时返回后端实际强制的单次上限和最高预占额；未配置安全价目时不返回此字段。文本请求体最多 64 KiB、最多 32 条消息或输入项、输出最多 8192 Token；图片请求最多 64 KiB，生成图与参考图合计最多 4 张，输出不超过标准 2K（2,610,000 像素）；视频请求体最多 64 KiB、时长不超过 10 秒且不超过模型自身上限、分辨率不超过 720p。视频 `supportedResolutions` 列出同时受模型支持且已配置售价的具体档位；请求只能使用其中一项。每次请求最高预占金额为人民币 10 元。模型自身能力更低时，以目录显示的限制为准。
+- `month`：价目适用的当前自然月。目录不返回渠道、供应商凭证、上游模型 ID、Base URL、权重或内部路由信息。
+
+目录查询需要有效的 `toc_session` Cookie，并设置 `Cache-Control: no-store`。已登录账户失效时返回 HTTP 401；共享项目、邮件等 ToC 前置配置不就绪时返回 HTTP 503 `toc_workbench_unavailable`。目录可用不代表所有请求参数都可接受；服务端会对 ToC 模型请求强制执行计量和最高预占额所需的输入上限。
+
+### 模型调用、预占与结算
+
+模型调用始终使用 `Authorization: Bearer <vap_live_* 业务 Key>`。文本可使用 `/v1/chat/completions` 或 `/v1/responses`；图片生成使用 `/v1/images/generations`；模型目录中的视频模型使用 `/api/v3/contents/generations/tasks`，随后以返回的任务 ID 查询 `/api/v3/contents/generations/tasks/{taskId}`。若项目没有为请求模型配置可用渠道，调用固定返回 HTTP 403 `model_not_allowed`；目录展示不会绕过该检查。图片和视频创建请求必须带 `Idempotency-Key`；同一业务 Key、同一接口和同一幂等键只能对应同一请求体，换请求体返回 HTTP 409 `idempotency_key_conflict`。ToC 视频请求不支持 `frames`、草稿任务、视频或音频参考输入；可以提供最多 4 张模型支持的图片参考。图片请求的尺寸必须能映射到已定价的标准 2K 档。
+
+每次请求在转发前按当前有效价目快照计算有限最高费用，并从账户共享可用余额原子预占；不同 Key 共用同一可用余额。最高预占超过 10 元、缺少价目或计量字段不完整时，服务端在调用上游前拒绝请求。余额不足返回 HTTP 402 `toc_wallet_balance_insufficient`；请求参数超过目录限制返回 HTTP 413 或 422；账户因真实费用异常超出预占额而被冻结时，返回 HTTP 423 `toc_wallet_frozen`。
+
+同步与流式文本、图片和视频任务都按 `inference_usage` 中供应商成功返回的真实用量结算，价格使用受理时的快照。明确未受理或确认失败且无成功用量时释放预占；连接中断、结果未知、用量缺失或计量维度不完整时保持预占并标记 `pending_review`，不会按零扣款。视频轮询和后台恢复会继续检查已关联任务；系统不会因重启自动释放结果未知的预占。客户钱包可查询待处理预占和 `reviewRequired` 状态；真实费用超过该请求预占时账户模型调用会暂停，等待管理员核对。
+
+超额待核对记录仅允许获授权的普通管理员在管理控制台中处理。管理员核对时，系统重新按该请求保存的成功用量和受理时价目快照计算费用，不允许手工输入结算金额；结算会消费原预占，并从账户可用余额扣除超过预占的部分。可用余额不足时结算返回 HTTP 409 `toc_wallet_balance_insufficient` 并保留预占和冻结，管理员须先发放免费额度再重试。结算操作要求当前管理员密码、记录核对说明，写入不可变账本及审计；账户所有待核对记录都结清后才解除模型调用冻结。结果未知或系统计量不足的记录不能由该操作按零释放。ToC 共享项目必须保持 B2B 月结关闭，避免与账户钱包重复计费。
+
+### 多 Key 管理
+
+已验证且有效的账户可以创建多个独立业务 Key。每个 Key 都由服务端绑定到当前账户和 `TOC_SHARED_PROJECT_NAME` 配置的共享项目；请求体只接收 `name`，客户不能选择或覆盖 `projectName`。共享项目的可用模型和项目级额度由平台配置。
+
+| 方法 | 路径 | 请求字段 | 说明 |
+|---|---|---|---|
+| `GET` | `/api/customer/keys` | 无 | 返回当前账户的 Key 列表：`id`、`name`、`keyPrefix`、`status`、`createdAt`、`lastUsedAt`。不返回完整 Key 或校验哈希。 |
+| `POST` | `/api/customer/keys` | `name` | 需要会话与 CSRF 校验。创建成功返回 HTTP 201，以及 `apiKey` 摘要和仅在本次响应出现的 `secret` 完整 Key。 |
+| `PUT` | `/api/customer/keys/{keyId}/disable` | 无 | 需要会话与 CSRF 校验；只允许停用当前账户自己的 Key。成功返回 `{"disabled":true}`。 |
+
+`status` 为 `active`、`disabled` 或 `deleted`；`deleted` 表示管理员已删除但系统为保留历史而留下的 Key 记录。下列 curl 命令中的 Cookie、Origin 和 CSRF 环境变量应从当前同源登录会话取得；浏览器工作台会自动携带 Cookie。
+
+创建示例：
+
+```bash
+curl "$BASE_URL/api/customer/keys" \
+  -H "Cookie: $TOC_COOKIE" \
+  -H "Origin: $TOC_ORIGIN" \
+  -H "X-CSRF-Token: $TOC_CSRF" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"生产服务"}'
+```
+
+`secret` 是完整的 `vap_live_*` 业务 Key，只在创建响应中返回一次；列表和后续接口不会再次显示。请在创建后立即保存到安全的 Secret 存储中。后续模型或素材请求继续使用与 ToB 相同的 Bearer 鉴权头：`Authorization: Bearer <完整业务 Key>`；工作台会话 Cookie 不能代替它。
+
+停用示例：
+
+```bash
+curl -X PUT "$BASE_URL/api/customer/keys/$KEY_ID/disable" \
+  -H "Cookie: $TOC_COOKIE" \
+  -H "Origin: $TOC_ORIGIN" \
+  -H "X-CSRF-Token: $TOC_CSRF"
+```
+
+Key 停用后业务鉴权会立即拒绝该 Key。Key 记录及已产生的任务、用量和账务关联会保留；重复停用返回成功。跨账户 Key 与不存在的 Key 均返回 HTTP 404 `toc_api_key_not_found`，不泄漏目标记录状态。Key 创建期间若共享项目、账户或工作台启用条件不可用，返回 HTTP 503 `toc_workbench_unavailable`。
+
+Key 名称为空或超过 100 个字符时返回 HTTP 422 参数校验错误，不会创建 Key。
+
+### 账户钱包与用量历史
+
+账户免费额度由平台普通管理员手动发放，客户不能在线充值。账户下所有 Key 共享可用余额；余额、预占和账本均从当前工作台会话确定账户，不接受客户提交账户 ID。
+
+| 方法 | 路径 | 查询字段 | 说明 |
+|---|---|---|---|
+| `GET` | `/api/customer/wallet` | `limit`（1–200，默认 100） | 返回 `wallet` 当前可用余额与预占、最近的只读 `ledger`，以及状态为 `reserved` 或 `pending_review` 的 `reservations`。 |
+| `GET` | `/api/customer/usage` | `startDate`、`endDate`（`YYYY-MM-DD`，含首尾日期）、`keyId`、`model`、`limit`（1–200，默认 100） | 按 UTC 记录时间、所属 Key 和模型筛选真实用量，返回最新记录。 |
+
+金额和微元均以十进制字符串返回。用量项包含 Key 名称、模型、结果状态、`usageStatus`、非空的真实计量字段、`usageUnit`，以及预占状态、预占金额和最终 `billedYuan`。`usageStatus` 可为 `known`、`partial` 或 `unknown`；未知计量值及尚未结算的 `billedYuan` 为 `null`，不会按零估算。只有存在已结算钱包预占时才返回最终扣款金额。
+
+停用 Key 的历史仍可查询。`keyId` 不属于当前账户时只返回空列表，不泄露 Key 是否存在；缺少会话返回 HTTP 401 `customer_session_required`。非法日期或开始日期晚于结束日期返回 HTTP 422。钱包和用量查询均为只读，不需要 CSRF 写令牌。
+
+注册、重发验证码和密码重置请求会对已存在、未知或不适用的邮箱返回通用消息，不能据此判断账户是否存在。验证码错误最多尝试 5 次，60 秒内不可重复发送，每账户每小时最多发送 5 封；重发会使此前的验证码失效。登录时，密码错误、邮箱未验证或账户已停用均返回相同的 HTTP 401 `invalid_customer_credentials`。登录失败次数过多时返回 HTTP 429 `toc_login_rate_limited`，响应包含整数秒 `Retry-After`。验证码及重置令牌过期、已使用或无效时分别返回 HTTP 400 `invalid_email_code`、`invalid_email_token` 和 `invalid_password_reset_token`。
+
+登录创建 `toc_session`（HttpOnly）和 `toc_csrf` Cookie，路径均为 `/`，SameSite 为 `Lax`；是否设置 Secure 属性由 `TOC_COOKIE_SECURE` 控制，生产环境必须启用。会话同时受空闲时限和绝对时限约束，默认分别为 30 分钟和 12 小时，活动请求会刷新空闲时限但不能超过绝对时限。浏览器应从登录或 `GET /api/customer/auth/session` 响应取得 `csrfToken`，后续写请求把它放入 `X-CSRF-Token` 请求头。
+
+除注册、邮箱验证/重发、登录和两条密码重置接口外，`/api/customer/*` 需要有效的 `toc_session` Cookie。所有写请求还必须带有与配置的 `TOC_PUBLIC_BASE_URL` 同源的 `Origin`，并同时提交与 `toc_csrf` Cookie 匹配的 `X-CSRF-Token`。不匹配或缺少来源/令牌时返回 HTTP 403 `customer_csrf_failed`。工作台接口响应设置 `Cache-Control: no-store`。
+
+业务错误采用 `{"error":{"code":"...","message":"..."}}` 结构；客户认证接口的参数校验错误采用 `{"detail":[{"loc":[...],"msg":"...","type":"..."}]}`，不会回显密码、令牌或其他提交字段。常见状态码包括：HTTP 401 `customer_session_required`（会话缺失、过期或已撤销）、HTTP 401 `invalid_customer_credentials`、HTTP 403 `customer_csrf_failed`、HTTP 422 `invalid_email` / `invalid_customer_password`，以及 HTTP 503 `toc_workbench_unavailable`（注册、验证、登录或密码重置接口所需的共享项目、事务邮件或启用条件未就绪）。
+
+### 凭据边界
+
+- 工作台账户使用 `toc_session` 与 `toc_csrf` Cookie，仅认证 `/api/customer/*` 工作台接口。
+- 模型、素材和业务 API 仍要求 `Authorization: Bearer vap_live_*`；ToC 账户 Cookie 不会自动变成业务 Key，管理员 Cookie 也不能调用 `/v1/*`。
+- 管理控制台使用独立 Session、管理 CSRF 令牌和角色授权；ToC 账户 Cookie 与业务 Bearer Key 都不能访问管理功能。
+- 超级管理员账户管理属于内部运营功能，不属于客户工作台 API。

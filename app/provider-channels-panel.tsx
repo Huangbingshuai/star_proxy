@@ -15,10 +15,14 @@ import {
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { AdminApiError, type AdminApi } from "./admin-api";
+import DialogBackdrop from "./dialog-backdrop";
+import { manufacturerLabels } from "./model-manufacturer";
+import { getProviderIconPath } from "./model-icon-library";
 
 type Provider =
   | "vega"
   | "openai"
+  | "deepseek"
   | "maxmodel"
   | "modeltop"
   | "volcengine_ark"
@@ -27,6 +31,7 @@ type Provider =
   | "aliyun_bailian"
   | "minimax";
 type ProjectOption = { name: string; displayName: string };
+type ChannelModel = { id: string; displayName: string; manufacturer?: string | null; provider: string; providers?: string[] };
 type Channel = {
   id: string;
   projectName: string;
@@ -34,6 +39,10 @@ type Channel = {
   provider: Provider;
   config: Record<string, string>;
   status: "active" | "disabled";
+  maxQps?: number | null;
+  maxConcurrency?: number | null;
+  legacyRetired?: boolean;
+  legacyRetiredAt?: string | null;
   secretHint?: string | null;
   lastTestStatus?: "success" | "failed" | "manual" | null;
   lastTestLatencyMs?: number | null;
@@ -41,12 +50,13 @@ type Channel = {
 };
 
 const providerLabels: Record<Provider, string> = {
-  vega: "Vega（腾讯云点播）",
+  vega: "腾讯云 TokenHub",
   openai: "OpenAI",
+  deepseek: "DeepSeek",
   maxmodel: "MaxModel",
   modeltop: "ModelTop",
   volcengine_ark: "火山方舟",
-  byteplus_modelark: "BytePlus ModelArk（海外）",
+  byteplus_modelark: "BytePlus ModelArk",
   volcengine_speech: "豆包语音",
   aliyun_bailian: "阿里百炼",
   minimax: "MiniMax",
@@ -67,10 +77,29 @@ const emptyForm = {
   openaiProject: "",
   currentPassword: "",
   totpCode: "",
+  maxQps: "",
+  maxConcurrency: "",
 };
 
+type CapacityForm = { maxQps: string; maxConcurrency: string; currentPassword: string; totpCode: string };
+
+function parseCapacityLimit(value: string): number | null | undefined {
+  const normalized = value.trim();
+  if (!normalized) return null;
+  if (!/^\d+$/.test(normalized)) return undefined;
+  const parsed = Number(normalized);
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= Number.MAX_SAFE_INTEGER ? parsed : undefined;
+}
+
+function ManufacturerIcon({ manufacturer }: { manufacturer: string }) {
+  const icon = getProviderIconPath(manufacturer);
+  if (!icon) return null;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={icon} width={16} height={16} alt="" aria-hidden="true" />;
+}
+
 function channelConfig(form: typeof emptyForm) {
-  if (form.provider === "vega") return { site: form.site, subAppId: form.subAppId };
+  if (form.provider === "vega") return {};
   if (form.provider === "volcengine_ark") return {};
   if (form.provider === "aliyun_bailian")
     return { workspaceId: form.workspaceId, region: form.region };
@@ -118,7 +147,7 @@ function ChannelErrorNotice({ error }: { error: ChannelFormError | null }) {
       <div>
         <strong>提交未完成</strong>
         <p>{error.message}</p>
-        {error.code && <small>错误码：{error.code}{error.status ? ` · HTTP ${error.status}` : ""}</small>}
+        {error.code && <small>错误码：{error.code}{error.status ? `  /  HTTP ${error.status}` : ""}</small>}
         {error.requestId && <small>请求编号：{error.requestId}</small>}
       </div>
     </div>
@@ -132,6 +161,9 @@ export default function ProviderChannelsPanel({
 }) {
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
+  const [catalog, setCatalog] = useState<ChannelModel[]>([]);
+  const [projectFilter, setProjectFilter] = useState("");
+  const [catalogChannel, setCatalogChannel] = useState<Channel | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -142,6 +174,8 @@ export default function ProviderChannelsPanel({
   const [form, setForm] = useState(emptyForm);
   const [renameTarget, setRenameTarget] = useState<Channel | null>(null);
   const [renameName, setRenameName] = useState("");
+  const [capacityTarget, setCapacityTarget] = useState<Channel | null>(null);
+  const [capacityForm, setCapacityForm] = useState<CapacityForm>({ maxQps: "", maxConcurrency: "", currentPassword: "", totpCode: "" });
   const [rotateTarget, setRotateTarget] = useState<Channel | null>(null);
   const [rotateForm, setRotateForm] = useState({
     secret: "",
@@ -163,17 +197,15 @@ export default function ProviderChannelsPanel({
     setLoading(true);
     setError("");
     try {
-      const [projectData, channelData] = await Promise.all([
+      const [projectData, channelData, catalogData] = await Promise.all([
         adminApi("/api/internal/provider/projects"),
         adminApi("/api/internal/provider/channels"),
+        adminApi("/api/internal/model/catalog"),
       ]);
       const nextProjects = (projectData.projects ?? []) as ProjectOption[];
       setProjects(nextProjects);
       setChannels((channelData.channels ?? []) as Channel[]);
-      setForm((current) => ({
-        ...current,
-        projectName: current.projectName || nextProjects[0]?.name || "",
-      }));
+      setCatalog((catalogData.models ?? []) as ChannelModel[]);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "供应商渠道加载失败");
     } finally {
@@ -193,18 +225,14 @@ export default function ProviderChannelsPanel({
     const validation = !form.projectName ? "请选择客户项目。"
       : !form.name.trim() ? "请填写渠道名称，不能只包含空格。"
       : form.name.length > 100 ? "渠道名称不能超过100个字符。"
-      : !(form.provider === "vega" && form.apiToken.trim()) && (form.secret.trim().length < 8 || form.secret.trim().length > 4096) ? "供应商 API Key 必须为8～4096个字符，请确认已完整复制。"
+      : form.secret.trim().length < 8 || form.secret.trim().length > 4096 ? "供应商 API Key 必须为8～4096个字符，请确认已完整复制。"
       : !form.currentPassword || form.currentPassword.length > 128 ? "请输入当前超级管理员密码，最多128个字符。"
       : !/^\d{6}$/.test(form.totpCode) ? "请输入6位 TOTP 动态验证码。"
-      : form.provider === "aliyun_bailian" && !form.workspaceId.trim() ? "请填写 Workspace ID。" : "";
+      : form.provider === "aliyun_bailian" && !form.workspaceId.trim() ? "请填写 Workspace ID。"
+      : parseCapacityLimit(form.maxQps) === undefined ? "最大 QPS 必须为空或 1 到 9007199254740991 之间的整数。"
+      : parseCapacityLimit(form.maxConcurrency) === undefined ? "最大并发数必须为空或 1 到 9007199254740991 之间的整数。" : "";
     if (validation) {
       setModalError({ message: validation });
-      return;
-    }
-    if (form.provider === "vega" && (!/^[1-9][0-9]{0,18}$/.test(form.subAppId)
-      || ((form.secretId.trim() || form.secret.trim()) && (form.secretId.trim().length < 8 || form.secret.trim().length < 8))
-      || (!form.secretId.trim() && !form.apiToken.trim()))) {
-      setModalError({ message: "请填写有效的 SubAppId 和 SecretId。" });
       return;
     }
     createPending.current = true;
@@ -222,10 +250,9 @@ export default function ProviderChannelsPanel({
           name: form.name,
           provider: form.provider,
           config: channelConfig(form),
-          secret: form.provider === "vega" ? JSON.stringify({
-            ...(form.secretId.trim() ? { secretId: form.secretId.trim(), secretKey: form.secret.trim() } : {}),
-            ...(form.apiToken.trim() ? { apiToken: form.apiToken.trim() } : {}),
-          }) : form.secret,
+          secret: form.provider === "vega" ? JSON.stringify({ apiKey: form.secret.trim() }) : form.secret,
+          maxQps: parseCapacityLimit(form.maxQps),
+          maxConcurrency: parseCapacityLimit(form.maxConcurrency),
           currentPassword: form.currentPassword,
           totpCode: form.totpCode,
         }),
@@ -269,6 +296,41 @@ export default function ProviderChannelsPanel({
     }
   }
 
+  async function updateCapacity(event: FormEvent) {
+    event.preventDefault();
+    if (!capacityTarget) return;
+    const maxQps = parseCapacityLimit(capacityForm.maxQps);
+    const maxConcurrency = parseCapacityLimit(capacityForm.maxConcurrency);
+    const validation = maxQps === undefined ? "最大 QPS 必须为空或 1 到 9007199254740991 之间的整数。"
+      : maxConcurrency === undefined ? "最大并发数必须为空或 1 到 9007199254740991 之间的整数。"
+      : !capacityForm.currentPassword || capacityForm.currentPassword.length > 128 ? "请输入当前超级管理员密码，最多128个字符。"
+      : !/^\d{6}$/.test(capacityForm.totpCode) ? "请输入6位 TOTP 动态验证码。" : "";
+    if (validation) {
+      setModalError({ message: validation });
+      return;
+    }
+    setBusy(`capacity-${capacityTarget.id}`);
+    setModalError(null);
+    setError("");
+    try {
+      await adminApi(`/api/internal/provider/channels/${encodeURIComponent(capacityTarget.id)}/capacity`, {
+        method: "PUT",
+        body: JSON.stringify({ maxQps, maxConcurrency, currentPassword: capacityForm.currentPassword, totpCode: capacityForm.totpCode }),
+      });
+      setCapacityTarget(null);
+      setCapacityForm({ maxQps: "", maxConcurrency: "", currentPassword: "", totpCode: "" });
+      setNotice("渠道容量上限已更新。");
+      await load();
+    } catch (caught) {
+      setModalError(channelFormError(caught, Object.values(capacityForm)));
+      if (caught instanceof AdminApiError && ["csrf_token_refreshed", "invalid_admin_totp", "admin_totp_replayed"].includes(caught.code)) {
+        setCapacityForm((current) => ({ ...current, totpCode: "" }));
+      }
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function renameChannel(event: FormEvent) {
     event.preventDefault();
     if (!renameTarget) return;
@@ -305,11 +367,7 @@ export default function ProviderChannelsPanel({
         {
           method: "POST",
           body: JSON.stringify({ secret: rotateTarget.provider === "vega"
-            ? JSON.stringify({
-              ...(rotateForm.secretId.trim() ? { secretId: rotateForm.secretId.trim() } : {}),
-              ...(rotateForm.secret.trim() ? { secretKey: rotateForm.secret.trim() } : {}),
-              ...(rotateForm.apiToken.trim() ? { apiToken: rotateForm.apiToken.trim() } : {}),
-            }) : rotateForm.secret,
+            ? JSON.stringify({ apiKey: rotateForm.secret.trim() }) : rotateForm.secret,
             currentPassword: rotateForm.currentPassword, totpCode: rotateForm.totpCode }),
         },
       );
@@ -362,14 +420,14 @@ export default function ProviderChannelsPanel({
         <div>
           <h3>供应商渠道</h3>
           <p>
-            凭证按客户项目加密保存；业务管理员只能绑定渠道，不能读取或修改凭证。
+            渠道按客户项目保存凭证；接入类型与模型厂商独立，业务管理员负责模型渠道组。
           </p>
         </div>
         <div className="panelHeadActions">
-          <button className="secondary" onClick={() => { setModalError(null); setNotice(""); setShowCreate(true); }} disabled={Boolean(busy)}>
+          {projectFilter && <button className="secondary" onClick={() => { setForm({ ...emptyForm, projectName: projectFilter }); setModalError(null); setNotice(""); setShowCreate(true); }} disabled={Boolean(busy)}>
             <Plus size={15} />
             创建渠道
-          </button>
+          </button>}
           <button
             className="iconButton"
             onClick={() => void load()}
@@ -386,8 +444,13 @@ export default function ProviderChannelsPanel({
         </div>
       )}
       {notice && <div className="note" role="status"><CheckCircle2 size={15} aria-hidden="true" /> {notice}</div>}
-      <div className="providerChannelGrid">
-        {channels.map((channel) => (
+      {!projectFilter ? <div className="providerProjectOverview">
+        <h4>选择客户项目</h4><p>选择项目后查看和管理该项目的渠道。</p>
+        <div className="providerProjectCards">{projects.map((project) => <button type="button" className="providerProjectCard" key={project.name} onClick={() => setProjectFilter(project.name)}><strong>{project.displayName}</strong><small>{project.name}</small><span>{channels.filter((channel) => channel.projectName === project.name).length} 个渠道</span></button>)}</div>
+        {!loading && !projects.length && <div className="emptyRow">暂无客户项目，请先创建项目。</div>}
+      </div> : <div className="providerProjectCurrent"><button type="button" className="secondary" onClick={() => setProjectFilter("")}>← 全部项目</button><strong>{projects.find((project) => project.name === projectFilter)?.displayName || projectFilter}</strong><span>{projectFilter}</span></div>}
+      {projectFilter && <div className="providerChannelGrid">
+        {channels.filter((channel) => channel.projectName === projectFilter).map((channel) => (
           <article className="providerChannelCard" key={channel.id}>
             <header>
               <span>
@@ -412,11 +475,11 @@ export default function ProviderChannelsPanel({
                   </button>
                 </div>
                 <small>
-                  {providerLabels[channel.provider]} · {channel.projectName}
+                  {providerLabels[channel.provider]}  /  {channel.projectName}
                 </small>
               </div>
-              <i className={channel.status}>
-                {channel.status === "active" ? "启用" : "禁用"}
+              <i className={channel.legacyRetired ? "disabled" : channel.status}>
+                {channel.legacyRetired ? "仅历史" : channel.status === "active" ? "启用" : "禁用"}
               </i>
             </header>
             <dl>
@@ -425,6 +488,13 @@ export default function ProviderChannelsPanel({
                 <dd>
                   <code>{channel.secretHint || "未配置"}</code>
                 </dd>
+              </div>
+              <div>
+                <dt>共享容量</dt>
+                <dd>{[
+                  channel.maxQps == null ? "QPS 不限制" : `${channel.maxQps} QPS`,
+                  channel.maxConcurrency == null ? "并发不限制" : `并发 ${channel.maxConcurrency}`,
+                ].join("  /  ")}</dd>
               </div>
               <div>
                 <dt>连通测试</dt>
@@ -447,14 +517,29 @@ export default function ProviderChannelsPanel({
                 </dd>
               </div>
             </dl>
+            <div className="providerSupportedModels"><span>接入类型可支持 {catalog.filter((model) => (model.providers ?? [model.provider]).includes(channel.provider)).length} 个目录模型</span><button type="button" className="secondary" aria-label={`查看${channel.name}支持的模型`} onClick={() => setCatalogChannel(channel)}>查看模型</button></div>
             {channel.lastTestError && (
               <p className="providerTestError">{channel.lastTestError}</p>
             )}
-            <footer>
+            <footer className="providerChannelActions">
+              <button
+                className="secondary"
+                onClick={() => {
+                  setModalError(null);
+                  setCapacityTarget(channel);
+                  setCapacityForm({
+                    maxQps: channel.maxQps == null ? "" : String(channel.maxQps),
+                    maxConcurrency: channel.maxConcurrency == null ? "" : String(channel.maxConcurrency),
+                    currentPassword: "",
+                    totpCode: "",
+                  });
+                }}
+                disabled={Boolean(busy)}
+              >容量设置</button>
               <button
                 className="secondary"
                 onClick={() => void testChannel(channel)}
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || Boolean(channel.legacyRetired)}
               >
                 {busy === `test-${channel.id}` ? (
                   <LoaderCircle size={13} className="spin" />
@@ -466,7 +551,7 @@ export default function ProviderChannelsPanel({
               <button
                 className="secondary"
                 onClick={() => { setModalError(null); setRotateTarget(channel); }}
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || Boolean(channel.legacyRetired)}
               >
                 <RotateCcw size={13} />
                 轮换
@@ -474,7 +559,7 @@ export default function ProviderChannelsPanel({
               <button
                 className="secondary"
                 onClick={() => { setModalError(null); setConfirmTarget({ channel, kind: "status" }); }}
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || Boolean(channel.legacyRetired)}
               >
                 {channel.status === "active" ? "禁用" : "启用"}
               </button>
@@ -489,15 +574,28 @@ export default function ProviderChannelsPanel({
             </footer>
           </article>
         ))}
-        {!loading && channels.length === 0 && (
+        {!loading && channels.filter((channel) => channel.projectName === projectFilter).length === 0 && (
           <div className="emptyRow">
             尚未创建供应商渠道。新功能默认关闭时，这里保持为空且不影响旧接口。
           </div>
         )}
-      </div>
+      </div>}
+
+      {catalogChannel && <DialogBackdrop><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-supported-title"><header><h2 id="channel-supported-title">{catalogChannel.name}  /  支持的模型</h2><button type="button" aria-label="关闭" onClick={() => setCatalogChannel(null)}>×</button></header><div className="channelGroupBody"><p className="muted">目录按模型厂商展示；具体账号能否访问仍取决于上游授权。</p>{catalog.filter((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)).map((model) => { const manufacturer = model.manufacturer || "unknown"; return <div className="channelSupportedRow" key={model.id}><ManufacturerIcon manufacturer={manufacturer} /><b>{model.id}</b><span>{manufacturerLabels[manufacturer] || manufacturerLabels.unknown}</span></div>; })}{!catalog.some((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)) && <p className="emptyRow">暂无已验证支持的目录模型。</p>}</div></section></DialogBackdrop>}
+
+      {capacityTarget && <DialogBackdrop><section className="modal providerModal" role="dialog" aria-modal="true" aria-labelledby="channel-capacity-title"><header><h2 id="channel-capacity-title">设置渠道容量</h2><button type="button" aria-label="关闭" disabled={busy === `capacity-${capacityTarget.id}`} onClick={() => { setCapacityTarget(null); setCapacityForm({ maxQps: "", maxConcurrency: "", currentPassword: "", totpCode: "" }); setModalError(null); }}>×</button></header><form className="stackForm" onSubmit={updateCapacity} noValidate aria-busy={busy === `capacity-${capacityTarget.id}`}>
+        <p className="muted">{capacityTarget.name} 的限额按此渠道跨模型和项目 Key 共享；留空表示该项不限制。</p>
+        <label>最大 QPS<input type="number" min="1" max="9007199254740991" step="1" inputMode="numeric" placeholder="不限制" value={capacityForm.maxQps} onChange={(event) => setCapacityForm({ ...capacityForm, maxQps: event.target.value })} /></label>
+        <label>最大并发数<input type="number" min="1" max="9007199254740991" step="1" inputMode="numeric" placeholder="不限制" value={capacityForm.maxConcurrency} onChange={(event) => setCapacityForm({ ...capacityForm, maxConcurrency: event.target.value })} /></label>
+        <label>超级管理员当前密码<input type="password" autoComplete="current-password" maxLength={128} value={capacityForm.currentPassword} onChange={(event) => setCapacityForm({ ...capacityForm, currentPassword: event.target.value })} /></label>
+        <label>TOTP 动态验证码<input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={capacityForm.totpCode} onChange={(event) => setCapacityForm({ ...capacityForm, totpCode: event.target.value.replace(/\D/g, "").slice(0, 6) })} /></label>
+        <div className="note">上限降低后，正在进行的上游请求会继续完成，新请求等到容量释放后再进入。</div>
+        <ChannelErrorNotice error={modalError} />
+        <div className="modalActions"><button type="button" className="secondary" disabled={busy === `capacity-${capacityTarget.id}`} onClick={() => { setCapacityTarget(null); setCapacityForm({ maxQps: "", maxConcurrency: "", currentPassword: "", totpCode: "" }); setModalError(null); }}>取消</button><button type="submit" className="primary" disabled={busy === `capacity-${capacityTarget.id}`}>{busy === `capacity-${capacityTarget.id}` ? <><LoaderCircle size={14} className="spin" />保存中</> : "保存容量"}</button></div>
+      </form></section></DialogBackdrop>}
 
       {showCreate && (
-        <div className="modalBackdrop">
+        <DialogBackdrop>
           <section
             className="modal providerModal"
             role="dialog"
@@ -511,23 +609,7 @@ export default function ProviderChannelsPanel({
               </button>
             </header>
             <form className="stackForm" onSubmit={createChannel} noValidate aria-busy={busy === "create"}>
-              <label>
-                客户项目
-                <select
-                  required
-                  value={form.projectName}
-                  onChange={(event) =>
-                    setForm({ ...form, projectName: event.target.value })
-                  }
-                >
-                  <option value="">选择项目</option>
-                  {projects.map((project) => (
-                    <option key={project.name} value={project.name}>
-                      {project.displayName} · {project.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <p className="muted">所属项目：{projects.find((project) => project.name === form.projectName)?.displayName || form.projectName}</p>
               <label>
                 渠道名称
                 <input
@@ -610,24 +692,14 @@ export default function ProviderChannelsPanel({
                   </label>
                 </>
               )}
-              {form.provider === "vega" && (
-                <>
-                  <label>腾讯云站点<select value={form.site} onChange={(event) => setForm({ ...form, site: event.target.value })}>
-                    <option value="domestic">国内站（人民币刊例价）</option>
-                    <option value="international">国际站（美元价折算人民币）</option>
-                  </select></label>
-                  <label>SubAppId<input required inputMode="numeric" pattern="[1-9][0-9]{0,18}" value={form.subAppId} onChange={(event) => setForm({ ...form, subAppId: event.target.value })} /></label>
-                  <label>SecretId（视频 / 生图）<input type="password" required={!form.apiToken.trim()} minLength={8} autoComplete="new-password" value={form.secretId} onChange={(event) => setForm({ ...form, secretId: event.target.value })} /></label>
-                  <label>Vega-VL API Token（多模态理解）<input type="password" minLength={8} maxLength={4096} autoComplete="new-password" value={form.apiToken} onChange={(event) => setForm({ ...form, apiToken: event.target.value })} /></label>
-                  <div className="note">一个 Vega 渠道可绑定视频、生图和多模态理解模型。视频/生图填写 SecretId、SecretKey；VL 另填点播控制台创建的 API Token。凭证一起加密保存，SubAppId 固定注入。Token 创建后约 1 分钟生效，国内/国际站 Token 不通用。</div>
-                </>
-              )}
+              {form.provider === "vega" && <div className="note">该渠道使用腾讯云 TokenHub API Key，只支持 Vega Video Lite 与三款 Vega-Image 模型。已提交的旧云点播任务仍按原凭证版本查询。</div>}
+              <div className="providerCapacityFields"><label>最大 QPS（可选）<input type="number" min="1" max="9007199254740991" step="1" inputMode="numeric" placeholder="不限制" value={form.maxQps} onChange={(event) => setForm({ ...form, maxQps: event.target.value })} /></label><label>最大并发数（可选）<input type="number" min="1" max="9007199254740991" step="1" inputMode="numeric" placeholder="不限制" value={form.maxConcurrency} onChange={(event) => setForm({ ...form, maxConcurrency: event.target.value })} /></label></div>
               <label>
-                {form.provider === "vega" ? "SecretKey" : "供应商 API Key"}
+                {form.provider === "vega" ? "TokenHub API Key" : "供应商 API Key"}
                 <input
                   type="password"
                   autoComplete="new-password"
-                  required={form.provider !== "vega" || !form.apiToken.trim()}
+                  required
                   minLength={8}
                   maxLength={4096}
                   value={form.secret}
@@ -643,9 +715,10 @@ export default function ProviderChannelsPanel({
                   不通用；模型开通后创建的新 Key 才会包含对应资源权限。
                 </div>
               )}
-              {form.provider === "maxmodel" && (
+              {form.provider === "deepseek" && (
                 <div className="note">
-                  固定请求 https://aiapi.maxmaas.com；无需填写 Base URL。渠道测试不会产生图片费用，绑定 gpt-image-2 后请从用户端进行一次真实调用验证。
+                  使用 DeepSeek 平台创建的 API Key，固定请求 https://api.deepseek.com。
+                  <a href="https://api-docs.deepseek.com/" target="_blank" rel="noreferrer">接口文档</a>。
                 </div>
               )}
               {form.provider === "byteplus_modelark" && (
@@ -708,11 +781,11 @@ export default function ProviderChannelsPanel({
               </button>
             </form>
           </section>
-        </div>
+        </DialogBackdrop>
       )}
 
       {renameTarget && (
-        <div className="modalBackdrop">
+        <DialogBackdrop>
           <section
             className="modal"
             role="dialog"
@@ -759,11 +832,11 @@ export default function ProviderChannelsPanel({
               </button>
             </form>
           </section>
-        </div>
+        </DialogBackdrop>
       )}
 
       {rotateTarget && (
-        <div className="modalBackdrop">
+        <DialogBackdrop>
           <section
             className="modal"
             role="dialog"
@@ -780,17 +853,12 @@ export default function ProviderChannelsPanel({
               <div className="note">
                 新请求立即使用新凭证；已提交的视频任务继续固定使用原凭证版本。
               </div>
-              {rotateTarget.provider === "vega" && <>
-                <label>新 SecretId（留空保留）<input type="password" minLength={8} autoComplete="new-password" value={rotateForm.secretId} onChange={(event) => setRotateForm({ ...rotateForm, secretId: event.target.value })} /></label>
-                <label>新 Vega-VL API Token（留空保留）<input type="password" minLength={8} maxLength={4096} autoComplete="new-password" value={rotateForm.apiToken} onChange={(event) => setRotateForm({ ...rotateForm, apiToken: event.target.value })} /></label>
-                <div className="note">可单独补充 VL API Token。留空的 Vega 凭证由服务端保留，请至少填写一项新凭证。</div>
-              </>}
               <label>
-                {rotateTarget.provider === "vega" ? "新 SecretKey" : "新 API Key"}
+                {rotateTarget.provider === "vega" ? "新 TokenHub API Key" : "新 API Key"}
                 <input
                   type="password"
                   autoComplete="new-password"
-                  required={rotateTarget.provider !== "vega"}
+                  required
                   minLength={8}
                   value={rotateForm.secret}
                   onChange={(event) =>
@@ -838,11 +906,11 @@ export default function ProviderChannelsPanel({
               </button>
             </form>
           </section>
-        </div>
+        </DialogBackdrop>
       )}
 
       {confirmTarget && (
-        <div className="modalBackdrop">
+        <DialogBackdrop>
           <section
             className="modal"
             role="dialog"
@@ -911,7 +979,7 @@ export default function ProviderChannelsPanel({
               </button>
             </form>
           </section>
-        </div>
+        </DialogBackdrop>
       )}
     </section>
   );

@@ -5,8 +5,7 @@ import pytest
 
 from app.security import ApiPrincipal
 from app.token_usage import COMPLETE_TOKENS_SQL, KNOWN_TOKENS_SQL, token_count, token_summary
-from test_provider_relay import relay_client
-from test_vega import setup
+from test_provider_relay import provision, relay_client
 
 
 @pytest.mark.parametrize("value,expected", [
@@ -42,10 +41,10 @@ def test_sql_and_usage_api_agree_without_overwriting_missing_totals(incoming, ou
 
 def test_overview_reads_historical_components_without_backfill_or_double_counting(tmp_path):
     with relay_client(tmp_path) as client:
-        key_id, _, _ = setup(client)
+        key_id, _, _ = provision(client, provider="vega", alias="vega-1.0-lite", upstream_model="ignored", project_name="vega_project")
         relay = client.app.state.provider_relay
         principal = ApiPrincipal(key_id, "vega_project")
-        route = relay.resolve(principal, "vega-1.0-pro")
+        route = relay.resolve(principal, "vega-1.0-lite")
         samples = [
             {"input_tokens": 0, "completion_tokens": 118800},
             {"input_tokens": 0, "completion_tokens": 318000},
@@ -82,11 +81,11 @@ def test_overview_reads_historical_components_without_backfill_or_double_countin
 
 def test_invalid_provider_counts_remain_null_and_are_not_reported_as_free(tmp_path):
     with relay_client(tmp_path) as client:
-        key_id, _, _ = setup(client)
+        key_id, _, _ = provision(client, provider="vega", alias="vega-1.0-lite", upstream_model="ignored", project_name="vega_project")
         relay = client.app.state.provider_relay
         principal = ApiPrincipal(key_id, "vega_project")
         relay._record_usage(request_id="invalid-counts", principal=principal,
-                            route=relay.resolve(principal, "vega-1.0-pro"), status="succeeded",
+                            route=relay.resolve(principal, "vega-1.0-lite"), status="succeeded",
                             usage={"prompt_tokens": True, "completion_tokens": -10,
                                    "total_tokens": 1.5, "cached_input_tokens": math.inf})
         with relay.database.connect() as connection:

@@ -40,7 +40,7 @@ def _slug(heading: str) -> str:
 
 
 def test_client_api_model_table_matches_builtin_catalog() -> None:
-    model_section = _text(REFERENCE_ROOT / "models.md").split("## 模型与接口对照表", 1)[1].split("## 查询模型价格", 1)[0]
+    model_section = _text(REFERENCE_ROOT / "models.md").split("## 模型与接口对照表", 1)[1].split("\n## ", 1)[0]
     rows = re.findall(r"^\| `([^`]+)` \| (.+)$", model_section, flags=re.MULTILINE)
     documented = {alias for alias, _ in rows}
     expected = {row[0] for row in BUILTIN_MODEL_CATALOG if row[0] not in BUILTIN_DISABLED_MODEL_ALIASES}
@@ -59,9 +59,10 @@ def test_each_model_has_its_own_reference_and_public_metadata() -> None:
     assert len(metadata) == len(expected)
     catalog = {row[0]: row for row in BUILTIN_MODEL_CATALOG}
     for row in metadata:
-        assert set(row) == {"id", "name", "modality", "capabilities", "summary"}
+        assert set(row) == {"id", "name", "modality", "capabilities", "summary", "defaultProvider"}
         assert row["capabilities"] == catalog[row["id"]][6]
         assert row["modality"] == catalog[row["id"]][3]
+        assert row["defaultProvider"] == catalog[row["id"]][2]
     for block in re.split(r"^### `[^`]+`$", reference, flags=re.M)[1:]:
         assert "```bash" in block
         assert "参数" in block
@@ -150,7 +151,7 @@ def test_specialized_docs_defer_to_client_contract() -> None:
     billing = _text(ADMIN_BILLING_DOC)
     relay = _text(MODEL_RELAY_DOC)
     richidrama = _text(RICHIDRAMA_DOC)
-    assert "版本：6.4.0" in client
+    assert "版本：6.6.0" in client
     assert "版本：1.2" in billing
     assert "独立的“模型价格”页面" in billing
     assert "`/v1/pricing`" in billing

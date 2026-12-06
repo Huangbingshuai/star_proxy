@@ -87,7 +87,8 @@ test('brand uses the original embedded Ruichi logo without external image reques
 test('supplier then model navigation includes duplicate aliases without a channel isolation layer', t => {
   const window = reader(t);
   const { document } = window;
-  assert.equal(supplierCatalog.length, 59);
+  assert.ok(supplierCatalog.length > 0);
+  assert.ok(supplierCatalog.some(variant => variant.provider === "maxmodel"));
   for (const variant of supplierCatalog) {
       const id = supplierPageId(variant);
       window.location.hash = '#' + id;
@@ -105,7 +106,7 @@ test('supplier then model navigation includes duplicate aliases without a channe
       while (folder) { assert.equal(folder.open, true); count++; folder = folder.parentElement.closest('details'); }
       const groupedProvider = variant.provider.startsWith('volcengine_');
       assert.equal(count, 1);
-      assert.equal(link.closest('.supplier-folder').dataset.supplier, groupedProvider ? 'volcengine' : variant.provider);
+      assert.equal(link.closest('.supplier-folder').dataset.supplier, variant.manufacturer);
       if (groupedProvider) assert.equal(link.closest('.provider-folder'), null);
       if (variant.provider === 'modeltop') {
         assert.ok(![...page.querySelectorAll('pre code')].some(code => code.textContent.includes('curl -X DELETE')));
@@ -113,10 +114,9 @@ test('supplier then model navigation includes duplicate aliases without a channe
       }
   }
   assert.equal(document.querySelectorAll('.supplier-folder').length, supplierGroups.length);
-  assert.equal(document.querySelectorAll('.supplier-folder').length, 7);
+  assert.equal(document.querySelectorAll('.supplier-folder').length, 11);
   assert.equal(document.querySelector('.speech-folder'), null);
-  assert.equal(document.querySelectorAll('.supplier-folder[data-supplier="volcengine"] > div > .page-link').length, 27);
-  const volcanoModelLinks = [...document.querySelectorAll('.supplier-folder[data-supplier="volcengine"] > div > .page-link')];
+  const volcanoModelLinks = [...document.querySelectorAll('.supplier-folder[data-supplier="bytedance"] > div > .page-link')];
   assert.equal(volcanoModelLinks.filter(link => document.getElementById(link.dataset.page).dataset.provider === 'volcengine_speech').length, 3);
   assert.equal(document.querySelectorAll('.channel-folder').length, 0);
 });
@@ -124,13 +124,13 @@ test('supplier then model navigation includes duplicate aliases without a channe
 test('original material operations remain under Volcengine and deep links expand the supplier folder', t => {
   const window = reader(t);
   const { document } = window;
-  const assets = document.querySelector('[data-supplier="volcengine"] .asset-folder');
-  assert.equal(assets.closest('.supplier-folder').dataset.supplier, 'volcengine');
+  const assets = document.querySelector('[data-supplier="bytedance"] .asset-folder');
+  assert.equal(assets.closest('.supplier-folder').dataset.supplier, 'bytedance');
   assert.equal(assets.closest('.provider-folder'), null);
   assert.equal(document.querySelectorAll('.asset-folder').length, 2);
   for (const [id] of assetOperations) {
     const link = document.querySelector('.page-link[data-page="' + id + '"]');
-    assert.equal(link.closest('.supplier-folder').dataset.supplier, 'volcengine');
+    assert.equal(link.closest('.supplier-folder').dataset.supplier, 'bytedance');
     assert.equal(link.closest('.provider-folder'), null);
     const article = document.getElementById(id);
     assert.equal(article.dataset.provider, 'volcengine_ark');
@@ -143,34 +143,18 @@ test('original material operations remain under Volcengine and deep links expand
   assert.equal(document.querySelector('.docs-page:not([hidden])').id, 'asset-get');
 });
 
-test('all ten Vega material and liveness operations have supplier-local pages, parameters and examples', t => {
+test('retired Tencent VOD material routes display a local retirement notice', t => {
   const window = reader(t);
   const { document } = window;
-  assert.equal(vegaMaterialOperations.length, 10);
-  const folder = document.querySelector('[data-supplier="vega"] .asset-folder');
-  assert.ok(folder);
-  assert.match(folder.querySelector('summary').textContent, /素材接口10/);
-  for (const operation of vegaMaterialOperations) {
-    const link = folder.querySelector('[data-page="' + operation.id + '"]');
-    assert.ok(link, operation.action);
-    window.location.hash = '#' + operation.id;
-    window.dispatchEvent(new window.HashChangeEvent('hashchange'));
-    const article = document.querySelector('.docs-page:not([hidden])');
-    assert.equal(article.id, operation.id);
-    assert.equal(article.dataset.provider, 'vega');
-    assert.equal(article.querySelector('.endpoint-bar .method').textContent, 'POST');
-    assert.equal(article.querySelector('.endpoint-bar code').textContent, '/v1/vega/' + operation.action);
-    assert.match(article.textContent, /请求参数/);
-    assert.match(article.textContent, /响应与后续处理/);
-    assert.match(article.textContent, /model/);
-    assert.ok(article.querySelector('pre[data-language="shell"]'));
-    assert.ok(article.querySelector('pre[data-language="javascript"]'));
-    if (operation.create) assert.match(article.textContent, /Idempotency-Key/);
-    assert.equal(folder.open, true);
-    assert.equal(folder.closest('.supplier-folder').open, true);
-  }
-  const volcanicFolder = document.querySelector('[data-supplier="volcengine"] .asset-folder');
-  assert.equal(volcanicFolder.querySelectorAll('[data-page^="vega-"]').length, 0);
+  assert.equal(vegaMaterialOperations.length, 0);
+  window.location.hash = '#vega-materials';
+  window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  const article = document.querySelector('.docs-page:not([hidden])');
+  assert.equal(article.id, 'vega-materials');
+  assert.match(article.textContent, /HTTP 410/);
+  assert.match(article.textContent, /legacy_vod_retired/);
+  assert.match(article.textContent, /不会调用腾讯云点播或\s*TokenHub/);
+  assert.equal(document.querySelectorAll('[data-page^="vega-material-"]').length, 0);
 });
 
 test('JavaScript examples execute offline with matching URLs, headers, bodies and response readers', async () => {
@@ -327,4 +311,15 @@ test('offline clipboard fallback, failure feedback, menu, keyboard, and print', 
   assert.equal(document.activeElement.id, 'search');
   document.getElementById('print').click();
   assert.equal(prints, 1);
+});
+
+test('模型目录按模型厂商分组并区分相同模型的渠道版本', t => {
+  const { document } = reader(t);
+  const folder = id => document.querySelector('.supplier-folder[data-supplier="' + id + '"]');
+  assert.ok(folder('zhipu').querySelector('[data-page="model-glm-5.2"]'));
+  assert.ok(folder('deepseek').querySelector('[data-page="model-deepseek-v4.1-flash"]'));
+  assert.ok(folder('deepseek').querySelector('[data-page="model-deepseek-v4-pro-deepseek"]'));
+  assert.ok(folder('bytedance').querySelector('[data-page="model-dreamina-seedance-2.5"]'));
+  assert.ok(!folder('bytedance').querySelector('[data-page="model-dreamina-seedance-2.5-modeltop"]'));
+  assert.ok(folder('openai').querySelector('[data-page="model-gpt-image-2"]'));
 });

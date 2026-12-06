@@ -1,18 +1,34 @@
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Body, Query, Request, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 
 from ..admin_auth import AdminPrincipal
+from ..billing import current_month
+from ..errors import ApiError
 from ..schemas import (
     AdminProviderChannelCreate,
+    AdminProviderChannelCapacityUpdate,
     AdminProviderChannelRename,
     AdminProviderDelete,
     AdminProviderSecretRotate,
     AdminProviderStatusUpdate,
     ProjectModelsUpdate,
+    ProjectModelChannelsUpdate,
 )
 from ..security import AdminDependency, BusinessAdminDependency
 
 
 router = APIRouter(prefix="/api/internal", tags=["多供应商模型管理"])
+
+
+def _with_metering(request: Request, models: list[dict]) -> list[dict]:
+    month = current_month()
+    for model in models:
+        model["channelMetering"] = {
+            provider: request.app.state.billing.channel_metering(model["model"], model["modality"], provider, month)
+            for provider in model.get("providers", [])
+        }
+    return models
 
 
 def _ip(request: Request) -> str | None:
@@ -98,6 +114,8 @@ def create_provider_channel(
         config=payload.config,
         secret=payload.secret,
         actor_id=principal.id,
+        max_qps=payload.max_qps,
+        max_concurrency=payload.max_concurrency,
     )
     _audit(
         request,
@@ -110,7 +128,38 @@ def create_provider_channel(
             "name": channel["name"],
             "provider": channel["provider"],
             "secretHint": channel["secretHint"],
+            "maxQps": channel["maxQps"],
+            "maxConcurrency": channel["maxConcurrency"],
         },
+    )
+    return {"channel": channel}
+
+
+@router.put("/provider/channels/{channel_id}/capacity")
+def update_provider_channel_capacity(
+    channel_id: str,
+    payload: AdminProviderChannelCapacityUpdate,
+    request: Request,
+    principal: AdminDependency,
+) -> dict:
+    _verify_sensitive(
+        request, principal, payload.current_password, payload.totp_code, "provider.channel.capacity"
+    )
+    before = request.app.state.provider_relay.get_channel(channel_id)
+    updates = {
+        field: getattr(payload, field)
+        for field in ("max_qps", "max_concurrency")
+        if field in payload.model_fields_set
+    }
+    channel = request.app.state.provider_relay.update_channel_capacity(channel_id, updates)
+    _audit(
+        request,
+        principal,
+        "provider.channel.capacity",
+        "provider_channel",
+        channel_id,
+        before={key: before.get("maxQps" if key == "max_qps" else "maxConcurrency") for key in updates} if before else None,
+        after={key: channel["maxQps" if key == "max_qps" else "maxConcurrency"] for key in updates},
     )
     return {"channel": channel}
 
@@ -243,7 +292,7 @@ def project_models(
 ) -> dict:
     return {
         "projectName": project_name,
-        "models": request.app.state.provider_relay.project_models(project_name),
+        "models": _with_metering(request, request.app.state.provider_relay.project_models(project_name)),
     }
 
 
@@ -266,7 +315,34 @@ def update_project_models(
         project_name,
         after={"models": [item["model"] for item in models if item["enabled"]]},
     )
-    return {"projectName": project_name, "models": models}
+    return {"projectName": project_name, "models": _with_metering(request, models)}
+
+
+@router.put("/project/{project_name}/models/{model_alias}/channels")
+def update_model_channels(
+    project_name: str, model_alias: str, request: Request, principal: BusinessAdminDependency,
+    raw: dict = Body(...),
+) -> dict:
+    legacy_primary_fields = {"primary", "isPrimary", "is_primary", "primaryChannel", "primary_channel"}
+    channel_items = raw.get("channels") if isinstance(raw, dict) else None
+    if (
+        isinstance(raw, dict) and legacy_primary_fields.intersection(raw)
+    ) or (
+        isinstance(channel_items, list)
+        and any(isinstance(item, dict) and legacy_primary_fields.intersection(item) for item in channel_items)
+    ):
+        raise ApiError("固定主渠道已移除，请升级客户端后仅提交渠道及权重", 409, "channel_group_update_required")
+    try:
+        payload = ProjectModelChannelsUpdate.model_validate(raw)
+    except ValidationError as error:
+        raise RequestValidationError(error.errors()) from error
+    model = request.app.state.provider_relay.set_model_channel_group(
+        project_name, model_alias, [item.model_dump(by_alias=True) for item in payload.channels],
+        payload.enabled, payload.version, principal.id, payload.routing_mode,
+    )
+    _audit(request, principal, "project.model.channels.update", "project", project_name,
+           after={"model": model_alias, "enabled": model["enabled"], "routingMode": model["routingMode"], "channels": model["channels"]})
+    return {"projectName": project_name, "model": _with_metering(request, [model])[0]}
 
 
 @router.get("/inference/usage")
@@ -276,7 +352,7 @@ def inference_usage(
     project_name: str | None = Query(default=None, alias="projectName"),
     key_id: str | None = Query(default=None, alias="keyId"),
     model: str | None = Query(default=None),
-    provider: str | None = Query(default=None, pattern="^(openai|maxmodel|modeltop|volcengine_ark|byteplus_modelark|volcengine_speech|aliyun_bailian|minimax)$"),
+    provider: str | None = Query(default=None, pattern="^(openai|deepseek|maxmodel|modeltop|volcengine_ark|byteplus_modelark|volcengine_speech|aliyun_bailian|minimax|vega)$"),
     start: str | None = Query(default=None, max_length=40),
     end: str | None = Query(default=None, max_length=40),
     limit: int = Query(default=200, ge=1, le=1000),
@@ -290,6 +366,29 @@ def inference_usage(
             start=start,
             end=end,
             limit=limit,
+        )
+    }
+
+
+@router.get("/inference/channel-stats")
+def inference_channel_stats(
+    request: Request,
+    _: BusinessAdminDependency,
+    project_name: str | None = Query(default=None, alias="projectName", max_length=64),
+    key_id: str | None = Query(default=None, alias="keyId", max_length=64),
+    model: str | None = Query(default=None, max_length=128),
+    provider: str | None = Query(default=None, pattern="^(openai|deepseek|maxmodel|modeltop|volcengine_ark|byteplus_modelark|volcengine_speech|aliyun_bailian|minimax|vega)$"),
+    start: str | None = Query(default=None, max_length=40),
+    end: str | None = Query(default=None, max_length=40),
+) -> dict:
+    return {
+        "stats": request.app.state.provider_relay.channel_request_stats(
+            project_name=project_name,
+            key_id=key_id,
+            model=model,
+            provider=provider,
+            start=start,
+            end=end,
         )
     }
 

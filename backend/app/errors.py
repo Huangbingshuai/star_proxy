@@ -4,6 +4,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 
+
 class ApiError(Exception):
     def __init__(
         self,
@@ -25,7 +26,14 @@ class ApiError(Exception):
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(request: Request, error: RequestValidationError):
-        if request.url.path in {"/api/internal/admin/system-monitor/email/settings", "/api/internal/admin/security/login-policy"}:
+        if (
+            request.url.path in {
+                "/api/internal/admin/system-monitor/email/settings",
+                "/api/internal/admin/security/login-policy",
+            }
+            or request.url.path.startswith("/api/customer/auth")
+            or request.url.path.startswith("/api/internal/billing/toc/")
+        ):
             # Validation errors must never echo SMTP/admin passwords or TOTP codes.
             return JSONResponse(status_code=422, content={"detail": [
                 {"loc": item["loc"], "msg": item["msg"], "type": item["type"]}
@@ -52,21 +60,13 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def handle_api_error(request: Request, error: ApiError) -> JSONResponse:
         if request.url.path.startswith("/v1/"):
+            from .platform_errors import public_model_error
             request_id = getattr(request.state, "request_id", None)
-            content = {
-                "error": {
-                    "message": error.message,
-                    "type": "invalid_request_error" if error.status_code < 500 else "upstream_error",
-                    "param": error.details.get("param"),
-                    "code": error.code,
-                    **({"details": error.details} if error.details else {}),
-                },
-                "request_id": request_id,
-            }
+            status, content, headers = public_model_error(error, request_id)
             return JSONResponse(
-                status_code=error.status_code,
+                status_code=status,
                 content=content,
-                headers=error.headers,
+                headers=headers,
             )
         return JSONResponse(
             status_code=error.status_code,

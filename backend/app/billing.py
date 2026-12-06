@@ -11,12 +11,13 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
 from .admin_auth import AdminPrincipal
-from .database import Database
+from .database import Database, _legacy_price_origin
 from .errors import ApiError
 from . import vega
 from . import vega_image, vega_vl
 from .modeltop import (MODELTOP_FX, MODELTOP_FX_SOURCE_URL, MODELTOP_FX_TIMESTAMP,
                       MODELTOP_RATE_VERSION, MODELTOP_RATE_SOURCE_URL, MODELTOP_MODELS, image_token_measurements)
+from .platform_billing import platform_sales_measurements
 from .official_rates import (
     BYTEPLUS_RATE_SOURCE_URL,
     BYTEPLUS_RATE_VERSION,
@@ -242,29 +243,38 @@ class BillingManager:
         return rows
 
     def set_rate(self, alias: str, effective_month: str, prices: dict[str, Any], actor: AdminPrincipal) -> dict[str, Any]:
+        self._set_sales_rate(alias, effective_month, prices, actor)
+        return self.get_rate(alias, effective_month)
+
+    def _set_sales_rate(self, alias: str, effective_month: str, prices: dict[str, Any], actor: AdminPrincipal) -> None:
+        """Store a new sales-card revision without mutating historical price rows."""
         validate_month(effective_month)
         if effective_month < current_month():
             raise ApiError("不能修改已结束账期的价目", 409, "billing_period_closed")
-        model = self._catalog_model(alias)
-        rows = self._rate_rows(model, prices)
+        rows = self._rate_rows(self._catalog_model(alias), prices)
+        if any(_legacy_price_origin(dimension)[0] != "original" for _, dimension, _, _ in rows):
+            raise ApiError("销售价格不能包含渠道维度", 422, "billing_rate_invalid")
+        if not rows:
+            raise ApiError("请至少填写一条销售价格", 422, "billing_rate_invalid")
         with self.database.connect() as connection:
-            closed = connection.execute(
-                "SELECT 1 FROM billing_statements WHERE billing_month=? AND status IN ('confirmed','paid') LIMIT 1",
-                (effective_month,),
-            ).fetchone()
-            if closed:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute("SELECT 1 FROM billing_statements WHERE billing_month=? AND status IN ('confirmed','paid') LIMIT 1", (effective_month,)).fetchone():
                 raise ApiError("该账期已有确认账单，不能修改价目", 409, "billing_period_closed")
-            connection.execute(
-                "DELETE FROM billing_model_rates WHERE model_alias=? AND effective_month=?",
-                (alias, effective_month),
-            )
-            for metric, resolution, unit_size, amount in rows:
-                connection.execute(
-                    "INSERT INTO billing_model_rates(id,model_alias,metric,resolution,effective_month,unit_size,unit_price_micros,created_by) "
-                    "VALUES (?,?,?,?,?,?,?,?)",
-                    (f"brate_{uuid.uuid4().hex}", alias, metric, resolution, effective_month, unit_size, amount, actor.id),
-                )
-        return self.get_rate(alias, effective_month)
+            connection.execute("INSERT OR IGNORE INTO billing_sales_card_resets(model_alias,effective_month) VALUES (?,?)", (alias, effective_month))
+            connection.execute("UPDATE billing_sales_rates SET active=0 WHERE model_alias=? AND effective_month=? AND active=1", (alias, effective_month))
+            for metric, dimension, unit_size, amount in rows:
+                revision = connection.execute("SELECT COALESCE(MAX(revision),0)+1 FROM billing_sales_rates WHERE model_alias=? AND metric=? AND dimension=? AND effective_month=?", (alias, metric, dimension, effective_month)).fetchone()[0]
+                connection.execute("INSERT INTO billing_sales_rates(id,model_alias,metric,dimension,effective_month,unit_size,unit_price_micros,revision,created_by) VALUES (?,?,?,?,?,?,?,?,?)", (f"bsale_{uuid.uuid4().hex}", alias, metric, dimension, effective_month, unit_size, amount, revision, actor.id))
+            connection.execute("UPDATE billing_sales_migration_conflicts SET status='resolved',resolved_by=?,resolved_at=CURRENT_TIMESTAMP WHERE model_alias=? AND status='pending'", (actor.id, alias))
+
+    def _resolved_sales_rates(self, alias: str, month: str) -> list[dict[str, Any]]:
+        validate_month(month)
+        with self.database.connect() as connection:
+            rows = connection.execute(
+                "SELECT r.* FROM billing_sales_rates r JOIN (SELECT metric,dimension,MAX(effective_month) AS effective_month FROM billing_sales_rates WHERE model_alias=? AND effective_month<=? AND effective_month>=COALESCE((SELECT MAX(effective_month) FROM billing_sales_card_resets WHERE model_alias=? AND effective_month<=?), '') AND active=1 GROUP BY metric,dimension) latest ON latest.metric=r.metric AND latest.dimension=r.dimension AND latest.effective_month=r.effective_month WHERE r.model_alias=? AND r.active=1",
+                (alias, month, alias, month, alias),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def _resolved_rates(self, alias: str, month: str) -> list[dict[str, Any]]:
         with self.database.connect() as connection:
@@ -321,16 +331,256 @@ class BillingManager:
             for metric, dimension, unit_size in raw
         ]
 
+    @staticmethod
+    def _platform_rule_templates(model: dict[str, Any]) -> list[dict[str, Any]]:
+        """Draft units for the platform meter; never derive new prices from old units."""
+        modality, capabilities = model["modality"], model.get("capabilities") or {}
+        units: list[tuple[str, str, int]] = []
+        if modality == "text":
+            units.extend((("input_tokens", "", TOKEN_UNIT), ("output_tokens", "", TOKEN_UNIT)))
+            if capabilities.get("imageInput"):
+                units.append(("image", "input", 1))
+        elif modality == "embedding":
+            units.append(("input_tokens", "", TOKEN_UNIT))
+            if "image" in capabilities.get("inputTypes", []):
+                units.append(("image", "input", 1))
+            if "video" in capabilities.get("inputTypes", []):
+                units.append(("video_second", "input", 1))
+        elif modality == "image":
+            if capabilities.get("imageInput"):
+                units.append(("image", "input", 1))
+            units.append(("image", "output", 1))
+        elif modality == "video":
+            if capabilities.get("image"):
+                units.append(("image", "input", 1))
+            if capabilities.get("audio"):
+                units.append(("audio_second", "input", 1))
+            if capabilities.get("video"):
+                units.append(("video_second", "input", 1))
+            resolutions = capabilities.get("resolutions") or []
+            if resolutions:
+                variants = ("no_video", "video") if capabilities.get("video") else ("no_video",)
+                units.extend(("video_second", f"output:{resolution.lower()}:{variant}", 1)
+                             for resolution in resolutions for variant in variants)
+            else:
+                units.append(("video_second", "output", 1))
+        elif modality == "audio":
+            if capabilities.get("speech"):
+                units.append(("characters", "", 10_000))
+            elif capabilities.get("transcriptions"):
+                units.append(("audio_second", "input", 1))
+            elif capabilities.get("audioGenerations"):
+                units.append(("audio_second", "output", 1))
+        return [{"metric": metric, "dimension": dimension, "unitSize": size, "unitPriceYuan": None}
+                for metric, dimension, size in units]
+
+    def platform_rate_draft(self, alias: str, month: str) -> dict[str, Any]:
+        validate_month(month)
+        model = self._catalog_model(alias)
+        templates = self._platform_rule_templates(model)
+        with self.database.connect() as connection:
+            rows = connection.execute(
+                "SELECT metric,dimension,unit_size,unit_price_micros FROM platform_sales_rate_drafts "
+                "WHERE model_alias=? AND effective_month=?", (alias, month),
+            ).fetchall()
+        prices = {(row["metric"], row["dimension"], row["unit_size"]): micros_to_yuan(row["unit_price_micros"])
+                  for row in rows}
+        rules = [{**rule, "unitPriceYuan": prices.get((rule["metric"], rule["dimension"], rule["unitSize"]))}
+                 for rule in templates]
+        return {"model": alias, "month": month, "rules": rules, "complete": bool(rules) and all(
+            rule["unitPriceYuan"] is not None for rule in rules
+        )}
+
+    def set_platform_rate_draft(self, alias: str, month: str, prices: dict[str, Any], actor: AdminPrincipal,
+                                *, source_ip: str | None = None, user_agent: str | None = None) -> dict[str, Any]:
+        validate_month(month)
+        if month < current_month():
+            raise ApiError("不能修改已结束账期的平台价目", 409, "billing_period_closed")
+        model = self._catalog_model(alias)
+        templates = self._platform_rule_templates(model)
+        allowed = {(row["metric"], row["dimension"], row["unitSize"]) for row in templates}
+        if not isinstance(prices.get("rules"), list):
+            raise ApiError("平台价目必须按规则填写", 422, "billing_rate_invalid")
+        rows = self._rate_rows(model, prices)
+        if any((metric, dimension, size) not in allowed for metric, dimension, size, _ in rows):
+            raise ApiError("平台价目与模型计量单位不匹配", 422, "billing_rate_invalid")
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute("SELECT 1 FROM platform_meter_cutovers WHERE effective_month<=?", (month,)).fetchone():
+                raise ApiError("平台计量已生效或已排期，不能修改该草稿", 409, "platform_meter_cutover_locked")
+            before = [dict(row) for row in connection.execute(
+                "SELECT metric,dimension,unit_size,unit_price_micros FROM platform_sales_rate_drafts "
+                "WHERE model_alias=? AND effective_month=? ORDER BY metric,dimension", (alias, month),
+            ).fetchall()]
+            connection.execute("DELETE FROM platform_sales_rate_drafts WHERE model_alias=? AND effective_month=?", (alias, month))
+            for metric, dimension, size, amount in rows:
+                connection.execute(
+                    "INSERT INTO platform_sales_rate_drafts(model_alias,effective_month,metric,dimension,unit_size,unit_price_micros,updated_by) "
+                    "VALUES (?,?,?,?,?,?,?)", (alias, month, metric, dimension, size, amount, actor.id),
+                )
+            self.database.write_admin_audit(
+                actor=actor.username, actor_id=actor.id, source_ip=source_ip, user_agent=user_agent,
+                action="billing.platform_rate_draft.update", target_type="billing_model_rate",
+                target_id=f"{alias}:{month}", before={"rules": before},
+                after={"rules": [{"metric": metric, "dimension": dimension, "unitSize": size,
+                                   "unitPriceMicros": amount} for metric, dimension, size, amount in rows]},
+                connection=connection,
+            )
+        return self.platform_rate_draft(alias, month)
+
+    def platform_cutover_readiness(self, month: str) -> dict[str, Any]:
+        validate_month(month)
+        from .platform_meter_readiness import catalog_cutover_readiness
+
+        return catalog_cutover_readiness(self, month)
+
+    def activate_platform_cutover(
+        self,
+        month: str,
+        actor: AdminPrincipal,
+        *,
+        source_ip: str | None = None,
+        user_agent: str | None = None,
+    ) -> dict[str, Any]:
+        """Promote a fully priced platform catalog and schedule one immutable cutoff."""
+        validate_month(month)
+        earliest = next_month(current_month())
+        if month < earliest:
+            raise ApiError("平台计量切换必须从下一个完整账期生效", 409, "platform_cutover_month_invalid")
+        from .platform_meter_readiness import catalog_cutover_readiness
+
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute("SELECT 1 FROM platform_meter_cutovers LIMIT 1").fetchone():
+                raise ApiError("平台计量切换已排期，不能重复创建", 409, "platform_cutover_exists")
+            readiness = catalog_cutover_readiness(self, month)
+            if not readiness["ready"]:
+                missing = [item for item in readiness["operations"] if not item["ready"]]
+                raise ApiError(
+                    "当前模型目录仍有计量规则或价目未就绪", 409, "platform_cutover_not_ready",
+                    details={"month": month, "missingOperations": missing[:100]},
+                )
+            if connection.execute(
+                "SELECT 1 FROM billing_statements WHERE billing_month=? AND status IN ('confirmed','paid') LIMIT 1",
+                (month,),
+            ).fetchone():
+                raise ApiError("该账期已有确认账单，不能安排平台计量切换", 409, "billing_period_closed")
+
+            aliases = sorted({item["model"] for item in readiness["operations"]})
+            promoted = 0
+            for alias in aliases:
+                rows = connection.execute(
+                    "SELECT metric,dimension,unit_size,unit_price_micros FROM platform_sales_rate_drafts "
+                    "WHERE model_alias=? AND effective_month=? ORDER BY metric,dimension",
+                    (alias, month),
+                ).fetchall()
+                if not rows:
+                    raise ApiError("平台价目草稿在切换时发生变化", 409, "platform_cutover_not_ready")
+                connection.execute(
+                    "INSERT OR IGNORE INTO billing_sales_card_resets(model_alias,effective_month) VALUES (?,?)",
+                    (alias, month),
+                )
+                connection.execute(
+                    "UPDATE billing_sales_rates SET active=0 WHERE model_alias=? AND effective_month=? AND active=1",
+                    (alias, month),
+                )
+                for row in rows:
+                    revision = connection.execute(
+                        "SELECT COALESCE(MAX(revision),0)+1 FROM billing_sales_rates "
+                        "WHERE model_alias=? AND metric=? AND dimension=? AND effective_month=?",
+                        (alias, row["metric"], row["dimension"], month),
+                    ).fetchone()[0]
+                    connection.execute(
+                        "INSERT INTO billing_sales_rates(id,model_alias,metric,dimension,effective_month,unit_size,unit_price_micros,revision,created_by) "
+                        "VALUES (?,?,?,?,?,?,?,?,?)",
+                        (f"bsale_{uuid.uuid4().hex}", alias, row["metric"], row["dimension"], month,
+                         row["unit_size"], row["unit_price_micros"], revision, actor.id),
+                    )
+                promoted += len(rows)
+
+            connection.execute("INSERT INTO platform_meter_cutovers(effective_month) VALUES (?)", (month,))
+            self.database.write_admin_audit(
+                actor=actor.username,
+                actor_id=actor.id,
+                source_ip=source_ip,
+                user_agent=user_agent,
+                action="billing.platform_meter.cutover",
+                target_type="platform_meter_cutover",
+                target_id=month,
+                before={"effectiveMonth": None},
+                after={"effectiveMonth": month, "modelCount": len(aliases), "rateCount": promoted},
+                connection=connection,
+            )
+        return {"effectiveMonth": month, "ready": True, "modelCount": len(aliases), "rateCount": promoted}
+
+    def set_platform_operation_status(
+        self,
+        alias: str,
+        operation: str,
+        status: str,
+        reason: str,
+        actor: AdminPrincipal,
+        *,
+        source_ip: str | None = None,
+        user_agent: str | None = None,
+    ) -> dict[str, str]:
+        from .platform_meter_registry import get_meter_rule
+
+        if get_meter_rule(alias, operation) is None:
+            raise ApiError("模型操作没有平台计量规则", 404, "platform_meter_operation_not_found")
+        if status not in {"active", "paused"}:
+            raise ApiError("平台模型操作状态无效", 422, "platform_meter_operation_status_invalid")
+        note = reason.strip()
+        if not note or len(note) > 256:
+            raise ApiError("请填写不超过256字的操作原因", 422, "platform_meter_operation_reason_invalid")
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if not connection.execute("SELECT 1 FROM platform_meter_cutovers LIMIT 1").fetchone():
+                raise ApiError("平台计量尚未切换，不能执行平台计量回滚", 409, "platform_cutover_not_active")
+            before_row = connection.execute(
+                "SELECT status,reason FROM platform_meter_operation_controls WHERE model_alias=? AND operation=?",
+                (alias, operation),
+            ).fetchone()
+            before = dict(before_row) if before_row else {"status": "active", "reason": ""}
+            connection.execute(
+                "INSERT INTO platform_meter_operation_controls(model_alias,operation,status,reason,updated_by,updated_at) "
+                "VALUES (?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(model_alias,operation) DO UPDATE SET "
+                "status=excluded.status,reason=excluded.reason,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
+                (alias, operation, status, note, actor.id),
+            )
+            self.database.write_admin_audit(
+                actor=actor.username,
+                actor_id=actor.id,
+                source_ip=source_ip,
+                user_agent=user_agent,
+                action=f"billing.platform_meter.operation.{status}",
+                target_type="platform_meter_operation",
+                target_id=f"{alias}:{operation}",
+                before=before,
+                after={"status": status, "reason": note},
+                connection=connection,
+            )
+        return {"model": alias, "operation": operation, "status": status, "reason": note}
+
     def get_rate(self, alias: str, month: str, provider_filter: str | None = None) -> dict[str, Any]:
         validate_month(month)
         model = self._catalog_model(alias)
-        rows = self._resolved_rates(alias, month)
-        if provider_filter is not None:
-            rows = [dict(row, resolution=row["resolution"].removeprefix("modeltop:")) for row in rows
-                    if row["resolution"].startswith("modeltop:") == (provider_filter == "modeltop")]
-            model["provider"] = provider_filter
-            if provider_filter == "modeltop" and alias in MODELTOP_MODELS:
-                model["capabilities"] = MODELTOP_MODELS[alias][6]
+        rows = [dict(row, resolution=row["dimension"]) for row in self._resolved_sales_rates(alias, month)]
+        with self.database.connect() as connection:
+            conflict = connection.execute("SELECT status,candidates_json FROM billing_sales_migration_conflicts WHERE model_alias=?", (alias,)).fetchone()
+            reference_rows = connection.execute("SELECT metric,dimension,effective_month,unit_size,unit_price_micros,source FROM billing_reference_rates WHERE model_alias=? AND effective_month<=? ORDER BY source,effective_month DESC,metric,dimension", (alias, month)).fetchall()
+        if conflict and conflict["status"] == "pending":
+            rows = []
+        candidates: dict[str, dict[tuple[str, str], dict[str, Any]]] = {}
+        if conflict and conflict["status"] == "pending":
+            for old in _loaded(conflict["candidates_json"], []):
+                if old["effective_month"] > month:
+                    continue
+                origin, dimension = _legacy_price_origin(old["resolution"])
+                key = (old["metric"], dimension)
+                bucket = candidates.setdefault(origin, {})
+                if key not in bucket or bucket[key]["sourceMonth"] < old["effective_month"]:
+                    bucket[key] = {"metric": old["metric"], "dimension": dimension, "unitSize": old["unit_size"], "unitPriceYuan": micros_to_yuan(old["unit_price_micros"]), "sourceMonth": old["effective_month"]}
         prices: dict[str, Any]
         simple_rows = [row for row in rows if not row["resolution"]]
         if model["modality"] == "text":
@@ -397,22 +647,16 @@ class BillingManager:
         else:
             official = None
         editable_rules = rules or self._editable_rule_templates(model)
-        if provider == "vega":
-            known = {(rule["metric"], rule["dimension"]) for rule in editable_rules}
-            editable_rules = editable_rules + [rule for rule in self._editable_rule_templates(model)
-                                              if (rule["metric"], rule["dimension"]) not in known]
-        if provider_filter is None and alias in MODELTOP_MODELS and model["modality"] == "image":
-            editable_rules = list(rules)
-            templates = self._editable_rule_templates(model) if provider != "modeltop" else []
-            token_model = {**model, "capabilities": MODELTOP_MODELS[alias][6]}
-            templates += [{**rule, "dimension": "modeltop:" + rule["dimension"]}
-                          for rule in self._editable_rule_templates(token_model)]
-            known = {(rule["metric"],rule["dimension"]) for rule in editable_rules}
-            editable_rules += [rule for rule in templates if (rule["metric"],rule["dimension"]) not in known]
+        if provider == "vega" and not rules:
+            unique: dict[tuple[str, str], dict[str, Any]] = {}
+            for rule in self._editable_rule_templates(model):
+                dimension = _legacy_price_origin(rule["dimension"])[1]
+                unique.setdefault((rule["metric"], dimension), {**rule, "dimension": dimension})
+            editable_rules = list(unique.values())
         return {
             "model": model["alias"],
             "displayName": model["display_name"],
-            "provider": model["provider"],
+            "provider": provider_filter or model["provider"],
             "modality": model["modality"],
             "billingMetric": model.get("capabilities", {}).get("billingMetric"),
             "billingUnit": model.get("capabilities", {}).get("billingUnit"),
@@ -422,6 +666,8 @@ class BillingManager:
             "rules": rules,
             "editableRules": editable_rules,
             "configured": bool(rules),
+            "migrationConflict": {"status": "pending", "candidates": [{"source": source, "rules": list(group.values())} for source, group in candidates.items()]} if conflict and conflict["status"] == "pending" else None,
+            "referenceRates": [{"source": row["source"], "metric": row["metric"], "dimension": row["dimension"], "sourceMonth": row["effective_month"], "unitSize": row["unit_size"], "unitPriceYuan": micros_to_yuan(row["unit_price_micros"])} for row in reference_rows],
             "scope": "global",
             "officialSource": official if alias in OFFICIAL_RATES or provider == "vega" else None,
             "additionalSources": [{"version": MODELTOP_RATE_VERSION, "url": MODELTOP_RATE_SOURCE_URL,
@@ -436,6 +682,41 @@ class BillingManager:
                 "SELECT alias FROM model_catalog WHERE enabled=1 ORDER BY modality,display_name"
             ).fetchall()]
         return [self.get_rate(alias, month) for alias in aliases]
+
+    def channel_metering(self, alias: str, modality: str, provider: str, month: str) -> dict[str, Any]:
+        """Conservative prediction; each completed call still requires actual usage."""
+        rate = self.get_rate(alias, month)
+        if rate.get("migrationConflict") or not rate["rules"]:
+            return {"status": "unknown", "message": "销售价未确认，调用可能待核算", "missingMetrics": []}
+        metrics = {rule["metric"] for rule in rate["rules"]}
+        possible = {
+            "text": {"input_tokens", "cached_input_tokens", "output_tokens"},
+            "image": {"image", "input_tokens", "cached_input_tokens", "output_tokens"},
+            "video": {"video_second", "output_tokens", "image"},
+            "audio": {"audio_second", "characters"},
+            "embedding": {"input_tokens"},
+        }.get(modality, set())
+        impossible = sorted(metrics - possible)
+        if impossible:
+            return {"status": "incompatible", "message": "销售价要求模型无法提供的计量，调用将待核算", "missingMetrics": impossible}
+        known = {
+            ("text", "deepseek"): {"input_tokens", "cached_input_tokens", "output_tokens"},
+            ("image", "modeltop"): {"image", "input_tokens", "cached_input_tokens", "output_tokens"},
+            ("image", "volcengine_ark"): {"image"},
+            ("image", "byteplus_modelark"): {"image"},
+            # TokenHub's documented video status response does not expose
+            # billable output seconds; only image generation count is known.
+            ("video", "vega"): {"image"},
+            ("image", "vega"): {"image"},
+            ("video", "volcengine_ark"): {"output_tokens"},
+            ("video", "byteplus_modelark"): {"output_tokens"},
+            ("video", "modeltop"): {"output_tokens"},
+            ("embedding", "volcengine_ark"): {"input_tokens"},
+        }.get((modality, provider), set())
+        missing = sorted(metrics - known)
+        if missing:
+            return {"status": "unknown", "message": "渠道能否返回全部计量尚未确认，缺失时待核算", "missingMetrics": missing}
+        return {"status": "compatible", "message": "渠道支持所需计量，实际缺失时仍待核算", "missingMetrics": []}
 
     def public_rates(
         self,
@@ -462,9 +743,6 @@ class BillingManager:
             rate = self.get_rate(alias, month, str(available.get("provider") or self._catalog_model(alias)["provider"]))
             rules = []
             for rule in rate["rules"]:
-                site = available.get("capabilities", {}).get("billingSite")
-                if rate["provider"] == "vega" and site and rule["dimension"] != site and not rule["dimension"].startswith(site + ":"):
-                    continue
                 list_micros = yuan_to_micros(rule["unitPriceYuan"])
                 effective_micros = int(
                     (Decimal(list_micros) * Decimal(terms["discountBps"]) / Decimal(10_000))
@@ -481,7 +759,6 @@ class BillingManager:
                 "id": alias,
                 "object": "model_price",
                 "display_name": display_name,
-                "provider": rate["provider"],
                 "modality": rate["modality"],
                 "currency": "CNY",
                 "tax_inclusive": False,
@@ -563,9 +840,9 @@ class BillingManager:
 
     def _rate_for(self, connection: Any, alias: str, metric: str, resolution: str, month: str) -> dict[str, Any] | None:
         row = connection.execute(
-            "SELECT * FROM billing_model_rates WHERE model_alias=? AND metric=? AND resolution=? "
-            "AND effective_month<=? ORDER BY effective_month DESC LIMIT 1",
-            (alias, metric, resolution, month),
+            "SELECT * FROM billing_sales_rates WHERE model_alias=? AND metric=? AND dimension=? "
+            "AND effective_month<=? AND effective_month>=COALESCE((SELECT MAX(effective_month) FROM billing_sales_card_resets WHERE model_alias=? AND effective_month<=?), '') AND active=1 ORDER BY effective_month DESC LIMIT 1",
+            (alias, metric, resolution, month, alias, month),
         ).fetchone()
         return dict(row) if row else None
 
@@ -602,8 +879,10 @@ class BillingManager:
         occurred_at: str,
         measurements: list[tuple[str, str, Decimal]] | None,
         pending_reason: str | None,
+        rate_policy_month: str | None = None,
     ) -> None:
         usage_month = timestamp_month(occurred_at)
+        rate_policy_month = rate_policy_month or usage_month
         terms = self._terms(project_name, usage_month)
         if not terms or not terms["enabled"]:
             return
@@ -616,6 +895,12 @@ class BillingManager:
             return
         billing_month, late_from = self._billing_month_for(connection, project_name, usage_month)
         item_id = existing["id"] if existing else f"bitem_{uuid.uuid4().hex}"
+        if existing and pending_reason != "provider_outcome_unknown":
+            resolution = connection.execute("SELECT measurements_json FROM billing_usage_resolutions WHERE item_id=? AND active=1", (item_id,)).fetchone()
+            if resolution:
+                stored = _loaded(resolution["measurements_json"], [])
+                measurements = [(item["metric"], item["dimension"], Decimal(item["quantity"])) for item in stored]
+                pending_reason = None
         status = "pending"
         components: list[tuple[str, str, Decimal, dict[str, Any], int, int]] = []
         list_amount = 0
@@ -625,10 +910,12 @@ class BillingManager:
             reason = reason or "model_unmapped"
         elif measurements is None:
             reason = reason or "usage_unknown"
+        elif connection.execute("SELECT 1 FROM billing_sales_migration_conflicts WHERE model_alias=? AND status='pending'", (model_alias,)).fetchone():
+            reason = "sales_price_conflict"
         else:
             missing: list[str] = []
             for metric, resolution, quantity in measurements:
-                rate = self._rate_for(connection, model_alias, metric, resolution, usage_month)
+                rate = self._rate_for(connection, model_alias, metric, resolution, rate_policy_month)
                 if rate is None:
                     missing.append(f"{metric}:{resolution}" if resolution else metric)
                     continue
@@ -648,15 +935,15 @@ class BillingManager:
                 reason = None
         connection.execute(
             "INSERT INTO billing_usage_items(id,source_type,source_id,api_key_id,project_name,model_alias,"
-            "usage_month,billing_month,late_from_month,occurred_at,status,pending_reason,discount_bps,"
-            "list_amount_micros,net_amount_micros,rated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP) "
+            "usage_month,rate_policy_month,billing_month,late_from_month,occurred_at,status,pending_reason,discount_bps,"
+            "list_amount_micros,net_amount_micros,rated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP) "
             "ON CONFLICT(source_type,source_id) DO UPDATE SET model_alias=excluded.model_alias,billing_month=excluded.billing_month,"
-            "late_from_month=excluded.late_from_month,status=excluded.status,pending_reason=excluded.pending_reason,"
+            "rate_policy_month=excluded.rate_policy_month,late_from_month=excluded.late_from_month,status=excluded.status,pending_reason=excluded.pending_reason,"
             "discount_bps=excluded.discount_bps,list_amount_micros=excluded.list_amount_micros,"
             "net_amount_micros=excluded.net_amount_micros,rated_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP",
             (
                 item_id, source_type, source_id, api_key_id, project_name, model_alias or "unmapped",
-                usage_month, billing_month, late_from, occurred_at, status, reason,
+                usage_month, rate_policy_month, billing_month, late_from, occurred_at, status, reason,
                 terms["discount_bps"], list_amount if status == "rated" else None,
                 net_amount if status == "rated" else None,
             ),
@@ -665,7 +952,7 @@ class BillingManager:
         if status == "rated":
             for metric, resolution, quantity, rate, component_list, component_net in components:
                 connection.execute(
-                    "INSERT INTO billing_usage_components(item_id,metric,resolution,quantity,unit_size,rate_id,"
+                    "INSERT INTO billing_usage_components(item_id,metric,resolution,quantity,unit_size,sales_rate_id,"
                     "unit_price_micros,list_amount_micros,net_amount_micros) VALUES (?,?,?,?,?,?,?,?,?)",
                     (
                         item_id, metric, resolution, format(quantity, "f"), rate["unit_size"], rate["id"],
@@ -827,21 +1114,129 @@ class BillingManager:
             return None, "resolution_unknown"
         return [("video_second", resolution, Decimal(str(row["video_seconds"])))], None
 
+    @classmethod
+    def _sales_measurements(cls, row: dict[str, Any], rules: list[dict[str, Any]]) -> tuple[list[tuple[str, str, Decimal]] | None, str | None]:
+        """Translate only recorded quantities into the selected model sales contract."""
+        keys = {(rule["metric"], rule["dimension"]) for rule in rules}
+        metrics = {metric for metric, _ in keys}
+        if row["modality"] == "text":
+            if metrics - {"input_tokens", "cached_input_tokens", "output_tokens"}:
+                return None, "usage_unsupported"
+            if row.get("input_tokens") is None or row.get("output_tokens") is None:
+                return None, "usage_unknown"
+            total = int(row["input_tokens"])
+            cached = row.get("cached_input_tokens")
+            if cached is None and "cached_input_tokens" in metrics:
+                return None, "cached_usage_unknown"
+            cached = int(cached or 0)
+            if cached < 0 or cached > total:
+                return None, "usage_invalid"
+            if "cached_input_tokens" not in metrics:
+                cached = 0
+            dim = "" if ("input_tokens", "") in keys else cls._text_rate_dimension(str(row.get("model_alias") or ""), total)
+            result = [("input_tokens", dim, Decimal(total - cached)), ("output_tokens", dim, Decimal(row["output_tokens"]))]
+            if cached:
+                result.append(("cached_input_tokens", dim, Decimal(cached)))
+            return result, None
+        if row["modality"] == "image" and ("image", "") in keys:
+            if metrics - {"image"}:
+                return None, "usage_unsupported"
+            count = row.get("generated_images")
+            if count is None or int(count) <= 0:
+                return None, "usage_unknown"
+            return [("image", "", Decimal(count))], None
+        if row["modality"] == "video" and row.get("provider") == "vega" and "video_second" in metrics:
+            if metrics - {"video_second", "image"} or ("image" in metrics and ("image", "input:after_five") not in keys):
+                return None, "usage_unsupported"
+            metadata = _loaded(row.get("metadata_json"), {})
+            billing = _loaded(row.get("billing_metadata_json"), {})
+            usage = metadata.get("usage", {}).get("vega", {})
+            output = vega.number(usage.get("OutputSeconds"))
+            video_input = billing.get("containsVideoInput")
+            if output is None or output <= 0 or not isinstance(video_input, bool):
+                return None, "usage_unknown"
+            inputs = vega.number(usage.get("InputSeconds"))
+            if video_input and inputs is None:
+                return None, "usage_unknown"
+            if not video_input and inputs is not None and inputs > 0:
+                return None, "usage_invalid"
+            resolution = normalize_resolution(metadata.get("resolution") or billing.get("resolution"))
+            dimension = "" if ("video_second", "") in keys else f"{resolution}:{'video' if video_input else 'no_video'}"
+            if not resolution and dimension:
+                return None, "resolution_unknown"
+            result = [("video_second", dimension, output + (inputs if video_input else Decimal(0)))]
+            if ("image", "input:after_five") in keys:
+                images = vega.number(usage.get("InputImageCount"))
+                if images is None or images != images.to_integral_value():
+                    return None, "usage_unknown"
+                result.append(("image", "input:after_five", max(Decimal(0), images - 5)))
+            return result, None
+        if row["modality"] == "video" and "video_second" in metrics:
+            if metrics - {"video_second"}:
+                return None, "usage_unsupported"
+            seconds = row.get("video_seconds")
+            if seconds is None or Decimal(str(seconds)) <= 0:
+                return None, "usage_unknown"
+            metadata = _loaded(row.get("metadata_json"), {})
+            billing = _loaded(row.get("billing_metadata_json"), {})
+            resolution = normalize_resolution(metadata.get("resolution") or billing.get("resolution"), row.get("video_width"), row.get("video_height"))
+            dimension = "" if ("video_second", "") in keys else resolution
+            if dimension is None:
+                return None, "resolution_unknown"
+            return [("video_second", dimension, Decimal(str(seconds)))], None
+        if row["modality"] == "video" and "output_tokens" in metrics and any(d.endswith(":video") or d.endswith(":no_video") for _, d in keys):
+            metadata = _loaded(row.get("billing_metadata_json"), {})
+            if not isinstance(metadata.get("containsVideoInput"), bool):
+                return None, "video_input_unknown"
+        measured, reason = cls._relay_measurements(row)
+        if measured is None:
+            return None, reason
+        normalized: dict[tuple[str, str], Decimal] = {}
+        for metric, raw_dimension, quantity in measured:
+            dimension = _legacy_price_origin(raw_dimension)[1]
+            if (metric, dimension) not in keys and (metric, "") in keys:
+                dimension = ""
+            key = (metric, dimension)
+            normalized[key] = normalized.get(key, Decimal(0)) + quantity
+        if metrics - {metric for metric, _ in normalized}:
+            return None, "usage_unknown"
+        return [(metric, dimension, quantity) for (metric, dimension), quantity in normalized.items()], None
+
     def _collect_sources(self, connection: Any) -> set[tuple[str, str]]:
         touched: set[tuple[str, str]] = set()
+        cutoff = connection.execute("SELECT MIN(effective_month) FROM platform_meter_cutovers").fetchone()[0]
         relay_rows = connection.execute(
-            "SELECT u.*,m.modality,c.provider,m.capabilities_json,t.metadata_json,t.billing_metadata_json FROM inference_usage u "
+            "SELECT u.*,m.modality,c.provider,m.capabilities_json,t.metadata_json,t.billing_metadata_json,"
+            "t.created_at AS task_created_at,"
+            "p.status AS platform_status,p.metrics_json AS platform_metrics_json,"
+            "p.measurement_method AS platform_measurement_method,p.pending_reason AS platform_pending_reason "
+            "FROM inference_usage u "
             "JOIN model_catalog m ON m.alias=u.model_alias JOIN provider_channels c ON c.id=u.channel_id LEFT JOIN inference_tasks t ON t.id=u.task_id "
+            "LEFT JOIN platform_usage_measurements p ON p.usage_id=u.id "
             "WHERE u.status IN ('succeeded','unknown') ORDER BY u.created_at"
         ).fetchall()
         for raw in relay_rows:
             row = dict(raw)
-            measurements, reason = (None, "provider_outcome_unknown") if row["status"] == "unknown" else self._relay_measurements(row)
+            policy_month = timestamp_month(row.get("meter_policy_started_at") or row.get("task_created_at") or row["created_at"])
+            # Preserve the legacy completion-month rules unless a request crosses
+            # the platform cutover, or began under the new platform policy.
+            rate_month = policy_month if cutoff is not None and timestamp_month(row["created_at"]) >= cutoff else timestamp_month(row["created_at"])
+            sales_rules = self._resolved_sales_rates(row["model_alias"], rate_month)
+            if row["status"] == "unknown":
+                measurements, reason = None, "provider_outcome_unknown"
+            elif cutoff is not None and timestamp_month(row.get("meter_policy_started_at") or row.get("task_created_at") or row["created_at"]) >= cutoff:
+                platform = None if row["platform_status"] is None else {
+                    "status": row["platform_status"], "metrics_json": row["platform_metrics_json"],
+                    "measurement_method": row["platform_measurement_method"], "pending_reason": row["platform_pending_reason"],
+                }
+                measurements, reason = platform_sales_measurements(platform, sales_rules)
+            else:
+                measurements, reason = self._sales_measurements(row, sales_rules)
             self._upsert_item(
                 connection,
                 source_type="relay", source_id=row["id"], api_key_id=row["api_key_id"],
                 project_name=row["project_name"], model_alias=row["model_alias"],
-                occurred_at=row["created_at"], measurements=measurements, pending_reason=reason,
+                occurred_at=row["created_at"], measurements=measurements, pending_reason=reason, rate_policy_month=rate_month,
             )
             touched.add((row["project_name"], timestamp_month(row["created_at"])))
         legacy_rows = connection.execute(
@@ -1053,6 +1448,10 @@ class BillingManager:
                 "WHERE statement_id=? AND status='pending' GROUP BY model_alias,pending_reason",
                 (statement_id,),
             ).fetchall()
+            pending_items = connection.execute(
+                "SELECT id,source_type,source_id,api_key_id,model_alias,occurred_at,usage_month,rate_policy_month,pending_reason FROM billing_usage_items WHERE statement_id=? AND status='pending' ORDER BY occurred_at,id",
+                (statement_id,),
+            ).fetchall()
         payload = self._statement_payload(dict(row))
         payload["lines"] = [
             {
@@ -1073,7 +1472,45 @@ class BillingManager:
             for item in adjustments
         ]
         payload["pending"] = [dict(item) for item in pending]
+        payload["pendingItems"] = [dict(item, requiredRules=[{"metric": rule["metric"], "dimension": rule["dimension"], "unitSize": rule["unit_size"]} for rule in self._resolved_sales_rates(item["model_alias"], item["rate_policy_month"] or item["usage_month"])]) for item in pending_items]
         return payload
+
+    def resolve_usage(self, statement_id: str, item_id: str, measurements: list[dict[str, Any]], evidence: str, actor: AdminPrincipal, source_ip: str | None = None, user_agent: str | None = None) -> None:
+        evidence = evidence.strip()
+        if not evidence:
+            raise ApiError("请填写真实用量依据", 422, "billing_evidence_required")
+        parsed = []
+        seen = set()
+        for item in measurements:
+            metric = str(item.get("metric") or "").strip()
+            dimension = str(item.get("dimension") or "").strip()
+            try:
+                quantity = Decimal(str(item.get("quantity")))
+            except (InvalidOperation, TypeError, ValueError) as error:
+                raise ApiError("用量格式无效", 422, "billing_usage_invalid") from error
+            if metric not in RATE_METRICS or len(dimension) > 80 or _legacy_price_origin(dimension)[0] != "original" or not quantity.is_finite() or quantity < 0 or quantity > Decimal("1000000000000000") or (metric, dimension) in seen:
+                raise ApiError("用量指标、维度或数量无效", 422, "billing_usage_invalid")
+            seen.add((metric, dimension))
+            parsed.append({"metric": metric, "dimension": dimension, "quantity": format(quantity, "f")})
+        if not parsed:
+            raise ApiError("请填写真实用量", 422, "billing_usage_invalid")
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self._draft(connection, statement_id)
+            item = connection.execute("SELECT status,pending_reason,model_alias,usage_month,rate_policy_month FROM billing_usage_items WHERE id=? AND statement_id=?", (item_id, statement_id)).fetchone()
+            if item is None:
+                raise ApiError("待核算用量不存在", 404, "billing_usage_not_found")
+            permitted = {"usage_unknown", "cached_usage_unknown", "video_input_unknown", "resolution_unknown", "image_size_unknown", "embedding_input_unknown", "usage_dimension_unknown", "usage_invalid", "usage_unsupported"}
+            if item["status"] != "pending" or item["pending_reason"] not in permitted:
+                raise ApiError("该待核算项不能通过补录用量处理", 409, "billing_usage_resolution_forbidden")
+            rules = self._resolved_sales_rates(item["model_alias"], item["rate_policy_month"] or item["usage_month"])
+            required_metrics = {rule["metric"] for rule in rules}
+            valid_keys = {(rule["metric"], rule["dimension"]) for rule in rules}
+            if not required_metrics or {value["metric"] for value in parsed} != required_metrics or any((value["metric"], value["dimension"]) not in valid_keys for value in parsed):
+                raise ApiError("请按生效销售规则填写每项指标及有效维度", 422, "billing_usage_rule_mismatch")
+            connection.execute("UPDATE billing_usage_resolutions SET active=0 WHERE item_id=? AND active=1", (item_id,))
+            connection.execute("INSERT INTO billing_usage_resolutions(id,item_id,measurements_json,evidence,actor_id) VALUES (?,?,?,?,?)", (f"bres_{uuid.uuid4().hex}", item_id, json.dumps(parsed, ensure_ascii=False, separators=(",", ":")), evidence, actor.id))
+            self.database.write_admin_audit(actor=actor.username, actor_id=actor.id, source_ip=source_ip, user_agent=user_agent, action="billing.usage.resolve", target_type="billing_usage_item", target_id=item_id, after={"statementId": statement_id, "measurements": parsed, "evidence": evidence}, connection=connection)
 
     def _draft(self, connection: Any, statement_id: str) -> dict[str, Any]:
         row = connection.execute("SELECT * FROM billing_statements WHERE id=?", (statement_id,)).fetchone()

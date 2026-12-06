@@ -12,10 +12,10 @@ from app.billing import BillingManager, current_month, normalize_resolution
 from app.database import Database, SCHEMA
 from app.errors import ApiError
 from app.modeltop import (MODELTOP_FX, MODELTOP_IMAGE_IDS, MODELTOP_MODEL_CATALOG,
-                          MODELTOP_RATES, MODELTOP_VIDEO_IDS, image_token_measurements, modeltop_cny, modeltop_alias)
+                          MODELTOP_RATES, image_token_measurements, modeltop_cny, modeltop_alias)
 from app.security import ApiPrincipal
-from conftest import create_key, create_project
-from test_provider_relay import provision, relay_client
+from conftest import ADMIN_HEADERS, create_key, create_project
+from test_provider_relay import configure_test_bindings, provision, relay_client
 from test_billing import SUPER_ACTOR
 
 TASKS = "/api/v3/contents/generations/tasks"
@@ -36,6 +36,11 @@ def test_images_protocol_real_usage_billing_idempotency_logs(tmp_path, model):
     alias = modeltop_alias(model)
     with relay_client(tmp_path) as client:
         key_id, key, channel = provision(client, provider="modeltop", alias=alias, upstream_model="not-client-controlled")
+        client.app.state.billing.set_rate(alias, current_month(), {"rules": [
+            {"metric": "input_tokens", "dimension": "text", "unitSize": 1000000, "unitPriceYuan": "1"},
+            {"metric": "input_tokens", "dimension": "image", "unitSize": 1000000, "unitPriceYuan": "2"},
+            {"metric": "output_tokens", "dimension": "image", "unitSize": 1000000, "unitPriceYuan": "3"},
+        ]}, SUPER_ACTOR)
         client.app.state.provider_relay.transport = httpx.MockTransport(handler)
         headers = {"Authorization": "Bearer " + key, "Idempotency-Key": "image-once"}
         payload = {"model": alias, "prompt": "a cup", "n": 1, "response_format": "b64_json"}
@@ -50,58 +55,17 @@ def test_images_protocol_real_usage_billing_idempotency_logs(tmp_path, model):
             row = dict(connection.execute("SELECT u.*,m.modality,c.provider,t.metadata_json FROM inference_usage u JOIN model_catalog m ON m.alias=u.model_alias JOIN provider_channels c ON c.id=u.channel_id JOIN inference_tasks t ON t.id=u.task_id").fetchone())
             log = connection.execute("SELECT request_params_json,response_summary_json FROM request_logs WHERE path='/v1/images/generations' AND status_code=200 AND log_type='http' LIMIT 1").fetchone()
             assert json.loads(log[0])["body"] == payload
-            assert json.loads(log[1])["body"]["usage"] == usage
+            assert json.loads(log[1])["body"]["usage"] == response.json()["usage"]
+            assert response.json()["usage"] == {"input_tokens": 2, "input_images": 0, "output_images": 1, "total_tokens": 2}
             assert key not in log[0] + log[1] and "secret-modeltop" not in log[0] + log[1]
         measured, reason = client.app.state.billing._relay_measurements(row)
         assert reason is None and measured == [("input_tokens","modeltop:text",Decimal(28)),("input_tokens","modeltop:image",Decimal(194)),("output_tokens","modeltop:image",Decimal(4160))]
         rate = client.get("/v1/pricing",params={"model":alias},headers=headers).json()["data"][0]
         assert rate["currency"] == "CNY" and rate["prices"]
         internal = client.app.state.billing.get_rate(alias,current_month(),"modeltop")
-        assert internal["officialSource"]["fxRateToCny"] == str(MODELTOP_FX)
+        assert any(rate["source"].startswith("system:modeltop:") for rate in internal["referenceRates"])
         assert {r["dimension"] for r in internal["rules"]} >= {"text", "image"}
     assert len(calls) == 1
-
-
-@pytest.mark.parametrize("model", MODELTOP_VIDEO_IDS)
-def test_videos_pinned_key_idempotency_ownership_settlement(tmp_path, model):
-    alias = modeltop_alias(model)
-    calls=[]
-    def handler(request):
-        calls.append(request)
-        assert request.headers["authorization"] == "Bearer secret-modeltop-abcdefgh"
-        if request.method == "POST":
-            assert str(request.url) == "https://modeltop.ai/api/v3/contents/generations/tasks"
-            payload=json.loads(request.content)
-            assert payload["model"] == model and payload["duration"] == 4
-            return httpx.Response(200,json={"id":"upstream-one"})
-        assert str(request.url) == "https://modeltop.ai/api/v3/contents/generations/tasks/upstream-one"
-        return httpx.Response(200,json={"status":"succeeded","duration":4,"resolution":"480p","content":{"video_url":"https://example.com/video.mp4"},"usage":{"completion_tokens":40000,"total_tokens":40000}})
-    with relay_client(tmp_path) as client:
-        key_id,key,channel=provision(client,provider="modeltop",alias=alias,upstream_model="ignored")
-        relay=client.app.state.provider_relay
-        relay.transport=httpx.MockTransport(handler)
-        headers={"Authorization":"Bearer "+key,"Idempotency-Key":"video-once"}
-        payload={"model":alias,"content":[{"type":"text","text":"a boat"}],"duration":4,"resolution":"480p"}
-        response=client.post(TASKS,json=payload,headers=headers)
-        assert response.status_code==200,response.text
-        task_id=response.json()["id"]
-        assert client.post(TASKS,json=payload,headers=headers).json()==response.json()
-        relay.rotate_channel_secret(channel["id"],"rotated-secret-modeltop","owner")
-        relay.set_channel_status(channel["id"],False)
-        assert client.get("/v1/models",headers=headers).json()["data"]==[]
-        _,other=create_key(client,"relay_project","other")
-        assert client.get(TASKS+"/"+task_id,headers={"Authorization":"Bearer "+other}).status_code==404
-        done=client.get(TASKS+"/"+task_id,headers=headers)
-        assert done.status_code==200 and done.json()["status"]=="succeeded"
-        assert done.json()["model"]==alias and done.json()["usage"]["completion_tokens"]==40000
-        assert client.get(TASKS+"/"+task_id,headers=headers).status_code==200
-        assert client.delete(TASKS+"/"+task_id,headers=headers).status_code==422
-        with client.app.state.database.connect() as connection:
-            assert connection.execute("SELECT COUNT(*) FROM inference_usage").fetchone()[0]==1
-            row=dict(connection.execute("SELECT u.*,m.modality,c.provider,t.metadata_json,t.billing_metadata_json FROM inference_usage u JOIN model_catalog m ON m.alias=u.model_alias JOIN provider_channels c ON c.id=u.channel_id JOIN inference_tasks t ON t.id=u.task_id").fetchone())
-        measured,reason=client.app.state.billing._relay_measurements(row)
-        assert reason is None and measured==[("output_tokens","modeltop:480p:no_video",Decimal(40000))]
-    assert len(calls)==2
 
 
 @pytest.mark.parametrize("extra,code", [
@@ -153,14 +117,14 @@ def test_modeltop_upgrade_isolated_rates_and_channel_constraints(tmp_path):
     database.initialize()
     with database.connect() as c:
         assert c.execute("SELECT provider FROM provider_channels WHERE id='old'").fetchone()[0]=="byteplus_modelark"
-        assert c.execute("SELECT COUNT(*) FROM model_catalog WHERE provider='modeltop'").fetchone()[0]==6
+        assert c.execute("SELECT COUNT(*) FROM model_catalog WHERE provider='modeltop'").fetchone()[0]==3
         assert c.execute("SELECT COUNT(*) FROM project_model_bindings").fetchone()[0]==0
         assert c.execute("SELECT COUNT(*) FROM billing_model_rates").fetchone()[0]==count
         assert c.execute("SELECT unit_price_micros FROM billing_model_rates WHERE model_alias='gpt-image-2' AND metric='output_tokens'").fetchone()[0]==123
         assert c.execute("PRAGMA integrity_check").fetchone()[0]=="ok" and c.execute("PRAGMA foreign_key_check").fetchall()==[]
     assert modeltop_cny("30")==Decimal("201.194820")
     assert normalize_resolution("4K")=="4k"
-    assert MODELTOP_RATES["dreamina-seedance-2.0"][-2][1]=="modeltop:4k:no_video"
+    assert not any(alias.startswith("dreamina-seedance-") for alias in MODELTOP_RATES)
 
 
 @pytest.mark.parametrize("kind", ["error", "empty"])
@@ -181,12 +145,11 @@ def test_same_model_switches_channel_price_and_capabilities_without_duplicate_al
         relay=client.app.state.provider_relay
         billing=client.app.state.billing
         month=current_month()
-        rules=billing.get_rate("gpt-image-2",month)["rules"]
-        billing.set_rate("gpt-image-2",month,{"rules":rules+[{"metric":"image","dimension":"","unitSize":1,"unitPriceYuan":"0.300000"}]},SUPER_ACTOR)
+        billing.set_rate("gpt-image-2",month,{"rules":[{"metric":"image","dimension":"","unitSize":1,"unitPriceYuan":"0.300000"}]},SUPER_ACTOR)
         billing.set_project_terms("relay_project",month,True,10000,SUPER_ACTOR)
         listed=relay.project_models("relay_project")
         model=next(m for m in listed if m["model"]=="gpt-image-2")
-        assert model["providers"]==["maxmodel","modeltop"]
+        assert model["providers"]==["modeltop", "maxmodel"]
         assert sum(m["id"]=="gpt-image-2" for m in relay.catalog())==1
         calls=[]
         def handler(request):
@@ -200,43 +163,31 @@ def test_same_model_switches_channel_price_and_capabilities_without_duplicate_al
         relay.transport=httpx.MockTransport(handler)
         headers={"Authorization":"Bearer "+key}
         prices=client.get("/v1/pricing?model=gpt-image-2",headers=headers).json()["data"][0]
-        assert prices["provider"]=="modeltop" and all(p["metric"]!="image" for p in prices["prices"])
+        assert "provider" not in prices and len(prices["prices"])==1 and prices["prices"][0]["metric"]=="image"
         assert all(not str(p["dimension"]).startswith("modeltop:") for p in prices["prices"])
         assert client.post("/v1/images/generations",json={"model":"gpt-image-2","prompt":"cup"},headers={**headers,"Idempotency-Key":"on-modeltop"}).status_code==200
-        maxmodel=relay.create_channel(project_name="relay_project",name="other",provider="maxmodel",config={},secret="maxmodel-test-key",actor_id="owner")
-        relay.set_project_models("relay_project",[{"model":"gpt-image-2","channelId":maxmodel["id"],"enabled":True}],"admin")
-        assert relay.resolve(ApiPrincipal(key_id,"relay_project"),"gpt-image-2").provider=="maxmodel"
+        other=relay.create_channel(project_name="relay_project",name="other",provider="modeltop",config={},secret="modeltop-test-key",actor_id="owner")
+        configure_test_bindings(relay, "relay_project",[{"model":"gpt-image-2","channelId":other["id"],"enabled":True}],"admin")
+        assert relay.resolve(ApiPrincipal(key_id,"relay_project"),"gpt-image-2").channel_id==other["id"]
         prices=client.get("/v1/pricing?model=gpt-image-2",headers=headers).json()["data"][0]
-        assert prices["provider"]=="maxmodel" and len(prices["prices"])==1 and prices["prices"][0]["metric"]=="image"
-        assert client.post("/v1/images/generations",json={"model":"gpt-image-2","prompt":"cup"},headers={**headers,"Idempotency-Key":"on-maxmodel"}).status_code==200
+        assert "provider" not in prices and len(prices["prices"])==1 and prices["prices"][0]["metric"]=="image"
+        assert client.post("/v1/images/generations",json={"model":"gpt-image-2","prompt":"cup"},headers={**headers,"Idempotency-Key":"on-other"}).status_code==200
         asyncio.run(billing.reconcile("relay_project",month))
         with client.app.state.database.connect() as c:
             components=c.execute("SELECT metric,resolution,net_amount_micros FROM billing_usage_components ORDER BY resolution").fetchall()
             assert ("image","",300000) in [tuple(x) for x in components]
-            assert ("output_tokens","modeltop:image",20119) in [tuple(x) for x in components]
+            assert [tuple(x) for x in components].count(("image","",300000)) == 2
             assert c.execute("SELECT COUNT(*) FROM billing_usage_items WHERE status='rated'").fetchone()[0]==2
         assert len(calls)==2
 
 
-def test_old_video_remains_on_modeltop_after_switching_to_byteplus(tmp_path):
+def test_modeltop_video_models_are_removed_from_channel_catalog(tmp_path):
     with relay_client(tmp_path) as client:
-        _,key,channel=provision(client,provider="modeltop",alias="dreamina-seedance-2.5",upstream_model="ignored")
         relay=client.app.state.provider_relay
-        calls=[]
-        def handler(request):
-            calls.append(request)
-            assert request.url.host=="modeltop.ai"
-            assert request.headers["authorization"]=="Bearer secret-modeltop-abcdefgh"
-            if request.method=="POST":return httpx.Response(200,json={"id":"pinned"})
-            return httpx.Response(200,json={"status":"succeeded","duration":4,"resolution":"480p","content":{"video_url":"https://example.com/a.mp4"},"usage":{"completion_tokens":40000}})
-        relay.transport=httpx.MockTransport(handler)
-        headers={"Authorization":"Bearer "+key}
-        task=client.post(TASKS,json={"model":"dreamina-seedance-2.5","duration":4,"content":[{"type":"text","text":"cup"}]},headers=headers).json()["id"]
-        byteplus=relay.create_channel(project_name="relay_project",name="byteplus",provider="byteplus_modelark",config={},secret="byteplus-secret",actor_id="owner")
-        relay.set_project_models("relay_project",[{"model":"dreamina-seedance-2.5","channelId":byteplus["id"],"enabled":True}],"admin")
-        assert next(m for m in relay.project_models("relay_project") if m["model"]=="dreamina-seedance-2.5")["upstreamModel"]=="dreamina-seedance-2-5-260628"
-        assert client.get(TASKS+"/"+task,headers=headers).json()["status"]=="succeeded"
-        assert len(calls)==2
+        catalog={model["id"]:model for model in relay.catalog()}
+        for alias in ("dreamina-seedance-2.5","dreamina-seedance-2.0","dreamina-seedance-2.0-fast","dreamina-seedance-2.0-mini"):
+            assert catalog[alias]["providers"]==["byteplus_modelark"]
+        assert not any(alias.endswith("-filter-off") for alias in catalog)
 
 
 @pytest.mark.parametrize("details,expected",[
@@ -312,3 +263,59 @@ def test_price_rule_validation(prices):
 def test_existing_embedding_audio_price_forms_remain_compatible(model,prices,metric):
     assert BillingManager._rate_rows(model,prices)[0][0]==metric
     assert BillingManager._editable_rule_templates(model)[0]["metric"]==metric
+
+
+def test_idempotent_video_replay_survives_primary_channel_switch(tmp_path):
+    calls = []
+    def handler(request):
+        calls.append(request)
+        assert request.headers['authorization'] == 'Bearer secret-byteplus_modelark-abcdefgh'
+        if request.method == 'POST':
+            return httpx.Response(200, json={'id': 'upstream-pinned'})
+        return httpx.Response(200, json={'status': 'succeeded', 'duration': 4, 'resolution': '4k', 'content': {'video_url': 'https://example.com/video.mp4'}, 'usage': {'completion_tokens': 40000}})
+    with relay_client(tmp_path) as client:
+        _, key, original = provision(client, provider='byteplus_modelark', alias='dreamina-seedance-2.0', upstream_model='ignored')
+        relay = client.app.state.provider_relay
+        relay.transport = httpx.MockTransport(handler)
+        headers = {'Authorization': 'Bearer ' + key, 'Idempotency-Key': 'switch-replay'}
+        payload = {'model': 'dreamina-seedance-2.0', 'duration': 4, 'resolution': '4k', 'content': [{'type': 'text', 'text': 'test'}]}
+        first = client.post(TASKS, headers=headers, json=payload)
+        assert first.status_code == 200, first.text
+        secondary = relay.create_channel(project_name='relay_project', name='byteplus-secondary', provider='byteplus_modelark', config={}, secret='byteplus-secondary-secret', actor_id='owner')
+        group = client.put('/api/internal/project/relay_project/models/dreamina-seedance-2.0/channels', headers=ADMIN_HEADERS, json={'version': 1, 'enabled': True, 'channels': [{'channelId': original['id'], 'weight': 1}, {'channelId': secondary['id'], 'weight': 1}]})
+        assert group.status_code == 200, group.text
+        relay.database.initialize()
+        configured = client.get('/api/internal/project/relay_project/models', headers=ADMIN_HEADERS).json()['models']
+        assert {member['channelId'] for member in next(model for model in configured if model['model'] == 'dreamina-seedance-2.0')['channels']} == {original['id'], secondary['id']}
+        public_price = client.get('/v1/pricing', params={'model': 'dreamina-seedance-2.0'}, headers=headers).json()['data'][0]
+        assert "provider" not in public_price
+        relay.rotate_channel_secret(original['id'], 'rotated-secret-byteplus', 'owner')
+        repeated = client.post(TASKS, headers=headers, json=payload)
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json() == first.json()
+        _, another_key = create_key(client, 'relay_project', 'another-key')
+        assert any(m['id'] == 'dreamina-seedance-2.0' for m in client.get('/v1/models', headers={'Authorization': 'Bearer ' + another_key}).json()['data'])
+        assert client.get(TASKS + '/' + first.json()['id'], headers={'Authorization': 'Bearer ' + another_key}).status_code == 404
+        assert client.get(TASKS + '/' + first.json()['id'], headers=headers).status_code == 200
+        assert len(calls) == 2 and all(request.url.host == 'ark.ap-southeast.bytepluses.com' for request in calls)
+
+
+def test_idempotent_image_replay_survives_channel_capability_change(tmp_path):
+    calls = []
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={'created': 1, 'data': [{'b64_json': 'aW1hZ2U='}, {'b64_json': 'aW1hZ2U='}]})
+    with relay_client(tmp_path) as client:
+        _, key, original = provision(client, provider='modeltop', alias='gpt-image-2', upstream_model='ignored')
+        relay = client.app.state.provider_relay
+        relay.transport = httpx.MockTransport(handler)
+        headers = {'Authorization': 'Bearer ' + key, 'Idempotency-Key': 'image-switch'}
+        payload = {'model': 'gpt-image-2', 'prompt': 'test', 'n': 2, 'response_format': 'b64_json'}
+        first = client.post('/v1/images/generations', headers=headers, json=payload)
+        assert first.status_code == 200, first.text
+        second = relay.create_channel(project_name='relay_project', name='other', provider='modeltop', config={}, secret='modeltop-secret', actor_id='owner')
+        relay.set_model_channel_group('relay_project', 'gpt-image-2', [{'channelId': original['id'], 'weight': 1}, {'channelId': second['id'], 'weight': 1}], True, 1, 'admin')
+        repeated = client.post('/v1/images/generations', headers=headers, json=payload)
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json() == first.json()
+        assert len(calls) == 1

@@ -1,0 +1,79 @@
+import type { ReactNode } from "react";
+
+type ActionSlot = ReactNode;
+
+export function ConsolePageHeading({
+  title,
+  description,
+  actions,
+}: {
+  title: string;
+  description?: string;
+  actions?: ActionSlot;
+}) {
+  return (
+    <header className="consolePageHeading">
+      <div>
+        <h2>{title}</h2>
+        {description && <p>{description}</p>}
+      </div>
+      {actions && <div className="consolePageActions">{actions}</div>}
+    </header>
+  );
+}
+
+export function ConsoleSectionHeading({
+  title,
+  description,
+  actions,
+}: {
+  title: string;
+  description?: string;
+  actions?: ActionSlot;
+}) {
+  return (
+    <header className="consoleSectionHeading">
+      <div><h3>{title}</h3>{description && <p>{description}</p>}</div>
+      {actions && <div className="consoleSectionActions">{actions}</div>}
+    </header>
+  );
+}
+
+export function ConsoleMetrics({
+  items,
+}: {
+  items: Array<{ label: string; value: ReactNode; note?: string; tone?: "alert"; busy?: boolean; valueLabel?: string }>;
+}) {
+  return (
+    <div className="consoleMetrics" aria-label="关键指标">
+      {items.map((item) => (
+        <article className={"consoleMetric" + (item.tone === "alert" ? " is-alert" : "")} key={item.label} aria-busy={item.busy ?? false}>
+          <span>{item.label}</span><strong aria-label={item.valueLabel}>{item.value}</strong>{item.note && <small>{item.note}</small>}
+        </article>
+      ))}
+    </div>
+  );
+}
+
+export function ConsoleEmptyState({
+  title,
+  description,
+  action,
+}: {
+  title: string;
+  description?: string;
+  action?: ActionSlot;
+}) {
+  return (
+    <div className="consoleEmptyState">
+      <span aria-hidden="true" />
+      <h3>{title}</h3>
+      {description && <p>{description}</p>}
+      {action && <div>{action}</div>}
+    </div>
+  );
+}
+
+export function ConsoleLoadingState({ label }: { label: string }) {
+  return <div className="consoleLoadingState" role="status" aria-live="polite"><span aria-hidden="true" />{label}</div>;
+}

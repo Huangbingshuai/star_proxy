@@ -1,14 +1,49 @@
 from typing import Annotated, Any
+import asyncio
 import json
 
 from fastapi import APIRouter, Body, Header, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from ..errors import ApiError
-from ..security import PrincipalDependency
+from ..security import PrincipalDependency, ModelPrincipalDependency, acquire_model_quota
+from ..toc_requests import failed_request_outcome, reserve_toc_request
+from ..platform_media_fetch import MediaFetchError, open_media_stream
 
 
 router = APIRouter(prefix="/v1", tags=["OpenAI兼容模型中转"])
+
+
+@router.get("/media/{token}", name="platform_media")
+async def platform_media(token: str, request: Request):
+    """Serve only an encrypted, short-lived media resource registered by a successful model result."""
+    resource = request.app.state.provider_relay.media_resources.resolve(token)
+    try:
+        stream = await run_in_threadpool(
+            open_media_stream,
+            resource["url"],
+            allowed_hosts=resource["allowed_hosts"],
+            timeout_seconds=180,
+        )
+    except MediaFetchError as error:
+        raise ApiError("生成媒体暂时不可用", 502, "platform_media_unavailable") from error
+    headers = {
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": "inline",
+        "Accept-Ranges": "none",
+    }
+    if stream.content_length is not None:
+        headers["Content-Length"] = str(stream.content_length)
+
+    def chunks():
+        try:
+            yield from stream.iter_chunks()
+        finally:
+            stream.close()
+
+    return StreamingResponse(chunks(), media_type=stream.content_type, headers=headers)
 
 FORBIDDEN_ROUTE_FIELDS = {
     "provider", "channel", "channel_id", "base_url", "api_key", "project", "project_name"
@@ -65,6 +100,18 @@ def _payload(value: Any) -> dict[str, Any]:
     return dict(value)
 
 
+def _check_image_rate(request: Request, principal, alias: str, payload: dict, idempotency_key: str | None) -> str:
+    from ..provider_relay import _request_hash
+    relay = request.app.state.provider_relay
+    relay.require_enabled()
+    existing = relay._find_idempotent_task(principal, 'image', idempotency_key, _request_hash('image', payload)) if idempotency_key else None
+    if existing and existing['project_name'] != principal.project_name:
+        raise ApiError('生图任务不存在', 404, 'image_task_not_found')
+    return request.app.state.model_rate.check(
+        principal, existing['model_alias'] if existing else alias, 'inference', existing_task=bool(existing), request_state=request.scope['state']
+    )
+
+
 @router.get("/models")
 def models(request: Request, principal: PrincipalDependency) -> dict:
     return {"object": "list", "data": request.app.state.provider_relay.available_models(principal)}
@@ -99,37 +146,68 @@ async def _text(
     if "stream" in payload and not isinstance(payload["stream"], bool):
         raise ApiError("stream必须是布尔值", 422, "stream_parameter_invalid", details={"param": "stream"})
     alias = str(payload["model"]).strip()
+    request.app.state.provider_relay.require_enabled()
+    alias = request.app.state.model_rate.check(principal, alias, 'inference', request_state=request.scope['state'])
+    await acquire_model_quota(request, principal)
+    reservation = await reserve_toc_request(
+        request, principal, alias=alias, operation=operation, payload=payload,
+    )
+    payload = reservation["payload"]
+    reservation_id = reservation["reservationId"]
     stream = payload.get("stream") is True
     if stream:
-        route = request.app.state.provider_relay.validate_text_operation(
-            principal, alias, operation, stream=True
-        )
-        # Reject invalid Vega media/headers before sending a successful SSE status.
-        if route.provider == "vega":
-            from .. import vega_vl
-            vega_vl.validate_payload(payload, pro=not route.capabilities.get("textOnly", True))
-            vega_vl.session_header(principal, request.headers.get("Tx-User-Session-Id"))
+        try:
+            route = request.app.state.provider_relay.validate_text_operation(
+                principal, alias, operation, stream=True, payload=payload, resilient=True
+            )
+            request.app.state.provider_relay.validate_deepseek_text_payload(route, operation, payload)
+        except BaseException as error:
+            request.app.state.toc_wallet.finish_request(
+                reservation_id, outcome=failed_request_outcome(error),
+            )
+            raise
         async def events():
+            stream_error: BaseException | None = None
             try:
                 async for chunk in request.app.state.provider_relay.text_stream(principal, alias, operation, payload,
-                    user_session_id=request.headers.get("Tx-User-Session-Id")):
+                    user_session_id=request.headers.get("Tx-User-Session-Id"), route=route,
+                    request_id=getattr(request.state, "request_id", None)):
                     yield chunk
             except ApiError as error:
+                stream_error = error
                 # Headers are already sent; return a structured SSE error,
                 # never a misleading successful EOF or a second HTTP response.
-                data = {"error": {"code": error.code, "message": error.message,
-                                  "details": error.details},
-                        "request_id": getattr(request.state, "request_id", None)}
+                from ..platform_errors import public_model_error
+                _, data, _ = public_model_error(error, getattr(request.state, "request_id", None))
                 yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8")
+            except asyncio.CancelledError as error:
+                stream_error = error
+                raise
+            finally:
+                outcome = "completed" if stream_error is None else failed_request_outcome(stream_error)
+                await asyncio.shield(asyncio.to_thread(
+                    request.app.state.toc_wallet.finish_request,
+                    reservation_id,
+                    outcome=outcome,
+                ))
 
         return StreamingResponse(
             events(),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
-    data, request_id = await request.app.state.provider_relay.text_json(
-        principal, alias, operation, payload, user_session_id=request.headers.get("Tx-User-Session-Id")
-    )
+    request_id = getattr(request.state, "request_id", None)
+    try:
+        data, request_id = await request.app.state.provider_relay.text_json(
+            principal, alias, operation, payload, user_session_id=request.headers.get("Tx-User-Session-Id"),
+            request_id=request_id,
+        )
+    except BaseException as error:
+        request.app.state.toc_wallet.finish_request(
+            reservation_id, outcome=failed_request_outcome(error),
+        )
+        raise
+    request.app.state.toc_wallet.finish_request(reservation_id)
     headers = {"X-Request-Id": request_id} if request_id else None
     return JSONResponse(content=data, headers=headers)
 
@@ -137,7 +215,7 @@ async def _text(
 @router.post("/chat/completions")
 async def chat_completions(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
 ):
     return await _text("chat", request, principal, raw)
@@ -146,7 +224,7 @@ async def chat_completions(
 @router.post("/responses")
 async def responses(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
 ):
     return await _text("responses", request, principal, raw)
@@ -155,7 +233,7 @@ async def responses(
 @router.post("/images/generations")
 async def images_generations(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ):
@@ -183,9 +261,30 @@ async def images_generations(
     if idempotency_key is not None and not (1 <= len(idempotency_key) <= 128):
         raise ApiError("Idempotency-Key长度无效", 422, "idempotency_key_invalid")
     alias = str(payload["model"]).strip()
-    data = await request.app.state.provider_relay.generate_image(
-        principal, alias, payload, idempotency_key
+    alias = _check_image_rate(request, principal, alias, payload, idempotency_key)
+    await acquire_model_quota(request, principal)
+    reservation = await reserve_toc_request(
+        request, principal, alias=alias, operation="image", payload=payload,
+        idempotency_key=idempotency_key,
     )
+    payload = reservation["payload"]
+    reservation_id = reservation["reservationId"]
+    try:
+        data = await request.app.state.provider_relay.generate_image(
+            principal, alias, payload, idempotency_key
+        )
+    except BaseException as error:
+        task_id = request.app.state.toc_wallet.find_task_id(principal.id, "image", idempotency_key)
+        if not task_id and isinstance(getattr(error, "details", None), dict):
+            task_id = error.details.get("taskId")
+        request.app.state.toc_wallet.finish_request(
+            reservation_id,
+            outcome=failed_request_outcome(error),
+            task_id=task_id,
+        )
+        raise
+    task_id = request.app.state.toc_wallet.find_task_id(principal.id, "image", idempotency_key)
+    request.app.state.toc_wallet.finish_request(reservation_id, task_id=task_id)
     return JSONResponse(content=data)
 
 
@@ -210,8 +309,12 @@ async def _embedding(
     dimensions = payload.get("dimensions")
     if dimensions is not None and dimensions not in {1024, 2048}:
         raise ApiError("dimensions仅支持1024或2048", 422, "embedding_dimensions_invalid")
+    request.app.state.provider_relay.require_enabled()
+    alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference', request_state=request.scope['state'])
+    await acquire_model_quota(request, principal)
     data, request_id = await request.app.state.provider_relay.embeddings(
-        principal, str(payload["model"]).strip(), payload, multimodal=multimodal
+        principal, alias, payload, multimodal=multimodal,
+        request_id=getattr(request.state, "request_id", None),
     )
     return JSONResponse(content=data, headers={"X-Request-Id": request_id})
 
@@ -219,7 +322,7 @@ async def _embedding(
 @router.post("/embeddings")
 async def embeddings(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
 ):
     return await _embedding(request, principal, raw, multimodal=False)
@@ -228,7 +331,7 @@ async def embeddings(
 @router.post("/embeddings/multimodal")
 async def multimodal_embeddings(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
 ):
     return await _embedding(request, principal, raw, multimodal=True)
@@ -237,23 +340,26 @@ async def multimodal_embeddings(
 @router.post("/audio/speech")
 async def audio_speech(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
 ):
     payload = _payload(raw)
     unknown = sorted(set(payload) - SPEECH_FIELDS)
     if unknown:
         raise ApiError("语音合成请求包含不支持的字段", 422, "audio_parameter_unsupported", details={"fields": unknown})
-    content, media_type, request_id = await request.app.state.provider_relay.synthesize_speech(
-        principal, str(payload["model"]).strip(), payload
+    request.app.state.provider_relay.require_enabled()
+    alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference', request_state=request.scope['state'])
+    await acquire_model_quota(request, principal)
+    content, media_type, headers = await request.app.state.provider_relay.synthesize_speech(
+        principal, alias, payload, request_id=getattr(request.state, "request_id", None)
     )
-    return Response(content=content, media_type=media_type, headers={"X-Request-Id": request_id})
+    return Response(content=content, media_type=media_type, headers=headers)
 
 
 @router.post("/audio/transcriptions")
 async def audio_transcriptions(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ):
@@ -264,7 +370,8 @@ async def audio_transcriptions(
     if idempotency_key is not None and not (1 <= len(idempotency_key) <= 128):
         raise ApiError("Idempotency-Key长度无效", 422, "idempotency_key_invalid")
     data = await request.app.state.provider_relay.create_transcription(
-        principal, str(payload["model"]).strip(), payload, idempotency_key
+        principal, str(payload["model"]).strip(), payload, idempotency_key,
+        acquire_quota=lambda: acquire_model_quota(request, principal), request_state=request.scope['state'],
     )
     return JSONResponse(content=data, status_code=202)
 
@@ -273,22 +380,30 @@ async def audio_transcriptions(
 async def audio_transcription_status(
     task_id: str,
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
 ):
+    task = request.app.state.provider_relay.get_local_task(principal, task_id)
+    if task['operation'] != 'transcription':
+        raise ApiError('录音识别任务不存在', 404, 'transcription_task_not_found')
+    request.app.state.model_rate.check(principal, task['model_alias'], 'query', existing_task=True, request_state=request.scope['state'])
+    await acquire_model_quota(request, principal)
     return JSONResponse(content=await request.app.state.provider_relay.refresh_transcription(principal, task_id))
 
 
 @router.post("/audio/generations")
 async def audio_generations(
     request: Request,
-    principal: PrincipalDependency,
+    principal: ModelPrincipalDependency,
     raw: Annotated[dict[str, Any], Body()],
 ):
     payload = _payload(raw)
     unknown = sorted(set(payload) - AUDIO_GENERATION_FIELDS)
     if unknown:
         raise ApiError("音频生成请求包含不支持的字段", 422, "audio_parameter_unsupported", details={"fields": unknown})
+    request.app.state.provider_relay.require_enabled()
+    alias = request.app.state.model_rate.check(principal, str(payload["model"]).strip(), 'inference', request_state=request.scope['state'])
+    await acquire_model_quota(request, principal)
     data, request_id = await request.app.state.provider_relay.generate_audio(
-        principal, str(payload["model"]).strip(), payload
+        principal, alias, payload
     )
     return JSONResponse(content=data, headers={"X-Request-Id": request_id})
