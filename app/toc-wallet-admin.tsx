@@ -4,6 +4,7 @@ import { CheckCircle2, CircleDollarSign, LoaderCircle, RefreshCw, RotateCcw, Wal
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
 import type { AdminApi } from "./admin-api";
+import DialogBackdrop from "./dialog-backdrop";
 
 type WalletAccount = {
   accountId: string;
@@ -93,7 +94,7 @@ function usageDescription(review: PendingReview) {
     usage.videoSeconds != null ? `视频 ${usage.videoSeconds} 秒` : "",
     usage.videoWidth && usage.videoHeight ? `${usage.videoWidth}×${usage.videoHeight}` : "",
   ].filter(Boolean);
-  return details.join(" · ") || "系统记录的计量明细不完整";
+  return details.join("  /  ") || "系统记录的计量明细不完整";
 }
 
 const entryNames: Record<LedgerEntry["entryType"], string> = {
@@ -312,7 +313,6 @@ export default function TocWalletAdmin({ adminApi }: { adminApi: AdminApi }) {
       <section className="panel tocWalletHero">
         <div className="tocWalletHeroIcon"><Wallet size={22} /></div>
         <div>
-          <small>TOC CREDIT</small>
           <h3>ToC 免费额度</h3>
           <p>由普通管理员手动发放；客户账户下的全部 API Key 共用同一余额。</p>
         </div>
@@ -346,7 +346,7 @@ export default function TocWalletAdmin({ adminApi }: { adminApi: AdminApi }) {
                   <span className="tocWalletAccountIdentity"><b>{account.email}</b><small>{account.accountId}</small></span>
                   <span className={`billingStatus ${account.reviewRequired ? "disabled" : account.status === "active" ? "enabled" : "disabled"}`}>{account.reviewRequired ? "待核对" : account.status === "active" ? "有效" : account.status === "pending_email" ? "待验证" : "已停用"}</span>
                   <span className="tocWalletBalance"><small>可用余额</small><strong>{money(account.availableYuan)}</strong></span>
-                  <span className="tocWalletAccountMeta">预占 {money(account.reservedYuan)} · 活跃 Key {account.activeKeyCount}/{account.keyCount}</span>
+                  <span className="tocWalletAccountMeta">预占 {money(account.reservedYuan)}  /  活跃 Key {account.activeKeyCount}/{account.keyCount}</span>
                 </button>
               ))}
             </div>
@@ -357,7 +357,7 @@ export default function TocWalletAdmin({ adminApi }: { adminApi: AdminApi }) {
           <>
             <section className="panel tocWalletOperations">
               <header className="panelHead">
-                <div><span className="relaySectionLabel"><CircleDollarSign size={14} />额度操作</span><h3>{selectedAccount.email}</h3><p>可用 {money(selectedAccount.availableYuan)} · 预占 {money(selectedAccount.reservedYuan)}</p></div>
+                <div><span className="relaySectionLabel"><CircleDollarSign size={14} />额度操作</span><h3>{selectedAccount.email}</h3><p>可用 {money(selectedAccount.availableYuan)}  /  预占 {money(selectedAccount.reservedYuan)}</p></div>
                 <span className={`billingStatus ${selectedAccount.status === "active" ? "enabled" : "disabled"}`}>{selectedAccount.status === "active" ? "可发放" : "不可发放"}</span>
               </header>
               {selectedAccount.reviewRequired && <div className="formError tocWalletNotice" role="alert">该账户的模型调用已冻结，待核对原因：{selectedAccount.reviewReason || "真实费用超过请求预占上限"}</div>}
@@ -389,7 +389,7 @@ export default function TocWalletAdmin({ adminApi }: { adminApi: AdminApi }) {
                   <div className="tocWalletReviewList">
                     {reviews.map((review) => (
                       <article className="tocWalletReviewRow" key={review.reservationId}>
-                        <div className="tocWalletReviewIdentity"><b>{review.model} · {review.operation}</b><small>{usageDescription(review)}</small><code>{review.reservationId}</code></div>
+                        <div className="tocWalletReviewIdentity"><b>{review.model}  /  {review.operation}</b><small>{usageDescription(review)}</small><code>{review.reservationId}</code></div>
                         <div className="tocWalletReviewAmounts"><span>原预占 <b>{money(review.reservedYuan)}</b></span><span>真实费用 <b>{review.actualYuan ? money(review.actualYuan) : "待确认"}</b></span><span>需追加余额 <b>{money(review.additionalChargeYuan)}</b></span></div>
                         {review.settlementSupported ? <button className="primary" onClick={() => { setReviewToSettle(review); setReviewPassword(""); }} disabled={Boolean(busy)}>核对并结算</button> : <span className="tocWalletReviewUnavailable">用量或价目快照不完整，暂不能结算</span>}
                       </article>
@@ -421,23 +421,23 @@ export default function TocWalletAdmin({ adminApi }: { adminApi: AdminApi }) {
       </div>
 
       {reverseEntry && (
-        <div className="modalBackdrop" role="presentation">
+        <DialogBackdrop>
           <section className="tocWalletReverseDialog" role="dialog" aria-modal="true" aria-labelledby="toc-wallet-reverse-title">
             <header><span><RotateCcw size={19} /></span><div><h3 id="toc-wallet-reverse-title">冲销额度记录</h3><p>系统会追加一条反向账本，不会删除原记录。</p></div><button className="iconButton" onClick={() => setReverseEntry(null)} aria-label="关闭冲销对话框"><X size={16} /></button></header>
-            <p className="tocWalletReverseValue">{entryNames[reverseEntry.entryType]} · {money(reverseEntry.availableDeltaYuan)}</p>
+            <p className="tocWalletReverseValue">{entryNames[reverseEntry.entryType]}  /  {money(reverseEntry.availableDeltaYuan)}</p>
             <form onSubmit={(event) => void submitReverse(event)}>
               <label>冲销原因<input value={reverseReason} onChange={(event) => setReverseReason(event.target.value)} maxLength={500} required /></label>
               <label>当前管理员密码<input type="password" autoComplete="current-password" value={reversePassword} onChange={(event) => setReversePassword(event.target.value)} required /></label>
               <footer><button type="button" className="secondary" onClick={() => setReverseEntry(null)}>取消</button><button className="primary" disabled={busy === "reverse"}>{busy === "reverse" ? <LoaderCircle size={15} className="spin" /> : <RotateCcw size={15} />}确认冲销</button></footer>
             </form>
           </section>
-        </div>
+        </DialogBackdrop>
       )}
 
       {reviewToSettle && (
-        <div className="modalBackdrop" role="presentation">
+        <DialogBackdrop>
           <section className="tocWalletReverseDialog" role="dialog" aria-modal="true" aria-labelledby="toc-wallet-review-title">
-            <header><span><CircleDollarSign size={19} /></span><div><h3 id="toc-wallet-review-title">核对并结算真实用量</h3><p>{reviewToSettle.model} · {formatTime(reviewToSettle.createdAt)}</p></div><button className="iconButton" onClick={() => setReviewToSettle(null)} aria-label="关闭核对对话框"><X size={16} /></button></header>
+            <header><span><CircleDollarSign size={19} /></span><div><h3 id="toc-wallet-review-title">核对并结算真实用量</h3><p>{reviewToSettle.model}  /  {formatTime(reviewToSettle.createdAt)}</p></div><button className="iconButton" onClick={() => setReviewToSettle(null)} aria-label="关闭核对对话框"><X size={16} /></button></header>
             <div className="tocWalletReviewSummary"><span>原预占 {money(reviewToSettle.reservedYuan)}</span><span>系统核算真实费用 {money(reviewToSettle.actualYuan ?? "0.000000")}</span><span>需从可用余额追加 {money(reviewToSettle.additionalChargeYuan)}</span><small>{usageDescription(reviewToSettle)}</small></div>
             <p className="tocWalletReviewHint">系统会重新核算上游成功用量与受理时价目。若可用余额不足，请先关闭本窗口发放额度，再重新核对。</p>
             <form onSubmit={(event) => void submitReviewSettlement(event)}>
@@ -446,7 +446,7 @@ export default function TocWalletAdmin({ adminApi }: { adminApi: AdminApi }) {
               <footer><button type="button" className="secondary" onClick={() => setReviewToSettle(null)}>取消</button><button className="primary" disabled={busy === "review"}>{busy === "review" ? <LoaderCircle size={15} className="spin" /> : <CheckCircle2 size={15} />}确认真实用量并结算</button></footer>
             </form>
           </section>
-        </div>
+        </DialogBackdrop>
       )}
     </div>
   );

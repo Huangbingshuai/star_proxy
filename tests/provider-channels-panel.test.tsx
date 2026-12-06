@@ -17,6 +17,7 @@ async function setup(create: (init?: RequestInit) => Promise<Record<string, unkn
   await user.click(screen.getByRole("button", { name: /测试项目/ }));
   await user.click(screen.getByRole("button", { name: "创建渠道" }));
   const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("button", { name: "关闭" })).toHaveFocus();
   await user.type(within(dialog).getByLabelText("渠道名称"), "ModelTop测试渠道");
   await user.selectOptions(within(dialog).getByLabelText("供应商"), "modeltop");
   await user.type(within(dialog).getByLabelText(/^供应商 API Key/), "test-provider-secret");
@@ -41,7 +42,7 @@ describe("渠道弹窗提交反馈", () => {
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/internal/provider/channels"));
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /测试项目/ }));
-    expect(screen.getByText("8 QPS · 并发 16")).toBeInTheDocument();
+    expect(screen.getByText("8 QPS / 并发 16")).toBeInTheDocument();
     const actionRow = screen.getByRole("button", { name: "容量设置" }).closest(".providerChannelActions");
     expect(actionRow).not.toBeNull();
     expect(within(actionRow as HTMLElement).getAllByRole("button")).toHaveLength(5);

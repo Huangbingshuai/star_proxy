@@ -1,42 +1,34 @@
 "use client";
 
 import {
-  Activity,
   AlertTriangle,
-  ArrowRight,
-  Ban,
   BookOpen,
-  CircleDollarSign,
   Clipboard,
-  FolderKanban,
-  Gauge,
   KeyRound,
   LoaderCircle,
   LockKeyhole,
-  LogOut,
   Plus,
-  RefreshCw,
-  ReceiptText,
   RotateCcw,
-  ScrollText,
-  Server,
   ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
   Smartphone,
   Trash2,
   X,
 } from "lucide-react";
-import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import AdminPanel from "./admin-panel";
-import { adminSections, isAdminSection, type AdminSection } from "./admin-sections";
+import { isAdminSection, operatorNavGroups, superAdminNavGroups, type AdminSection } from "./admin-sections";
 import { AdminApiError, isPasswordChangeRequired, isSessionError, refreshAdminCsrf, requestAdminApi, type AdminApi, type AdminUser } from "./admin-api";
 import ApiCallLogsPanel from "./api-call-logs-panel";
 import BillingPanel from "./billing-panel";
 import ModelPriceTable from "./model-price-table";
 import ModelRelayPanel from "./model-relay-panel";
 import ModelRateLimitsPanel from "./model-rate-limits-panel";
+import { MingCuteIcon } from "./mingcute-icons";
+import ConsoleShell from "./console-shell";
+import { ConsoleEmptyState, ConsoleMetrics, ConsolePageHeading, ConsoleSectionHeading } from "./console-ui";
+import { useDialogFocus } from "./use-dialog-focus";
+import DialogBackdrop from "./dialog-backdrop";
 import { CLIENT_DOCS_URL } from "./client-docs-manifest";
 
 type Project = {
@@ -119,19 +111,6 @@ type AuthStatus = "checking" | "anonymous" | "password_change_required" | "totp_
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
-const baseTabs: Array<{ id: Tab; label: string; icon: typeof Gauge }> = [
-  { id: "overview", label: "概览", icon: Gauge },
-  { id: "projects", label: "项目", icon: FolderKanban },
-  { id: "keys", label: "API Keys", icon: KeyRound },
-  { id: "logs", label: "调用日志", icon: ScrollText },
-  { id: "models", label: "项目模型", icon: Sparkles },
-  { id: "rate-limits", label: "模型限流", icon: Gauge },
-  { id: "prices", label: "模型价格", icon: CircleDollarSign },
-  { id: "billing", label: "计费账单", icon: ReceiptText },
-  { id: "quotas", label: "额度与用量", icon: SlidersHorizontal },
-  { id: "integration", label: "接入说明", icon: BookOpen },
-];
-
 function formatTime(value?: string) {
   if (!value) return "从未";
   const normalized = value.endsWith("Z") ? value : `${value}Z`;
@@ -140,6 +119,7 @@ function formatTime(value?: string) {
 
 export default function ConsolePage() {
   const [tab, setTab] = useState<Tab>("overview");
+  const [menuOpen, setMenuOpen] = useState(false);
   const [authStatus, setAuthStatus] = useState<AuthStatus>("checking");
   const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
   const [csrfToken, setCsrfToken] = useState("");
@@ -171,9 +151,9 @@ export default function ConsolePage() {
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
   const [deletingProject, setDeletingProject] = useState(false);
 
-  const tabs = useMemo(() => currentUser?.role === "super_admin"
-    ? adminSections
-    : baseTabs, [currentUser?.role]);
+  const navigationGroups = currentUser?.role === "super_admin" ? superAdminNavGroups : operatorNavGroups;
+  const sections = navigationGroups.flatMap((group) => group.items);
+  const activeSection = sections.find((section) => section.id === tab) ?? sections[0];
 
   const clearSession = useCallback((message = "") => {
     loadVersion.current += 1;
@@ -192,6 +172,7 @@ export default function ConsolePage() {
     setTotpSetup(null);
     setRecoveryCodes([]);
     setRecoverySaved(false);
+    setMenuOpen(false);
     totpSetupRequested.current = false;
     setLoginForm((current) => ({ username: current.username, password: "" }));
     setTab("overview");
@@ -481,34 +462,31 @@ export default function ConsolePage() {
   }
 
   return (
-    <main className="consoleShell">
-      <aside className="sidebar">
-        <div className="brand">
-          <span className="brandMark"><img src="/ruichi-logo.jpg" alt="" /></span>
-          <div><strong>Star Proxy</strong><small>内部控制台</small></div>
-        </div>
-        <nav aria-label="控制台导航">
-          {tabs.map((item) => {
-            const Icon = item.icon;
-            return <button key={item.id} className={tab === item.id ? "active" : ""} aria-current={tab === item.id ? "page" : undefined} onClick={() => setTab(item.id)}><Icon size={18} />{item.label}</button>;
-          })}
-        </nav>
-        <div className="sidebarFoot">
-          <span className="onlineDot" />
-          <div><b>业务 API 服务</b><small>{API_BASE_URL}</small></div>
-        </div>
-      </aside>
-
-      <section className="workspace">
-        <header className="topbar">
-          <div><p className="eyebrow">INTERNAL CONTROL PLANE</p><h1>{tabs.find((item) => item.id === tab)?.label}</h1></div>
-          <div className="topbarActions">
-            {currentUser && <div className="adminIdentity"><span><b>{currentUser.displayName || currentUser.username}</b><small>{currentUser.role === "super_admin" ? "超级管理员" : "管理员"} · {currentUser.username}</small></span><button className="secondary" onClick={() => { setAuthMessage(""); setShowPasswordForm(true); }}>修改密码</button><button className="iconButton" onClick={() => void logout()} aria-label="退出登录" title="退出登录"><LogOut size={16} /></button></div>}
-            <span className="securePill"><ShieldCheck size={15} />{currentUser?.role === "super_admin" ? "TOTP安全会话" : "管理员会话已隔离"}</span>{currentUser?.role !== "super_admin" && <button className="iconButton" onClick={() => void loadAll()} disabled={loading || authStatus !== "authenticated"} aria-label="刷新"><RefreshCw size={17} className={loading ? "spin" : ""} /></button>}
-          </div>
-        </header>
-
-        {error && authStatus === "authenticated" && <div className="errorBanner" role="alert"><Ban size={17} />{error}<button onClick={() => setError("")} aria-label="关闭"><X size={15} /></button></div>}
+    <ConsoleShell
+      activeId={tab}
+      title={currentUser?.role === "super_admin" ? activeSection?.label ?? "安全管理" : activeSection?.title ?? "控制台"}
+      description={activeSection?.description ?? ""}
+      groups={navigationGroups}
+      identity={{
+        displayName: currentUser?.displayName || currentUser?.username || "管理员",
+        username: currentUser?.username ?? "需要登录",
+        roleLabel: currentUser?.role === "super_admin" ? "超级管理员" : "管理员",
+        secureLabel: currentUser?.role === "super_admin"
+          ? (currentUser.mfaVerified ? "TOTP安全会话" : "免TOTP登录会话")
+          : "管理员会话已隔离",
+      }}
+      menuOpen={menuOpen}
+      authPresentation={authStatus !== "authenticated"}
+      error={error && authStatus === "authenticated" ? error : undefined}
+      refreshBusy={loading}
+      systemCaption={API_BASE_URL}
+      onMenuOpenChange={setMenuOpen}
+      onSelect={(id) => { if (isAdminSection(id) || ["overview", "projects", "keys", "logs", "models", "rate-limits", "prices", "billing", "quotas", "integration"].includes(id)) setTab(id as Tab); }}
+      onDismissError={() => setError("")}
+      onRefresh={currentUser?.role !== "super_admin" ? () => void loadAll() : undefined}
+      onChangePassword={() => { setAuthMessage(""); setShowPasswordForm(true); }}
+      onLogout={() => void logout()}
+    >
 
         {currentUser?.role !== "super_admin" && tab === "overview" && <OverviewPanel overview={overview} onOpenIntegration={() => setTab("integration")} />}
         {currentUser?.role !== "super_admin" && tab === "projects" && (loadedLists.projects ? <ProjectsPanel projects={projects} onCreate={() => { setProjectCreateError(""); setError(""); setShowProjectForm(true); }} onDelete={setProjectToDelete} /> : <div className="content" role="status">{loading ? "正在加载项目列表…" : "项目列表加载失败，请点击右上角刷新重试。"}</div>)}
@@ -521,55 +499,53 @@ export default function ConsolePage() {
         {currentUser?.role !== "super_admin" && tab === "quotas" && <QuotaPanel projects={projects} apiKeys={apiKeys} events={quotaEvents} audits={quotaAudits} adminApi={adminApi} onChanged={() => loadAll()} />}
         {currentUser?.role !== "super_admin" && tab === "integration" && <IntegrationPanel />}
         {isAdminSection(tab) && currentUser?.role === "super_admin" && <AdminPanel key={tab} section={tab} currentUser={currentUser} adminApi={adminApi} onRestored={(message) => clearSession(message)} onUserChanged={setCurrentUser} />}
-      </section>
-
       {authStatus === "checking" && <div className="modalBackdrop"><div className="unlockCard authChecking"><LoaderCircle size={27} className="spin" /><h2>正在验证会话</h2><p>请稍候，系统正在确认当前管理员身份。</p></div></div>}
 
-      {authStatus === "anonymous" && <div className="modalBackdrop"><form className="unlockCard" onSubmit={login}>
-        <span className="lockMark"><LockKeyhole size={24} /></span><p className="eyebrow">SECURE CONSOLE</p><h2>登录内部控制台</h2>
+      {authStatus === "anonymous" && <DialogBackdrop><form className="unlockCard" role="dialog" aria-modal="true" aria-label="登录内部控制台" onSubmit={login}>
+        <span className="lockMark"><LockKeyhole size={24} /></span><h2>登录内部控制台</h2>
         <p>使用分配给你的管理员账号登录。账号停用或密码重置后，已有会话会立即失效。</p>
         <label>用户名<input type="text" autoComplete="username" required value={loginForm.username} onChange={(event) => setLoginForm({ ...loginForm, username: event.target.value })} placeholder="请输入管理员用户名" /></label>
         <label>密码<input type="password" autoComplete="current-password" required value={loginForm.password} onChange={(event) => setLoginForm({ ...loginForm, password: event.target.value })} placeholder="请输入密码" /></label>
         {authMessage && <div className="formError" role="alert">{authMessage}</div>}
         <button className="primary wide" disabled={!loginForm.username.trim() || !loginForm.password || loading}>{loading ? <><LoaderCircle size={17} className="spin" />登录中</> : "登录控制台"}</button>
-      </form></div>}
+      </form></DialogBackdrop>}
 
-      {authStatus === "totp_required" && <div className="modalBackdrop"><form className="unlockCard" onSubmit={login}>
-        <span className="lockMark"><Smartphone size={24} /></span><p className="eyebrow">TOTP VERIFICATION</p><h2>超级管理员二次验证</h2>
+      {authStatus === "totp_required" && <DialogBackdrop><form className="unlockCard" role="dialog" aria-modal="true" aria-label="超级管理员二次验证" onSubmit={login}>
+        <span className="lockMark"><Smartphone size={24} /></span><h2>超级管理员二次验证</h2>
         <p>输入验证器中的6位动态验证码。手机不可用时，可以输入一个尚未使用的恢复码。</p>
         <label>动态验证码或恢复码<input type="text" autoComplete="one-time-code" required value={mfaInput} onChange={(event) => setMfaInput(event.target.value.trim())} placeholder="6位验证码或恢复码" /></label>
         {authMessage && <div className="formError" role="alert">{authMessage}</div>}
         <div className="passwordActions"><button type="button" className="secondary" onClick={() => clearSession("")}>返回</button><button className="primary" disabled={!mfaInput || loading}>{loading ? <><LoaderCircle size={17} className="spin" />验证中</> : "验证并登录"}</button></div>
-      </form></div>}
+      </form></DialogBackdrop>}
 
-      {authStatus === "totp_setup_required" && currentUser && <div className="modalBackdrop"><form className="unlockCard totpSetupCard" onSubmit={confirmTotp}>
-        <span className="lockMark"><Smartphone size={24} /></span><p className="eyebrow">REQUIRED SECURITY SETUP</p><h2>绑定TOTP验证器</h2>
+      {authStatus === "totp_setup_required" && currentUser && <DialogBackdrop><form className="unlockCard totpSetupCard" role="dialog" aria-modal="true" aria-label="绑定TOTP验证器" onSubmit={confirmTotp}>
+        <span className="lockMark"><Smartphone size={24} /></span><h2>绑定TOTP验证器</h2>
         <p>超级管理员必须完成二次验证绑定后才能使用安全管理功能。使用验证器扫描二维码，再输入当前6位验证码。</p>
         {totpSetup?.qrCodeDataUrl ? <span className="totpQr" role="img" aria-label="TOTP绑定二维码" style={{ backgroundImage: `url(${totpSetup.qrCodeDataUrl})` }} /> : <LoaderCircle size={28} className="spin totpLoading" />}
         {totpSetup?.secret && <div className="totpManual"><small>无法扫码时手动输入密钥</small><code>{totpSetup.secret}</code><button type="button" className="secondary" onClick={() => void navigator.clipboard.writeText(totpSetup.secret)}><Clipboard size={14} />复制密钥</button></div>}
         <label>6位动态验证码<input type="text" inputMode="numeric" autoComplete="one-time-code" required minLength={6} maxLength={6} pattern="\d{6}" value={mfaInput} onChange={(event) => setMfaInput(event.target.value.replace(/\D/g, "").slice(0, 6))} /></label>
         {authMessage && <div className="formError" role="alert">{authMessage}</div>}
         <div className="passwordActions"><button type="button" className="secondary" onClick={() => void logout()}>退出</button><button className="primary" disabled={mfaInput.length !== 6 || loading}>{loading ? <><LoaderCircle size={17} className="spin" />绑定中</> : "确认绑定"}</button></div>
-      </form></div>}
+      </form></DialogBackdrop>}
 
-      {authStatus === "recovery_codes" && recoveryCodes.length > 0 && <div className="modalBackdrop"><section className="unlockCard recoveryCard" role="dialog" aria-modal="true" aria-labelledby="recovery-title">
-        <span className="lockMark"><ShieldCheck size={24} /></span><p className="eyebrow">ONE-TIME RECOVERY CODES</p><h2 id="recovery-title">保存一次性恢复码</h2>
+      {authStatus === "recovery_codes" && recoveryCodes.length > 0 && <DialogBackdrop><section className="unlockCard recoveryCard" role="dialog" aria-modal="true" aria-labelledby="recovery-title">
+        <span className="lockMark"><ShieldCheck size={24} /></span><h2 id="recovery-title">保存一次性恢复码</h2>
         <p>手机丢失时可用恢复码登录。每个只能使用一次，关闭后系统不会再次显示。</p>
         <pre>{recoveryCodes.join("\n")}</pre>
         <button className="secondary wide" onClick={() => void navigator.clipboard.writeText(recoveryCodes.join("\n"))}><Clipboard size={15} />复制全部恢复码</button>
         <label className="recoveryConfirm"><input type="checkbox" checked={recoverySaved} onChange={(event) => setRecoverySaved(event.target.checked)} /><span>我已将恢复码保存在安全位置</span></label>
         <button className="primary wide" disabled={!recoverySaved} onClick={() => { setRecoveryCodes([]); setAuthStatus("authenticated"); }}>进入安全管理</button>
-      </section></div>}
+      </section></DialogBackdrop>}
 
-      {(authStatus === "password_change_required" || showPasswordForm) && currentUser && <div className="modalBackdrop"><form className="unlockCard" onSubmit={changePassword}>
-        <span className="lockMark"><KeyRound size={24} /></span><p className="eyebrow">ACCOUNT SECURITY</p><h2>{authStatus === "password_change_required" ? "首次登录，请修改密码" : "修改管理员密码"}</h2>
+      {(authStatus === "password_change_required" || showPasswordForm) && currentUser && <DialogBackdrop><form className="unlockCard" role="dialog" aria-modal="true" aria-label={authStatus === "password_change_required" ? "首次登录，请修改密码" : "修改管理员密码"} onSubmit={changePassword}>
+        <span className="lockMark"><KeyRound size={24} /></span><h2>{authStatus === "password_change_required" ? "首次登录，请修改密码" : "修改管理员密码"}</h2>
         <p>{authStatus === "password_change_required" ? "初始密码只能用于首次登录。修改成功后请使用新密码重新登录。" : "修改密码后，全部登录会话都会失效，请使用新密码重新登录。"}</p>
         <label>当前密码<input type="password" autoComplete="current-password" required value={passwordForm.currentPassword} onChange={(event) => setPasswordForm({ ...passwordForm, currentPassword: event.target.value })} /></label>
         <label>新密码<input type="password" autoComplete="new-password" required minLength={14} value={passwordForm.newPassword} onChange={(event) => setPasswordForm({ ...passwordForm, newPassword: event.target.value })} /><small>14～128 个字符，且不能与用户名相同。</small></label>
         <label>确认新密码<input type="password" autoComplete="new-password" required minLength={14} value={passwordForm.confirmPassword} onChange={(event) => setPasswordForm({ ...passwordForm, confirmPassword: event.target.value })} /></label>
         {authMessage && <div className="formError" role="alert">{authMessage}</div>}
         <div className="passwordActions">{authStatus !== "password_change_required" && <button type="button" className="secondary" onClick={() => { setShowPasswordForm(false); setAuthMessage(""); setPasswordForm({ currentPassword: "", newPassword: "", confirmPassword: "" }); }}>取消</button>}<button className="primary" disabled={loading}>{loading ? <><LoaderCircle size={17} className="spin" />保存中</> : "保存新密码"}</button></div>
-      </form></div>}
+      </form></DialogBackdrop>}
 
       {showProjectForm && <Modal title="新建项目" onClose={() => { if (!creatingProject) setShowProjectForm(false); }}><form onSubmit={createProject} className="stackForm">
         <label>显示名称<input maxLength={64} value={projectForm.displayName} onChange={(event) => setProjectForm({ ...projectForm, displayName: event.target.value })} placeholder="短剧生产（选填，最多 64 个字符）" /></label>
@@ -601,7 +577,7 @@ export default function ConsolePage() {
 
       {showKeyForm && <Modal title="生成业务 API Key" onClose={() => setShowKeyForm(false)}><form onSubmit={createKey} className="stackForm">
         <label>Key 名称<input required value={keyForm.name} onChange={(event) => setKeyForm({ ...keyForm, name: event.target.value })} placeholder="customer-production" /></label>
-        <label>绑定项目<select required value={keyForm.projectName} onChange={(event) => setKeyForm({ ...keyForm, projectName: event.target.value })}><option value="">选择项目</option>{projects.map((project) => <option key={project.name} value={project.name}>{project.displayName} · {project.name}</option>)}</select></label>
+        <label>绑定项目<select required value={keyForm.projectName} onChange={(event) => setKeyForm({ ...keyForm, projectName: event.target.value })}><option value="">选择项目</option>{projects.map((project) => <option key={project.name} value={project.name}>{project.displayName}  /  {project.name}</option>)}</select></label>
         <div className="note">用户只获得这一枚业务 Key，不会接触火山 AK/SK 或方舟 API Key。</div>
         <button className="primary wide">生成 API Key</button>
       </form></Modal>}
@@ -610,57 +586,95 @@ export default function ConsolePage() {
         <p>完整 Key 只显示一次。请通过安全渠道交付给用户。</p><code>{secret}</code>
         <button className="primary wide" onClick={() => void navigator.clipboard.writeText(secret)}><Clipboard size={17} />复制 API Key</button>
       </div></Modal>}
-    </main>
+    </ConsoleShell>
   );
 }
 
 function OverviewPanel({ overview, onOpenIntegration }: { overview: Overview | null; onOpenIntegration: () => void }) {
-  return <div className="content">
-    <section className="overviewHero">
-      <div className="overviewHeroCopy">
-        <div className="overviewMeta"><span className="heroTag">PLATFORM OVERVIEW</span><span className="heroServiceState"><i />业务 API 服务已配置</span></div>
-        <h2>API 接入与项目治理中心</h2>
-        <p>统一管理客户项目、访问凭证、模型权限与风险额度。公网业务流量与内部管理会话严格隔离，供应商凭证始终留在服务端。</p>
-        <div className="heroActions"><button className="primary" onClick={onOpenIntegration}><BookOpen size={17} />查看接入说明</button><span>客户使用独立签发的 <code>vap_live_...</code> 调用业务接口</span></div>
-        <ul className="heroAssurances"><li>项目级隔离</li><li>密钥哈希存储</li><li>管理操作审计</li></ul>
+  const stats = overview?.stats;
+  const flowNodes = [
+    { id: "projects", label: "项目空间", value: stats?.projects, detail: "独立资源边界" },
+    { id: "keys", label: "有效 API Keys", value: stats?.activeKeys, detail: "业务请求凭证" },
+    { id: "models", label: "模型调用", value: stats?.modelCalls, detail: "成功结算调用" },
+    { id: "assets", label: "素材记录", value: stats?.assetsTotal, detail: "项目素材总量" },
+    { id: "uploads", label: "文件上传", value: stats?.uploadsTotal, detail: stats ? bytesLabel(stats.uploadBytesTotal) : "等待统计数据" },
+    { id: "errors", label: "失败请求", value: stats?.errorsTotal, detail: "业务请求失败数", alert: Boolean(stats?.errorsTotal) },
+  ];
+  const tokenValue = overview && stats?.tokenUsage === 0 && stats.tokenUsageIncompleteCalls
+    ? "—"
+    : stats?.tokenUsage?.toLocaleString("zh-CN") ?? "—";
+
+  return <div className="content consolePage overviewWorkspace">
+    <section className="requestFlowPanel" aria-label="业务请求统计链路">
+      <div className="requestFlowHeading">
+        <div><h2>请求在这里汇聚</h2><p>按项目、访问凭证和服务能力查看已记录的业务规模。</p></div>
+        <button className="consoleButton consoleButtonPrimary" type="button" onClick={onOpenIntegration}><BookOpen size={16} />查看 API 接入</button>
       </div>
-      <aside className="architectureCard">
-        <header><div><small>REQUEST FLOW</small><h3>请求链路与凭证边界</h3></div><ShieldCheck size={19} /></header>
-        <div className="architectureFlow">
-          <article><span><ShieldCheck size={17} /></span><div><small>01 · 管理平面</small><b>内部控制台</b><p>Session + CSRF</p></div></article><ArrowRight size={15} />
-          <article><span><Server size={17} /></span><div><small>02 · 业务入口</small><b>公网 API</b><p>Bearer API Key</p></div></article><ArrowRight size={15} />
-          <article><span><Sparkles size={17} /></span><div><small>03 · 服务上游</small><b>模型与素材</b><p>服务端凭证</p></div></article>
-        </div>
-        <footer><span className="architecturePulse"><i />边界正常</span><p>浏览器不会接触火山 AK/SK 或供应商 API Key</p></footer>
-      </aside>
+      <div className="requestFlowVisual" aria-busy={!overview}>
+          <svg className="requestFlowLines" viewBox="0 0 900 360" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M450 180 C350 145 250 90 150 58" /><path d="M450 180 C420 130 410 82 405 38" />
+            <path d="M450 180 C550 145 650 90 750 58" /><path d="M450 180 C350 215 250 275 150 310" />
+            <path d="M450 180 C430 230 420 280 405 326" /><path d="M450 180 C550 215 650 275 750 310" />
+          </svg>
+          <div className="requestFlowCore"><span><MingCuteIcon name="overview" active size={22} /></span><small>累计请求</small><strong aria-label={overview ? "累计请求" : "累计请求等待加载"}>{stats?.requestsTotal?.toLocaleString("zh-CN") ?? "—"}</strong><span className="requestFlowCoreNote">{overview ? "来自管理端统计" : "正在读取统计数据"}</span></div>
+          {flowNodes.map((node, index) => (
+            <article className={"requestFlowNode node-" + node.id + (node.alert ? " is-alert" : "")} data-order={index} key={node.id}>
+              <span className="requestFlowNodeMark"><MingCuteIcon name={node.id === "errors" ? "admin-audits" : node.id === "models" ? "models" : node.id === "keys" ? "keys" : "projects"} size={16} /></span>
+              <div><small>{node.label}</small><strong>{node.value?.toLocaleString("zh-CN") ?? "—"}</strong><span>{node.detail}</span></div>
+            </article>
+          ))}
+      </div>
+      <ConsoleMetrics items={[
+        { label: "累计上传量", value: stats ? bytesLabel(stats.uploadBytesTotal) : "—", note: stats ? stats.uploadsTotal.toLocaleString("zh-CN") + " 次成功上传" : "等待统计数据", busy: !overview },
+        { label: "模型调用次数", value: stats?.modelCalls.toLocaleString("zh-CN") ?? "—", note: "成功结算的模型用量", busy: !overview },
+        { label: "Token 消耗", value: tokenValue, note: stats?.tokenUsageIncompleteCalls ? tokenValue === "—" ? "Token 消耗未返回完整用量" : "已知用量  /  " + stats.tokenUsageIncompleteCalls + " 次调用未返回完整 Token" : "供应商真实用量（总量或返回分项合计）", busy: !overview, valueLabel: !overview ? "Token 消耗等待加载" : tokenValue === "—" ? "Token 消耗未返回完整用量" : "Token 消耗" },
+      ]} />
+      <div className="requestFlowFootnote"><span><MingCuteIcon name="admins" size={15} />管理会话与业务 Key 分开验证</span><span>统计来自控制台当前数据，不代表实时采样</span></div>
     </section>
-    <div className="statGrid">
-      <Stat label="项目" value={overview?.stats.projects} note="映射火山 ProjectName" />
-      <Stat label="有效 API Keys" value={overview?.stats.activeKeys} note="仅保存 SHA-256 哈希" />
-      <Stat label="累计请求" value={overview?.stats.requestsTotal} note="全部公网业务请求" />
-      <Stat label="累计异常" value={overview?.stats.errorsTotal} note="全部失败业务请求" warn={Boolean(overview?.stats.errorsTotal)} />
-    </div>
-    <div className="statGrid riskStats">
-      <Stat label="累计素材" value={overview?.stats.assetsTotal} note="全部项目素材" />
-      <Stat label="累计上传" value={overview?.stats.uploadsTotal} note={overview ? bytesLabel(overview.stats.uploadBytesTotal) : "等待统计数据"} />
-      <Stat label="模型调用次数" value={overview?.stats.modelCalls} note="成功结算的模型用量" />
-      <Stat label="Token 消耗" value={overview && overview.stats.tokenUsage === 0 && overview.stats.tokenUsageIncompleteCalls ? null : overview?.stats.tokenUsage} note={overview?.stats.tokenUsageIncompleteCalls ? `已知用量 · ${overview.stats.tokenUsageIncompleteCalls} 次调用未返回完整 Token` : "供应商真实用量（总量或返回分项合计）"} />
-    </div>
-    <section className="panel"><div className="panelHead"><div><h3>最近请求</h3><p>展示最近业务请求；完整脱敏参数和返回摘要请前往“调用日志”。</p></div></div>
-      <div className="dataTable recentTable"><div className="tableRow tableHead"><span>接口</span><span>API Key</span><span>项目</span><span>状态</span><span>耗时</span><span>时间</span></div>{overview?.recent.length ? overview.recent.map((row, index) => <div className="tableRow" key={`${row.createdAt}-${index}`}><span className="mono">{row.method ? `${row.method} ` : ""}{row.routeTemplate || row.path || row.action}</span><span>{row.apiKeyName || row.apiKeyPrefix || "-"}</span><span>{row.projectName}</span><span><i className={`httpStatus ${row.statusCode < 400 ? "ok" : "bad"}`}>{row.statusCode}</i></span><span>{row.durationMs} ms</span><span>{formatTime(row.createdAt)}</span></div>) : <div className="emptyRow">{overview ? "暂无调用记录" : "正在加载最近请求…"}</div>}</div>
+    <section className="consoleDataSurface">
+      <ConsoleSectionHeading title="最近请求" description="最近业务请求摘要；脱敏参数和返回摘要可在调用记录中查看。" />
+      <div className="dataTable recentTable consoleTable"><div className="tableRow tableHead"><span>接口</span><span>API Key</span><span>项目</span><span>状态</span><span>耗时</span><span>时间</span></div>{overview?.recent.length ? overview.recent.map((row, index) => <div className="tableRow" key={row.createdAt + "-" + index}><span data-label="接口" className="mono">{row.method ? row.method + " " : ""}{row.routeTemplate || row.path || row.action}</span><span data-label="API Key">{row.apiKeyName || row.apiKeyPrefix || "—"}</span><span data-label="项目">{row.projectName}</span><span data-label="状态"><i className={"httpStatus " + (row.statusCode < 400 ? "ok" : "bad")}>{row.statusCode}</i></span><span data-label="耗时">{row.durationMs} ms</span><span data-label="时间">{formatTime(row.createdAt)}</span></div>) : <div className="emptyRow">{overview ? "暂无调用记录" : "正在加载最近请求…"}</div>}</div>
     </section>
   </div>;
 }
 
 function ProjectsPanel({ projects, onCreate, onDelete }: { projects: Project[]; onCreate: () => void; onDelete: (project: Project) => void }) {
-  return <div className="content"><div className="pageIntro"><div><h2>项目隔离</h2><p>项目名必须是火山方舟控制台中真实存在的 ProjectName。</p></div><button className="primary" onClick={onCreate}><Plus size={17} />新建项目</button></div>
-    <div className="cardGrid">{projects.map((project) => <article className="projectCard" key={project.name}><div className="projectTop"><span className="projectIcon">{project.displayName.slice(0, 1).toUpperCase()}</span><div><h3>{project.displayName}</h3><code>{project.name}</code></div><button className="projectDelete" type="button" onClick={() => void onDelete(project)} aria-label={`删除项目 ${project.displayName}`}><Trash2 size={15} /></button></div><p>{project.description || "暂无描述"}</p><footer><span>{project.activeKeyCount || 0} 个有效 Key</span><span>{project.keyCount || 0} 个 Key</span></footer></article>)}{!projects.length && <Empty text="还没有项目，请先创建并填写真实的火山 ProjectName。" />}</div>
+  return <div className="content consolePage">
+    <ConsolePageHeading title="项目空间" description="项目名必须与火山方舟控制台中的真实 ProjectName 一致。" actions={<button className="consoleButton consoleButtonPrimary" type="button" onClick={onCreate}><Plus size={16} />新建项目</button>} />
+    <section className="consoleDataSurface">
+      <ConsoleSectionHeading title="项目目录" description={"已配置 " + projects.length + " 个项目空间"} />
+      <div className="dataTable consoleTable projectTable"><div className="tableRow tableHead"><span>项目</span><span>说明</span><span>有效 Key</span><span>全部 Key</span><span>素材</span><span>操作</span></div>
+        {projects.map((project) => <div className="tableRow" key={project.name}>
+          <div className="projectIdentity" data-label="项目"><span className="projectIcon">{project.displayName.slice(0, 1).toUpperCase()}</span><span><b>{project.displayName}</b><code>{project.name}</code></span></div>
+          <span data-label="说明">{project.description || "暂无描述"}</span>
+          <span data-label="有效 Key">{project.activeKeyCount || 0}</span>
+          <span data-label="全部 Key">{project.keyCount || 0}</span>
+          <span data-label="素材">{project.activeAssetCount || 0}</span>
+          <span data-label="操作"><button className="consoleIconButton consoleDangerIcon" type="button" onClick={() => onDelete(project)} aria-label={"删除项目 " + project.displayName}><Trash2 size={15} /></button></span>
+        </div>)}
+        {!projects.length && <ConsoleEmptyState title="还没有项目空间" description="创建项目并填写火山方舟控制台中存在的 ProjectName。" action={<button className="consoleButton consoleButtonPrimary" type="button" onClick={onCreate}><Plus size={16} />新建项目</button>} />}
+      </div>
+    </section>
   </div>;
 }
 
 function KeysPanel({ apiKeys, projects, onCreate, onDisable, onEnable, onDelete, onBind }: { apiKeys: ApiKey[]; projects: Project[]; onCreate: () => void; onDisable: (id: string) => Promise<void>; onEnable: (key: ApiKey) => Promise<void>; onDelete: (key: ApiKey) => Promise<void>; onBind: (id: string, project: string) => Promise<void> }) {
-  return <div className="content"><div className="pageIntro"><div><h2>用户 API Keys</h2><p>把生成的 `vap_live_...` 交给用户；完整 Key 只显示一次。</p></div><button className="primary" onClick={onCreate} disabled={!projects.length}><Plus size={17} />生成 API Key</button></div>
-    <section className="panel"><div className="dataTable keyTable"><div className="tableRow tableHead"><span>名称</span><span>Key</span><span>绑定项目</span><span>最近使用</span><span>状态</span><span /></div>{apiKeys.map((key) => <div className="tableRow" key={key.id}><span><b>{key.name}</b><small>{formatTime(key.createdAt)} 创建</small></span><span className="mono">{key.keyPrefix}</span><span><select className="inlineSelect" value={key.projectName} disabled={key.status !== "active"} onChange={(event) => void onBind(key.id, event.target.value)}>{projects.map((project) => <option key={project.name} value={project.name}>{project.name}</option>)}</select></span><span>{formatTime(key.lastUsedAt)}</span><span><i className={`state ${key.status}`}>{key.status === "active" ? "有效" : "已禁用"}</i></span><span className="keyActions">{key.status === "active" ? <button type="button" className="dangerLink" onClick={() => void onDisable(key.id)}>禁用</button> : <><button type="button" className="enableKeyButton" onClick={() => void onEnable(key)}><RotateCcw size={14} />启用</button><button type="button" className="deleteKeyButton" onClick={() => void onDelete(key)}><Trash2 size={14} />删除</button></>}</span></div>)}{!apiKeys.length && <div className="emptyRow">暂无 API Key</div>}</div></section>
+  return <div className="content consolePage">
+    <ConsolePageHeading title="访问凭证" description="完整业务 Key 只会在创建成功后显示一次。" actions={<button className="consoleButton consoleButtonPrimary" type="button" onClick={onCreate} disabled={!projects.length}><Plus size={16} />生成 API Key</button>} />
+    <section className="consoleDataSurface">
+      <ConsoleSectionHeading title="API Key 目录" description={"已配置 " + apiKeys.length + " 个凭证"} />
+      <div className="dataTable keyTable consoleTable"><div className="tableRow tableHead"><span>凭证</span><span>Key 前缀</span><span>绑定项目</span><span>最近使用</span><span>状态</span><span>操作</span></div>
+        {apiKeys.map((key) => <div className="tableRow" key={key.id}>
+          <span data-label="凭证"><b>{key.name}</b><small>{formatTime(key.createdAt)} 创建</small></span>
+          <span className="mono" data-label="Key 前缀">{key.keyPrefix}</span>
+          <span data-label="绑定项目"><select aria-label={"绑定项目 " + key.name} className="inlineSelect" value={key.projectName} disabled={key.status !== "active"} onChange={(event) => void onBind(key.id, event.target.value)}>{projects.map((project) => <option key={project.name} value={project.name}>{project.name}</option>)}</select></span>
+          <span data-label="最近使用">{formatTime(key.lastUsedAt)}</span>
+          <span data-label="状态"><i className={"state " + key.status}>{key.status === "active" ? "有效" : "已禁用"}</i></span>
+          <span className="keyActions" data-label="操作">{key.status === "active" ? <button type="button" className="consoleButton consoleButtonDanger" onClick={() => void onDisable(key.id)}>禁用</button> : <><button type="button" className="consoleButton consoleButtonQuiet" onClick={() => void onEnable(key)}><RotateCcw size={14} />启用</button><button type="button" className="consoleButton consoleButtonDanger" onClick={() => void onDelete(key)}><Trash2 size={14} />删除</button></>}</span>
+        </div>)}
+        {!apiKeys.length && <ConsoleEmptyState title="还没有 API Key" description={projects.length ? "为客户创建业务凭证并绑定到所属项目。" : "先创建项目空间，再生成对应的业务凭证。"} action={projects.length ? <button className="consoleButton consoleButtonPrimary" type="button" onClick={onCreate}><Plus size={16} />生成 API Key</button> : undefined} />}
+      </div>
+    </section>
   </div>;
 }
 
@@ -706,9 +720,11 @@ function QuotaPanel({ projects, apiKeys, events, audits, adminApi, onChanged }: 
   const [projectForm, setProjectForm] = useState<Record<string, string>>({});
   const [projectEnabled, setProjectEnabled] = useState(false);
   const [keyForm, setKeyForm] = useState<Record<string, string>>({});
+  const [loadedKeyId, setLoadedKeyId] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const selectedProjectName = projects.some((project) => project.name === projectName) ? projectName : (projects[0]?.name ?? "");
+  const currentUsage = usage?.projectName === selectedProjectName ? usage : null;
   const projectKeys = useMemo(() => apiKeys.filter((key) => key.projectName === selectedProjectName), [apiKeys, selectedProjectName]);
   const selectedKeyId = projectKeys.some((key) => key.id === keyId) ? keyId : (projectKeys[0]?.id ?? "");
 
@@ -721,7 +737,7 @@ function QuotaPanel({ projects, apiKeys, events, audits, adminApi, onChanged }: 
       setUsage(next);
       setProjectEnabled(Boolean(next.quota.enabled));
       setProjectForm(Object.fromEntries(quotaFields.map((field) => [field.key, quotaInputValue(next.quota[field.key], field.bytes)])));
-    }).catch((caught) => setMessage(caught instanceof Error ? caught.message : "额度加载失败"));
+    }).catch((caught) => { if (!cancelled) setMessage(caught instanceof Error ? caught.message : "额度加载失败"); });
     return () => { cancelled = true; };
   }, [adminApi, selectedProjectName]);
 
@@ -732,12 +748,14 @@ function QuotaPanel({ projects, apiKeys, events, audits, adminApi, onChanged }: 
       if (cancelled) return;
       const next = data.quota as QuotaValues;
       setKeyForm(Object.fromEntries(quotaFields.filter((field) => !field.projectOnly).map((field) => [field.key, quotaInputValue(next[field.key], field.bytes)])));
-    }).catch((caught) => setMessage(caught instanceof Error ? caught.message : "Key 子额度加载失败"));
+      setLoadedKeyId(selectedKeyId);
+    }).catch((caught) => { if (!cancelled) setMessage(caught instanceof Error ? caught.message : "Key 子额度加载失败"); });
     return () => { cancelled = true; };
   }, [adminApi, selectedKeyId]);
 
   async function saveProject(event: FormEvent) {
     event.preventDefault();
+    if (!currentUsage) return;
     setBusy(true);
     setMessage("");
     try {
@@ -755,7 +773,7 @@ function QuotaPanel({ projects, apiKeys, events, audits, adminApi, onChanged }: 
 
   async function saveKey(event: FormEvent) {
     event.preventDefault();
-    if (!selectedKeyId) return;
+    if (!selectedKeyId || loadedKeyId !== selectedKeyId || !currentUsage) return;
     setBusy(true);
     setMessage("");
     try {
@@ -775,29 +793,29 @@ function QuotaPanel({ projects, apiKeys, events, audits, adminApi, onChanged }: 
   }
 
   return <div className="content quotaConsole">
-    <div className="pageIntro"><div><h2>额度与用量</h2><p>按企业项目设置总闸门，再为测试或批处理 Key 收紧子额度。</p></div><span className={`quotaMode ${projectEnabled ? "guarded" : "open"}`}>{projectEnabled ? "额度已启用" : "当前不限额"}</span></div>
-    <div className="quotaSelector"><label>企业项目<select value={selectedProjectName} onChange={(event) => { setProjectName(event.target.value); setKeyId(""); }}>{projects.map((project) => <option key={project.name} value={project.name}>{project.displayName} · {project.name}</option>)}</select></label><div><b>{usage?.usage.cleanupPending ?? 0}</b><span>待清理 TOS 对象</span></div></div>
+    <div className="pageIntro"><div><h2>额度与用量</h2><p>按企业项目设置总闸门，再为测试或批处理 Key 收紧子额度。</p></div><span className={`quotaMode ${projectEnabled ? "guarded" : "open"}`}>{!currentUsage ? "等待额度数据" : projectEnabled ? "额度已启用" : "当前不限额"}</span></div>
+    <div className="quotaSelector"><label>企业项目<select value={selectedProjectName} onChange={(event) => { setProjectName(event.target.value); setKeyId(""); setLoadedKeyId(""); }}>{projects.map((project) => <option key={project.name} value={project.name}>{project.displayName}  /  {project.name}</option>)}</select></label><div><b>{currentUsage ? (currentUsage.usage.cleanupPending ?? 0) : "—"}</b><span>待清理 TOS 对象</span></div></div>
 
     <section className="quotaMeters" aria-label="项目额度使用情况">
       {quotaFields.map((field) => {
-        const used = usage?.usage[field.key] ?? 0;
-        const limit = projectEnabled ? usage?.quota[field.key] : null;
-        const ratio = limit ? Math.min(100, used / limit * 100) : 0;
-        return <article className="quotaMeter" key={field.key}><div><span>{field.label}</span><b>{field.bytes ? bytesLabel(used) : used.toLocaleString()}</b></div><div className="meterTrack"><i style={{ width: `${ratio}%` }} /></div><small>{limit ? `上限 ${field.bytes ? bytesLabel(limit) : limit.toLocaleString()}` : "不限额"}</small></article>;
+        const used = currentUsage?.usage[field.key];
+        const limit = projectEnabled ? currentUsage?.quota[field.key] : null;
+        const ratio = limit && used != null ? Math.min(100, used / limit * 100) : 0;
+        return <article className="quotaMeter" key={field.key} aria-busy={!currentUsage}><div><span>{field.label}</span><b>{used == null ? "—" : field.bytes ? bytesLabel(used) : used.toLocaleString()}</b></div><div className="meterTrack"><i style={{ width: `${ratio}%` }} /></div><small>{!currentUsage ? "等待用量数据" : limit ? `上限 ${field.bytes ? bytesLabel(limit) : limit.toLocaleString()}` : "不限额"}</small></article>;
       })}
     </section>
 
     <div className="quotaEditGrid">
-      <form className="panel quotaForm" onSubmit={saveProject}><div className="panelHead"><div><h3>项目总额度</h3><p>留空表示该指标不限额，关闭后整套项目额度不生效。</p></div><label className="compactToggle"><input type="checkbox" checked={projectEnabled} onChange={(event) => setProjectEnabled(event.target.checked)} /><span>{projectEnabled ? "启用" : "关闭"}</span></label></div><div className="quotaFieldGrid">{quotaFields.map((field) => <label key={field.key}>{field.label}<input aria-label={field.label} type="number" min={field.bytes ? String(1 / 1024 ** 3) : "1"} step={field.bytes ? "any" : "1"} value={projectForm[field.key] ?? ""} onChange={(event) => setProjectForm({ ...projectForm, [field.key]: event.target.value })} placeholder="不限额" /><small>{field.note}</small></label>)}</div><button className="primary" disabled={busy || !selectedProjectName}>保存项目额度</button></form>
+      <form className="panel quotaForm" onSubmit={saveProject}><div className="panelHead"><div><h3>项目总额度</h3><p>留空表示该指标不限额，关闭后整套项目额度不生效。</p></div><label className="compactToggle"><input type="checkbox" checked={Boolean(currentUsage && projectEnabled)} disabled={!currentUsage} onChange={(event) => setProjectEnabled(event.target.checked)} /><span>{!currentUsage ? "加载中" : projectEnabled ? "启用" : "关闭"}</span></label></div><div className="quotaFieldGrid">{quotaFields.map((field) => <label key={field.key}>{field.label}<input aria-label={field.label} type="number" min={field.bytes ? String(1 / 1024 ** 3) : "1"} step={field.bytes ? "any" : "1"} value={currentUsage ? projectForm[field.key] ?? "" : ""} disabled={!currentUsage} onChange={(event) => setProjectForm({ ...projectForm, [field.key]: event.target.value })} placeholder="不限额" /><small>{field.note}</small></label>)}</div><button className="primary" disabled={busy || !currentUsage}>保存项目额度</button></form>
 
-      <form className="panel quotaForm" onSubmit={saveKey}><div className="panelHead"><div><h3>API Key 子额度</h3><p>留空继承项目；填写值只能比项目额度更严格。</p></div></div><div className="keyQuotaSelect"><label>选择 Key<select value={selectedKeyId} onChange={(event) => setKeyId(event.target.value)}><option value="">该项目暂无 Key</option>{projectKeys.map((key) => <option key={key.id} value={key.id}>{key.name} · {key.keyPrefix}</option>)}</select></label></div><div className="quotaFieldGrid">{quotaFields.filter((field) => !field.projectOnly).map((field) => <label key={field.key}>{field.label}<input aria-label={field.label} type="number" min={field.bytes ? String(1 / 1024 ** 3) : "1"} step={field.bytes ? "any" : "1"} value={keyForm[field.key] ?? ""} onChange={(event) => setKeyForm({ ...keyForm, [field.key]: event.target.value })} placeholder="继承项目" /><small>{field.note}</small></label>)}</div><button className="secondary" disabled={busy || !selectedKeyId}>保存 Key 子额度</button></form>
+      <form className="panel quotaForm" onSubmit={saveKey}><div className="panelHead"><div><h3>API Key 子额度</h3><p>留空继承项目；填写值只能比项目额度更严格。</p></div></div><div className="keyQuotaSelect"><label>选择 Key<select value={selectedKeyId} onChange={(event) => { setKeyId(event.target.value); setLoadedKeyId(""); }}><option value="">该项目暂无 Key</option>{projectKeys.map((key) => <option key={key.id} value={key.id}>{key.name}  /  {key.keyPrefix}</option>)}</select></label></div><div className="quotaFieldGrid">{quotaFields.filter((field) => !field.projectOnly).map((field) => <label key={field.key}>{field.label}<input aria-label={field.label} type="number" min={field.bytes ? String(1 / 1024 ** 3) : "1"} step={field.bytes ? "any" : "1"} value={loadedKeyId === selectedKeyId ? keyForm[field.key] ?? "" : ""} disabled={!currentUsage || loadedKeyId !== selectedKeyId} onChange={(event) => setKeyForm({ ...keyForm, [field.key]: event.target.value })} placeholder="继承项目" /><small>{field.note}</small></label>)}</div><button className="secondary" disabled={busy || !currentUsage || !selectedKeyId || loadedKeyId !== selectedKeyId}>保存 Key 子额度</button></form>
     </div>
     {message && <div className="quotaMessage">{message}</div>}
 
-    <section className="panel quotaEvents"><div className="panelHead"><div><h3>额度事件</h3><p>70%、90%、100% 阈值及硬限制会在这里留痕，同一窗口自动去重。</p></div></div>{events.length ? events.map((event) => <div className={`quotaEvent ${event.acknowledged ? "acknowledged" : ""}`} key={event.id}><span className="eventMark"><AlertTriangle size={16} /></span><div><b>{event.projectName} · {quotaFields.find((field) => field.key === event.metric.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()))?.label ?? event.metric}</b><small>{event.scopeType === "project" ? "项目" : "API Key"}达到 {event.threshold}% · {event.usedValue}/{event.limitValue} · {formatTime(event.createdAt)}</small></div>{event.acknowledged ? <i>已确认</i> : <button className="secondary" onClick={() => void acknowledge(event.id)}>确认</button>}</div>) : <div className="emptyRow">暂无额度事件</div>}</section>
+    <section className="panel quotaEvents"><div className="panelHead"><div><h3>额度事件</h3><p>70%、90%、100% 阈值及硬限制会在这里留痕，同一窗口自动去重。</p></div></div>{events.length ? events.map((event) => <div className={`quotaEvent ${event.acknowledged ? "acknowledged" : ""}`} key={event.id}><span className="eventMark"><AlertTriangle size={16} /></span><div><b>{event.projectName}  /  {quotaFields.find((field) => field.key === event.metric.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()))?.label ?? event.metric}</b><small>{event.scopeType === "project" ? "项目" : "API Key"}达到 {event.threshold}%  /  {event.usedValue}/{event.limitValue}  /  {formatTime(event.createdAt)}</small></div>{event.acknowledged ? <i>已确认</i> : <button className="secondary" onClick={() => void acknowledge(event.id)}>确认</button>}</div>) : <div className="emptyRow">暂无额度事件</div>}</section>
     <div className="quotaBottomGrid">
-      <section className="panel quotaLedger"><div className="panelHead"><div><h3>待处理 TOS 对象</h3><p>未注册文件保留 48 小时；删除失败对象由后台重试。</p></div></div>{usage?.cleanupObjects?.length ? usage.cleanupObjects.map((item) => <div className="ledgerRow" key={item.recordId}><div><b>{item.objectKey}</b><small>{bytesLabel(item.sizeBytes)} · {formatTime(item.createdAt)}</small></div><span>{item.status}{item.cleanupAttempts ? ` · 重试 ${item.cleanupAttempts}` : ""}</span></div>) : <div className="emptyRow">当前没有待处理对象</div>}</section>
-      <section className="panel quotaLedger"><div className="panelHead"><div><h3>额度修改审计</h3><p>记录修改目标、来源 IP 与操作时间。</p></div></div>{audits.length ? audits.map((audit) => <div className="ledgerRow" key={audit.id}><div><b>{audit.targetType === "project" ? "项目" : "API Key"} · {audit.targetId}</b><small>{audit.sourceIp || "未知来源"} · {formatTime(audit.createdAt)}</small></div><span>{audit.action.endsWith("project.update") ? "项目额度" : "Key 子额度"}</span></div>) : <div className="emptyRow">暂无额度修改记录</div>}</section>
+      <section className="panel quotaLedger"><div className="panelHead"><div><h3>待处理 TOS 对象</h3><p>未注册文件保留 48 小时；删除失败对象由后台重试。</p></div></div>{currentUsage?.cleanupObjects?.length ? currentUsage.cleanupObjects.map((item) => <div className="ledgerRow" key={item.recordId}><div><b>{item.objectKey}</b><small>{bytesLabel(item.sizeBytes)}  /  {formatTime(item.createdAt)}</small></div><span>{item.status}{item.cleanupAttempts ? `  /  重试 ${item.cleanupAttempts}` : ""}</span></div>) : <div className="emptyRow">当前没有待处理对象</div>}</section>
+      <section className="panel quotaLedger"><div className="panelHead"><div><h3>额度修改审计</h3><p>记录修改目标、来源 IP 与操作时间。</p></div></div>{audits.length ? audits.map((audit) => <div className="ledgerRow" key={audit.id}><div><b>{audit.targetType === "project" ? "项目" : "API Key"}  /  {audit.targetId}</b><small>{audit.sourceIp || "未知来源"}  /  {formatTime(audit.createdAt)}</small></div><span>{audit.action.endsWith("project.update") ? "项目额度" : "Key 子额度"}</span></div>) : <div className="emptyRow">暂无额度修改记录</div>}</section>
     </div>
   </div>;
 }
@@ -805,7 +823,7 @@ function QuotaPanel({ projects, apiKeys, events, audits, adminApi, onChanged }: 
 function IntegrationPanel() {
   return <section className="content clientDocsPanel" aria-label="客户 API 接口文档">
     <div className="clientDocsActions">
-      <span>完整客户接口文档 · 与独立 HTML 同步</span>
+      <div className="clientDocsHeading"><h2>客户 API 接口文档</h2><p>查看接口、鉴权方式与调用示例。</p></div>
       <div>
         <a className="secondary" href={CLIENT_DOCS_URL} target="_blank" rel="noopener noreferrer">独立窗口阅读</a>
         <a className="primary" href={CLIENT_DOCS_URL} download="星辰平台-API-接口文档.html">下载 HTML</a>
@@ -822,14 +840,9 @@ function IntegrationPanel() {
   </section>;
 }
 
-function Stat({ label, value, note, warn }: { label: string; value?: number | null; note: string; warn?: boolean }) {
-  return <article className="stat" aria-busy={value === undefined}><div><span>{label}</span><Activity size={17} className={warn ? "warn" : ""} /></div><strong aria-label={value === undefined ? `${label}等待加载` : value === null ? `${label}未返回完整用量` : undefined}>{value == null ? "—" : value.toLocaleString()}</strong><small>{note}</small></article>;
-}
-
-function Empty({ text }: { text: string }) {
-  return <div className="emptyCard"><FolderKanban size={29} /><p>{text}</p></div>;
-}
-
 function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
-  return <div className="modalBackdrop"><section className="modal"><header><h2>{title}</h2><button type="button" onClick={onClose} aria-label="关闭"><X size={19} /></button></header>{children}</section></div>;
+  const titleId = useId();
+  const dialogRef = useRef<HTMLElement>(null);
+  useDialogFocus(true, dialogRef);
+  return <div className="modalBackdrop"><section ref={dialogRef} tabIndex={-1} className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId}><header><h2 id={titleId}>{title}</h2><button type="button" onClick={onClose} aria-label="关闭"><X size={19} /></button></header>{children}</section></div>;
 }

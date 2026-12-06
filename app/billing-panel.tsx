@@ -16,11 +16,12 @@ import {
   X,
   Wallet,
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { AdminApi } from "./admin-api";
 import PlatformRateDrafts from "./platform-rate-drafts";
 import TocWalletAdmin from "./toc-wallet-admin";
+import { useDialogFocus } from "./use-dialog-focus";
 
 type Project = { name: string; displayName: string };
 type Prices = {
@@ -168,6 +169,8 @@ export default function BillingPanel({
   const [statementMonthFilter, setStatementMonthFilter] = useState("");
   const [statementStatusFilter, setStatementStatusFilter] = useState("");
   const [detail, setDetail] = useState<Statement | null>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  useDialogFocus(Boolean(detail), detailRef);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -420,13 +423,38 @@ export default function BillingPanel({
 
   return (
     <div className="content billingPage">
+      <div className="billingTabs" role="group" aria-label="计费视图">
+        <button
+          className={view === "overview" ? "active" : ""}
+          aria-pressed={view === "overview"}
+          onClick={() => setView("overview")}
+        >
+          <CircleDollarSign size={16} />
+          计费概览
+        </button>
+        <button
+          className={view === "statements" ? "active" : ""}
+          aria-pressed={view === "statements"}
+          onClick={() => setView("statements")}
+        >
+          <ReceiptText size={16} />
+          月度账单
+        </button>
+        <button
+          className={view === "toc-wallet" ? "active" : ""}
+          aria-pressed={view === "toc-wallet"}
+          onClick={() => setView("toc-wallet")}
+        >
+          <Wallet size={16} />
+          ToC 额度
+        </button>
+      </div>
       {view !== "toc-wallet" && <section className="panel billingHero">
         <div className="billingHeroCopy">
           <span>
             <CircleDollarSign size={24} />
           </span>
           <div>
-            <small>BILLING CENTER</small>
             <h2>项目计费账单</h2>
             <p>按真实模型用量生成税前月度账单，草稿确认后永久锁定。</p>
           </div>
@@ -440,7 +468,7 @@ export default function BillingPanel({
             >
               {projects.map((project) => (
                 <option key={project.name} value={project.name}>
-                  {project.displayName} · {project.name}
+                  {project.displayName}  /  {project.name}
                 </option>
               ))}
             </select>
@@ -478,29 +506,6 @@ export default function BillingPanel({
         </div>
       )}
       {!loading && view === "overview" && <PlatformRateDrafts api={adminApi} models={rates} initialMonth={nextMonth(monthNow())} />}
-      <div className="billingTabs" role="tablist">
-        <button
-          className={view === "overview" ? "active" : ""}
-          onClick={() => setView("overview")}
-        >
-          <CircleDollarSign size={16} />
-          计费概览
-        </button>
-        <button
-          className={view === "statements" ? "active" : ""}
-          onClick={() => setView("statements")}
-        >
-          <ReceiptText size={16} />
-          月度账单
-        </button>
-        <button
-          className={view === "toc-wallet" ? "active" : ""}
-          onClick={() => setView("toc-wallet")}
-        >
-          <Wallet size={16} />
-          ToC 额度
-        </button>
-      </div>
       {view === "toc-wallet" && <TocWalletAdmin adminApi={adminApi} />}
       {view !== "toc-wallet" && loading ? (
         <section className="panel billingLoading">
@@ -700,7 +705,7 @@ export default function BillingPanel({
             <div>
               <span className="relaySectionLabel">
                 <ReceiptText size={14} />
-                STATEMENTS
+                账单清单
               </span>
               <h3>月度账单</h3>
               <p>当前月为滚动预估，月结后的草稿可确认并登记支付。</p>
@@ -717,17 +722,17 @@ export default function BillingPanel({
             </div>
             {statements.map((item) => (
               <div className="billingStatementRow" key={item.id}>
-                <div>
+                <div data-label="账期 / 账单号">
                   <b>{item.month}</b>
                   <code>{item.number}</code>
                   <small>更新于 {formatTime(item.updatedAt)}</small>
                 </div>
-                <span>{money(item.subtotalYuan)}</span>
-                <span>
+                <span data-label="原价">{money(item.subtotalYuan)}</span>
+                <span data-label="优惠与调整">
                   -{money(item.discountYuan)} / {money(item.adjustmentYuan)}
                 </span>
-                <strong>{money(item.totalYuan)}</strong>
-                <i className={`billingStatus ${item.status}`}>
+                <strong data-label="应付金额">{money(item.totalYuan)}</strong>
+                <i data-label="状态" className={`billingStatus ${item.status}`}>
                   {item.status === "draft"
                     ? "草稿"
                     : item.status === "confirmed"
@@ -757,13 +762,13 @@ export default function BillingPanel({
 
       {detail && (
         <div className="modalBackdrop billingDetailBackdrop">
-          <section className="billingDetail" id="billingPrintArea">
+          <section ref={detailRef} tabIndex={-1} className="billingDetail" id="billingPrintArea" role="dialog" aria-modal="true" aria-labelledby="billing-detail-title">
             <header>
               <div>
                 <small>税前项目对账单</small>
-                <h2>{detail.number}</h2>
+                <h2 id="billing-detail-title">{detail.number}</h2>
                 <p>
-                  {detail.projectName} · {detail.month}
+                  {detail.projectName}  /  {detail.month}
                 </p>
               </div>
               <div className="billingDetailActions">
@@ -819,12 +824,12 @@ export default function BillingPanel({
               </div>
             )}
             {(detail.pendingItems ?? []).map((item) => <div className="billingPending" key={item.id}>
-              <div><b>{item.model_alias} · {pendingReasons[item.pending_reason] || (item.pending_reason.startsWith("rate_missing") ? "销售价格未配置" : "用量待核算")}</b><small>来源 {item.source_type} / {item.source_id} · {item.occurred_at}</small></div>
+              <div><b>{item.model_alias}  /  {pendingReasons[item.pending_reason] || (item.pending_reason.startsWith("rate_missing") ? "销售价格未配置" : "用量待核算")}</b><small>来源 {item.source_type} / {item.source_id}  /  {item.occurred_at}</small></div>
               {detail.status === "draft" && item.requiredRules.length > 0 && ["usage_unknown", "cached_usage_unknown", "video_input_unknown", "resolution_unknown", "image_size_unknown", "embedding_input_unknown", "usage_dimension_unknown", "usage_invalid", "usage_unsupported"].includes(item.pending_reason) && <button type="button" className="secondary" onClick={() => { setPendingError(""); setPendingEdit({itemId:item.id, quantities:{}, evidence:""}); }}>补录用量</button>}
               {pendingEdit?.itemId === item.id && <div>
                 <p>按销售价规则填写实际用量；不适用的维度留空，每种指标至少填写一项。</p>
                 {pendingError && <div className="formError" role="alert">{pendingError}</div>}
-                {item.requiredRules.map((rule, index) => <label key={`${rule.metric}:${rule.dimension}`}>{metricNames[rule.metric] || rule.metric} · {rule.dimension || "标准"}<input type="number" min="0" step="any" aria-label={`${item.id} ${rule.metric} ${rule.dimension}`} value={pendingEdit.quantities[String(index)] || ""} onChange={(event) => setPendingEdit({...pendingEdit, quantities:{...pendingEdit.quantities,[String(index)]:event.target.value}})} /></label>)}
+                {item.requiredRules.map((rule, index) => <label key={`${rule.metric}:${rule.dimension}`}>{metricNames[rule.metric] || rule.metric}  /  {rule.dimension || "标准"}<input type="number" min="0" step="any" aria-label={`${item.id} ${rule.metric} ${rule.dimension}`} value={pendingEdit.quantities[String(index)] || ""} onChange={(event) => setPendingEdit({...pendingEdit, quantities:{...pendingEdit.quantities,[String(index)]:event.target.value}})} /></label>)}
                 <label>核算依据<input value={pendingEdit.evidence} onChange={(event) => setPendingEdit({...pendingEdit,evidence:event.target.value})} /></label>
                 <button type="button" className="secondary" onClick={() => setPendingEdit(null)}>取消</button>
                 <button type="button" className="primary" disabled={busy === `pending:${item.id}`} onClick={() => void resolvePending(item)}>保存并核算</button>
@@ -840,14 +845,14 @@ export default function BillingPanel({
               </div>
               {detail.lines.map((line) => (
                 <div className="billingLineRow" key={line.id}>
-                  <code>{line.model}</code>
-                  <span>
+                  <code data-label="模型">{line.model}</code>
+                  <span data-label="计费项">
                     {metricNames[line.metric] ?? line.metric}
-                    {line.resolution ? ` · ${line.resolution}` : ""}
+                    {line.resolution ? `  /  ${line.resolution}` : ""}
                   </span>
-                  <span>{Number(line.quantity).toLocaleString("zh-CN")}</span>
-                  <span>{money(line.unitPriceYuan)}</span>
-                  <b>{money(line.netAmountYuan)}</b>
+                  <span data-label="数量">{Number(line.quantity).toLocaleString("zh-CN")}</span>
+                  <span data-label="单价">{money(line.unitPriceYuan)}</span>
+                  <b data-label="折后金额">{money(line.netAmountYuan)}</b>
                 </div>
               ))}
               {!detail.lines.length && (

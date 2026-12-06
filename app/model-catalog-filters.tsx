@@ -104,7 +104,7 @@ export default function ModelCatalogFilters({
     <div className={`relayMarketFilters modelCatalogFilters ${className}`.trim()}>
       <div className="relayFilterLine">
         <span>厂商</span>
-        <div>
+        <div role="group" aria-label="按厂商筛选">
           <button type="button" className={!provider ? "active" : ""} aria-pressed={!provider} onClick={() => onProviderChange("")}>全部</button>
           {providerOptions.map((option) => (
             <button type="button" className={provider === option.value ? "active" : ""} aria-pressed={provider === option.value} onClick={() => onProviderChange(option.value)} key={option.value}>
@@ -116,7 +116,7 @@ export default function ModelCatalogFilters({
       </div>
       <div className="relayFilterLine">
         <span>类型</span>
-        <div>
+        <div role="group" aria-label="按类型筛选">
           <button type="button" className={!modality ? "active" : ""} aria-pressed={!modality} onClick={() => onModalityChange("")}>全部</button>
           {modalityOptions.map((option) => (
             <button type="button" className={modality === option.value ? "active" : ""} aria-pressed={modality === option.value} onClick={() => onModalityChange(option.value)} key={option.value}>
@@ -129,7 +129,7 @@ export default function ModelCatalogFilters({
       {status && (
         <div className="relayFilterLine">
           <span>状态</span>
-          <div>
+          <div role="group" aria-label="按状态筛选">
             {status.options.map((option) => (
               <button type="button" className={status.value === option.value ? "active" : ""} aria-pressed={status.value === option.value} onClick={() => status.onChange(option.value)} key={option.value}>
                 {option.label}

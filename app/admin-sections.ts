@@ -1,14 +1,68 @@
-import { CircleDollarSign, DatabaseBackup, HardDrive, ScrollText, Server, ShieldCheck, UserRoundCog } from "lucide-react";
+export type ConsoleSection = {
+  id: string;
+  label: string;
+  title: string;
+  description: string;
+};
+
+export type ConsoleNavGroup = {
+  id: string;
+  label: string;
+  items: readonly ConsoleSection[];
+};
+
+export const operatorNavGroups: readonly ConsoleNavGroup[] = [
+  {
+    id: "workspace",
+    label: "工作台",
+    items: [
+      { id: "overview", label: "概览", title: "概览", description: "查看当前项目、请求与模型用量。" },
+    ],
+  },
+  {
+    id: "resources",
+    label: "资源管理",
+    items: [
+      { id: "projects", label: "项目", title: "项目", description: "将业务资源映射到火山引擎项目。" },
+      { id: "keys", label: "API Keys", title: "API Keys", description: "管理客户业务 Key、归属项目与状态。" },
+      { id: "models", label: "项目模型", title: "项目模型", description: "为项目配置模型能力和可用供应商渠道。" },
+    ],
+  },
+  {
+    id: "usage",
+    label: "用量与计费",
+    items: [
+      { id: "logs", label: "调用日志", title: "调用记录", description: "按项目、Key 与状态检索请求。" },
+      { id: "rate-limits", label: "模型限流", title: "请求速率", description: "管理每个 Key 的模型 QPS 并查看拦截记录。" },
+      { id: "prices", label: "模型价格", title: "模型价目", description: "查看当前可用模型的计费方式和基础价格。" },
+      { id: "billing", label: "计费账单", title: "计费账单", description: "复核月度用量、价目、调整项与结算状态。" },
+      { id: "quotas", label: "额度与用量", title: "额度控制", description: "查看实际用量并设置项目与 Key 额度。" },
+    ],
+  },
+  {
+    id: "guides",
+    label: "开发者",
+    items: [
+      { id: "integration", label: "接入说明", title: "API 接入说明", description: "浏览客户 API 鉴权、请求和错误码文档。" },
+    ],
+  },
+];
 
 export const adminSections = [
-  { id: "admins", label: "安全管理", icon: ShieldCheck, title: "超级管理员控制中心", description: "管理TOTP验证器、登录告警与会话；其他管理功能请从左侧独立菜单进入。" },
-  { id: "admin-users", label: "管理员账号", icon: UserRoundCog, title: "管理员账号管理", description: "创建普通管理员、重置密码与管理账号状态；项目及日常业务仍由普通管理员处理。" },
-  { id: "admin-channels", label: "供应商渠道", icon: Server, title: "供应商渠道管理", description: "按客户项目维护上游凭证与连通状态，不改变现有项目绑定和业务Key。" },
-  { id: "admin-rates", label: "全局模型价目", icon: CircleDollarSign, title: "全局模型价格管理", description: "统一维护模型价格和生效月份；项目账单及结算规则由普通管理员处理。" },
-  { id: "admin-monitor", label: "磁盘与邮件", icon: HardDrive, title: "磁盘监控与邮件通知", description: "查看服务器磁盘用量，设置告警规则、发件账号和收件人；监控由后端独立运行。" },
-  { id: "admin-backups", label: "备份与恢复", icon: DatabaseBackup, title: "数据备份与恢复", description: "查看自动备份、校验文件及恢复数据库；恢复操作会覆盖备份时间之后的数据。" },
-  { id: "admin-audits", label: "安全审计", icon: ScrollText, title: "管理员安全审计记录", description: "追溯登录、账号变更和安全操作；来源IP仅用于审计，不作为访问限制。" },
-] as const;
+  { id: "admins", label: "安全管理", title: "超级管理员控制中心", description: "管理 TOTP、登录告警与会话安全。" },
+  { id: "admin-users", label: "管理员账号", title: "管理员账号管理", description: "管理管理员账号与 ToC 用户账户。" },
+  { id: "admin-channels", label: "供应商渠道", title: "供应商渠道管理", description: "管理客户项目的上游凭证与路由渠道。" },
+  { id: "admin-rates", label: "全局模型价目", title: "全局模型价格管理", description: "维护全局模型价格及其生效月份。" },
+  { id: "admin-monitor", label: "磁盘与邮件", title: "磁盘监控与邮件通知", description: "查看后台采集状态并配置容量告警。" },
+  { id: "admin-backups", label: "备份与恢复", title: "数据备份与恢复", description: "校验备份文件并执行受控数据库恢复。" },
+  { id: "admin-audits", label: "安全审计", title: "管理员安全审计记录", description: "追溯登录、账号变更和敏感安全操作。" },
+] as const satisfies readonly ConsoleSection[];
+
+export const superAdminNavGroups: readonly ConsoleNavGroup[] = [
+  { id: "identity", label: "身份与安全", items: adminSections.slice(0, 2) },
+  { id: "platform", label: "平台运维", items: adminSections.slice(2, 6) },
+  { id: "records", label: "审计记录", items: adminSections.slice(6) },
+];
 
 export type AdminSection = typeof adminSections[number]["id"];
 

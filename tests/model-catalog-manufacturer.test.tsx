@@ -36,6 +36,9 @@ it('模型厂商筛选显示 MaxModel 当前九个厂商组及对应图标', asy
     />,
   );
 
+  expect(screen.getByRole('group', { name: '按厂商筛选' })).toBeInTheDocument();
+  expect(screen.getByRole('group', { name: '按类型筛选' })).toBeInTheDocument();
+
   for (const [provider, label, icon] of groups) {
     const button = await screen.findByRole('button', { name: label });
     expect(button.querySelector('img')).toHaveAttribute('src', `/model-icons/${icon}.svg`);

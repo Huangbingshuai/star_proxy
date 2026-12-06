@@ -35,7 +35,7 @@ describe("ModelRateLimitsPanel", () => {
 
     expect(await screen.findByText("最近 24 小时暂无模型请求数据。")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "调整GLM 5.2限流" }));
-    expect(screen.getByText("系统默认 5 QPS · 只影响当前 Key")).toBeInTheDocument();
+    expect(screen.getByText("系统默认 5 QPS / 只影响当前 Key")).toBeInTheDocument();
 
     const qps = screen.getByRole("spinbutton", { name: "允许请求数（QPS）" });
     fireEvent.change(qps, { target: { value: "51" } });

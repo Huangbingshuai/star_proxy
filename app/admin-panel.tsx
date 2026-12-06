@@ -8,6 +8,7 @@ import GlobalModelRatesPanel from "./global-model-rates-panel";
 import ProviderChannelsPanel from "./provider-channels-panel";
 import MonitorEmailSettingsForm, { type MonitorEmailSettings } from "./monitor-email-settings";
 import AdminLoginPolicy from "./admin-login-policy";
+import DialogBackdrop from "./dialog-backdrop";
 import { adminSections, type AdminSection } from "./admin-sections";
 
 type AdminAudit = {
@@ -597,7 +598,7 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
     {!loading && !error && openAlerts.length === 0 && <div className="note" role="status"><ShieldCheck size={16} />当前没有未确认安全告警。</div>}
     {openAlerts.length > 0 && <section className="securityAlertStack" aria-label="未确认安全告警">
       {openAlerts.slice(0, 5).map((alert) => <article className={`securityAlert ${alert.severity}`} key={alert.id}>
-        <span><ShieldCheck size={18} /></span><div><b>{alert.message}</b><small>{alert.actor} · {alert.sourceIp || "未知IP"} · {formatTime(alert.createdAt)}</small></div>
+        <span><ShieldCheck size={18} /></span><div><b>{alert.message}</b><small>{alert.actor}  /  {alert.sourceIp || "未知IP"}  /  {formatTime(alert.createdAt)}</small></div>
         <button className="secondary" onClick={() => void acknowledgeAlert(alert)} disabled={Boolean(busyId)}>{busyId === `alert-${alert.id}` ? <LoaderCircle size={13} className="spin" /> : "确认告警"}</button>
       </article>)}
     </section>}
@@ -606,14 +607,14 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
     </>}
 
     {section === "admin-monitor" && <section className={`panel adminSection diskMonitorPanel ${diskVisualState}`}>
-      <div className="panelHead diskMonitorHead"><div><h3><HardDrive size={18} />磁盘空间监控</h3><p>每分钟自动采样；达到阈值后由后端自动发送邮件，不依赖管理员登录。</p></div><span className={`diskState ${diskVisualState}`}><Activity size={14} />{monitorStatus?.health === "disabled" ? "已停用" : monitorStatus?.health === "probe_failed" ? "探测异常" : diskLevelLabel(diskSample?.level)}</span></div>
+      <div className="panelHead diskMonitorHead"><div><h3><HardDrive size={18} />磁盘空间监控</h3><p>每分钟自动采样；达到阈值后由后端自动发送邮件，不依赖管理员登录。</p></div><span className={`diskState ${diskVisualState}`}><Activity size={14} />{!monitorStatus ? "等待监控状态" : monitorStatus.health === "disabled" ? "已停用" : monitorStatus.health === "probe_failed" ? "探测异常" : !diskSample ? "等待采样" : diskLevelLabel(diskSample.level)}</span></div>
       <div className="diskOverview">
         <div className="diskGauge"><div className="diskGaugeTrack"><i style={{ width: `${diskPercent}%` }} /></div><div><b>{diskSample ? `${diskSample.usedPercent.toFixed(1)}%` : "等待采样"}</b><small>{diskSample ? `${formatBytes(diskSample.usedBytes)} / ${formatBytes(diskSample.totalBytes)}` : monitorStatus?.lastError || "监控服务启动后将显示实时用量"}</small></div></div>
         <div><small>可用空间</small><b>{formatBytes(diskSample?.availableBytes)}</b></div>
         <div><small>监控路径</small><code>{monitorStatus?.settings.path || "—"}</code></div>
         <div><small>最近采样</small><b>{formatTime(diskSample?.sampledAt || monitorStatus?.lastSampledAt)}</b></div>
       </div>
-      {monitorStatus?.lastError && <div className="diskProbeError"><ShieldAlert size={15} />{monitorStatus.lastError} · 连续失败 {monitorStatus.probeFailureStreak} 次</div>}
+      {monitorStatus?.lastError && <div className="diskProbeError"><ShieldAlert size={15} />{monitorStatus.lastError}  /  连续失败 {monitorStatus.probeFailureStreak} 次</div>}
       <div className="diskMonitorBody">
         <form className="diskSettingsCard" onSubmit={saveMonitorSettings}>
           <div className="diskSubhead"><div className="monitorRuleHeading"><span className="monitorSectionNumber">01</span><div><b>告警规则</b><small>达到阈值通知，恢复后自动解除。</small></div></div><label className="monitorSwitch"><input aria-label="启用磁盘监控" type="checkbox" checked={monitorForm.enabled} onChange={(event) => setMonitorForm({ ...monitorForm, enabled: event.target.checked })} /><span>{monitorForm.enabled ? "启用" : "停用"}</span></label></div>
@@ -636,11 +637,11 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
       <div className="panelHead"><div><h3>SQLite与审计自动备份</h3><p>{backup?.enabled ? `每 ${Math.round((backup.intervalSeconds || 86400) / 3600)} 小时自动执行，保留最近 ${backup.retention} 份。` : "自动备份当前已关闭。"}</p></div><button className="secondary" onClick={() => setSensitiveAction({ kind: "backup" })} disabled={Boolean(busyId)}><DatabaseBackup size={15} />立即备份</button></div>
       <div className="backupSummary"><div><small>最近状态</small><b className={backup?.lastRun?.status === "failed" ? "failed" : ""}>{backup?.lastRun?.status === "success" ? "备份成功" : backup?.lastRun?.status === "failed" ? "备份失败" : "尚未执行"}</b></div><div><small>完成时间</small><b>{formatTime(backup?.lastRun?.completedAt)}</b></div><div><small>数据库 / 审计</small><b>{backup?.lastRun?.databaseBytes ? `${Math.ceil(backup.lastRun.databaseBytes / 1024)} KB` : "—"} / {backup?.lastRun?.auditBytes ? `${Math.ceil(backup.lastRun.auditBytes / 1024)} KB` : "—"}</b></div></div>
       {backup?.lastRun?.error && <div className="formError">{backup.lastRun.error}</div>}
-      <div className="restoreSectionHead"><div><span><ArchiveRestore size={17} /></span><div><b>从服务器备份恢复</b><small>只允许恢复本系统生成并通过完整性校验的备份。</small></div></div>{backup?.lastRestore && <i className={backup.lastRestore.status}>{backup.lastRestore.status === "success" ? `最近恢复成功 · ${formatTime(backup.lastRestore.completedAt)}` : "最近恢复失败"}</i>}</div>
+      <div className="restoreSectionHead"><div><span><ArchiveRestore size={17} /></span><div><b>从服务器备份恢复</b><small>只允许恢复本系统生成并通过完整性校验的备份。</small></div></div>{backup?.lastRestore && <i className={backup.lastRestore.status}>{backup.lastRestore.status === "success" ? `最近恢复成功  /  ${formatTime(backup.lastRestore.completedAt)}` : "最近恢复失败"}</i>}</div>
       <div className="backupList">
         {backups.slice(0, 10).map((item) => <article className="backupItem" key={item.id}>
           <span className={`backupFileIcon ${item.integrity === "ok" ? "verified" : ""}`}>{item.integrity === "ok" ? <CheckCircle2 size={18} /> : <DatabaseBackup size={18} />}</span>
-          <div className="backupIdentity"><b>{formatTime(item.createdAt)}</b><small>{item.databaseFile} · {item.databaseBytes ? `${Math.ceil(item.databaseBytes / 1024)} KB` : "未知大小"}</small>{item.counts && <em>项目 {item.counts.projects} · Key {item.counts.apiKeys} · 管理员 {item.counts.adminUsers} · 审计 {item.counts.adminAudits}</em>}</div>
+          <div className="backupIdentity"><b>{formatTime(item.createdAt)}</b><small>{item.databaseFile}  /  {item.databaseBytes ? `${Math.ceil(item.databaseBytes / 1024)} KB` : "未知大小"}</small>{item.counts && <em>项目 {item.counts.projects}  /  Key {item.counts.apiKeys}  /  管理员 {item.counts.adminUsers}  /  审计 {item.counts.adminAudits}</em>}</div>
           <span className={`backupVerifyState ${item.integrity === "ok" ? "ok" : item.unreadable ? "failed" : "pending"}`}>{item.integrity === "ok" ? "校验通过" : item.unreadable ? "不可读取" : "待校验"}</span>
           <div className="backupActions"><button className="secondary" disabled={Boolean(busyId) || item.unreadable} onClick={() => void validateBackup(item)}>{busyId === `validate-${item.id}` ? <LoaderCircle size={13} className="spin" /> : <FileCheck2 size={13} />}校验</button><button className="dangerButton" disabled={Boolean(busyId) || item.integrity !== "ok" || !item.valid} onClick={() => { setRestoreTarget(item); setRestoreForm({ currentPassword: "", totpCode: "", confirmation: "" }); }}><ArchiveRestore size={13} />恢复</button></div>
         </article>)}
@@ -653,12 +654,12 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
       <div className="dataTable adminTable">
         <div className="tableRow tableHead"><span>管理员</span><span>角色</span><span>状态</span><span>最后登录</span><span>来源 IP</span><span>操作</span></div>
         {users.map((user) => <div className="tableRow" key={user.id}>
-          <div><b>{user.displayName || user.username}</b><small>{user.username}{user.id === currentUser.id ? " · 当前账号" : ""}</small></div>
-          <span className={`roleBadge ${user.role}`}>{user.role === "super_admin" ? "超级管理员" : "管理员"}</span>
-          <span className={`state ${user.status}`}>{user.status === "active" ? "启用" : "已禁用"}</span>
-          <span>{formatTime(user.lastLoginAt)}</span>
-          <code>{user.lastLoginIp || "—"}</code>
-          <div className="adminActions">
+          <div data-label="管理员"><b>{user.displayName || user.username}</b><small>{user.username}{user.id === currentUser.id ? "  /  当前账号" : ""}</small></div>
+          <span data-label="角色" className={`roleBadge ${user.role}`}>{user.role === "super_admin" ? "超级管理员" : "管理员"}</span>
+          <span data-label="状态" className={`state ${user.status}`}>{user.status === "active" ? "启用" : "已禁用"}</span>
+          <span data-label="最后登录">{formatTime(user.lastLoginAt)}</span>
+          <code data-label="来源 IP">{user.lastLoginIp || "—"}</code>
+          <div data-label="操作" className="adminActions">
             <button className="secondary" onClick={() => setSensitiveAction({ kind: "reset", user })} disabled={Boolean(busyId) || user.id === currentUser.id} title={user.id === currentUser.id ? "超级管理员请使用页面右上角修改自己的密码；遗失密码时通过服务器 CLI 恢复" : undefined}><KeyRound size={13} />重置密码</button>
             <button className={user.status === "active" ? "dangerButton" : "secondary"} onClick={() => setSensitiveAction({ kind: "toggle", user })} disabled={Boolean(busyId) || user.id === currentUser.id} title={user.id === currentUser.id ? "不能禁用当前登录账号" : undefined}>
               {busyId === user.id ? <LoaderCircle size={13} className="spin" /> : user.status === "active" ? <UserRoundX size={13} /> : <UserRoundCheck size={13} />}{user.status === "active" ? "禁用" : "启用"}
@@ -670,16 +671,19 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
         </div>)}
         {!loading && !users.length && <div className="emptyRow">暂无管理员账号</div>}
       </div>
+    </section>}
+
+    {section === "admin-users" && <section className="panel adminSection tocAdminAccounts">
       <div className="panelHead tocAccountHeading"><div><h3>ToC 用户账户</h3><p>停用会撤销账户会话并停用其全部业务 Key，已有用量和账本历史会保留。</p></div></div>
       <div className="dataTable adminTable">
         <div className="tableRow tableHead"><span>客户邮箱</span><span>状态</span><span>Key</span><span>注册时间</span><span>邮箱验证</span><span>操作</span></div>
         {tocAccounts.map((account) => <div className="tableRow" key={account.id}>
-          <div><b>{account.email}</b><small>{account.id}</small></div>
-          <span className={`state ${account.status === "active" ? "active" : account.status === "disabled" ? "disabled" : "pending"}`}>{account.status === "active" ? "启用" : account.status === "disabled" ? "已停用" : "待验证"}</span>
-          <span>{account.activeKeyCount} 启用 / {account.totalKeyCount} 个</span>
-          <span>{formatTime(account.createdAt)}</span>
-          <span>{account.emailVerifiedAt ? formatTime(account.emailVerifiedAt) : "未验证"}</span>
-          <div className="adminActions">
+          <div data-label="客户邮箱"><b>{account.email}</b><small>{account.id}</small></div>
+          <span data-label="状态" className={`state ${account.status === "active" ? "active" : account.status === "disabled" ? "disabled" : "pending"}`}>{account.status === "active" ? "启用" : account.status === "disabled" ? "已停用" : "待验证"}</span>
+          <span data-label="Key">{account.activeKeyCount} 启用 / {account.totalKeyCount} 个</span>
+          <span data-label="注册时间">{formatTime(account.createdAt)}</span>
+          <span data-label="邮箱验证">{account.emailVerifiedAt ? formatTime(account.emailVerifiedAt) : "未验证"}</span>
+          <div data-label="操作" className="adminActions">
             <button className="dangerButton" disabled={Boolean(busyId) || account.status === "disabled"} onClick={() => { setTocDisableTarget(account); setTocDisableForm({ currentPassword: "", totpCode: "" }); }}>
               {busyId === `toc-${account.id}` ? <LoaderCircle size={13} className="spin" /> : <UserRoundX size={13} />}{account.status === "disabled" ? "已停用" : "停用账户"}
             </button>
@@ -693,7 +697,7 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
       <div className="panelHead"><div><h3>管理员安全审计</h3><p>记录登录、改密、账号状态和会话撤销；来源 IP 仅用于追溯，不作为访问限制。</p></div></div>
       <div className="auditList">
         {audits.map((audit) => <div className="auditRow" key={audit.id}>
-          <div><b>{audit.action}</b><small>{audit.actor} · {audit.sourceIp || "未知 IP"} · {deviceLabel(audit.userAgent)} · {formatTime(audit.createdAt)}</small></div>
+          <div><b>{audit.action}</b><small>{audit.actor}  /  {audit.sourceIp || "未知 IP"}  /  {deviceLabel(audit.userAgent)}  /  {formatTime(audit.createdAt)}</small></div>
           <code>{audit.targetType}:{audit.targetId}</code>
           <span className={`auditOutcome ${audit.outcome}`}>{audit.outcome === "success" ? "成功" : audit.outcome}</span>
         </div>)}
@@ -706,14 +710,14 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
       <div className="sessionList">
         {sessions.map((session) => <div className="sessionRow" key={session.id}>
           <span className="sessionIcon"><ShieldCheck size={17} /></span>
-          <div><b>{deviceLabel(session.userAgent)}{session.current ? " · 当前会话" : ""}</b><small>{session.sourceIp || "未知 IP"} · 最近活动 {formatTime(session.lastSeenAt)} · 到期 {formatTime(session.absoluteExpiresAt)}</small></div>
+          <div><b>{deviceLabel(session.userAgent)}{session.current ? "  /  当前会话" : ""}</b><small>{session.sourceIp || "未知 IP"}  /  最近活动 {formatTime(session.lastSeenAt)}  /  到期 {formatTime(session.absoluteExpiresAt)}</small></div>
           {session.current ? <i>正在使用</i> : <button className="dangerButton" onClick={() => void revokeSession(session)} disabled={Boolean(busyId)}>{busyId === `session-${session.id}` ? <LoaderCircle size={13} className="spin" /> : "撤销"}</button>}
         </div>)}
         {!loading && !sessions.length && <div className="emptyRow">暂无有效会话</div>}
       </div>
     </section>}
 
-    {showCreate && <div className="modalBackdrop"><section className="modal" role="dialog" aria-modal="true" aria-labelledby="create-admin-title">
+    {showCreate && <DialogBackdrop><section className="modal" role="dialog" aria-modal="true" aria-labelledby="create-admin-title">
       <header><h2 id="create-admin-title">创建管理员</h2><button onClick={() => setShowCreate(false)} aria-label="关闭"><X size={18} /></button></header>
       <form className="stackForm" onSubmit={createUser}>
         <label>用户名<input required minLength={3} maxLength={64} pattern="[A-Za-z0-9._-]+" autoComplete="off" value={createForm.username} onChange={(event) => setCreateForm({ ...createForm, username: event.target.value })} placeholder="例如 operator.chen" /></label>
@@ -722,29 +726,29 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
         <div className="note">新账号固定为普通管理员。超级管理员只能通过服务器 CLI 初始化，不能在控制台中增设。系统会生成一次性初始密码，该管理员首次登录后必须修改密码。</div>
         <button className="primary wide" disabled={busyId === "create"}>{busyId === "create" ? <><LoaderCircle size={16} className="spin" />创建中</> : "创建管理员"}</button>
       </form>
-    </section></div>}
+    </section></DialogBackdrop>}
 
-    {sensitiveAction && <div className="modalBackdrop"><section className="modal" role="dialog" aria-modal="true" aria-labelledby="sensitive-action-title">
+    {sensitiveAction && <DialogBackdrop><section className="modal" role="dialog" aria-modal="true" aria-labelledby="sensitive-action-title">
       <header><h2 id="sensitive-action-title">再次确认超级管理员身份</h2><button onClick={() => { setSensitiveAction(null); setReauthPassword(""); }} aria-label="关闭"><X size={18} /></button></header>
       <form className="stackForm" onSubmit={confirmSensitiveAction}>
         <div className="note">{sensitiveDescription}</div>
         <label>超级管理员当前密码<input type="password" autoComplete="current-password" required value={reauthPassword} onChange={(event) => setReauthPassword(event.target.value)} /></label>
         <div className="passwordActions"><button type="button" className="secondary" onClick={() => { setSensitiveAction(null); setReauthPassword(""); }}>取消</button><button className="primary" disabled={!reauthPassword}>{sensitiveAction.kind === "delete" ? "确认永久删除" : "验证并继续"}</button></div>
       </form>
-    </section></div>}
+    </section></DialogBackdrop>}
 
-    {tocDisableTarget && section === "admin-users" && <div className="modalBackdrop"><section className="modal" role="dialog" aria-modal="true" aria-labelledby="toc-disable-title">
-      <header><div><p className="dangerEyebrow">ToC 账户管理</p><h2 id="toc-disable-title">停用客户账户</h2></div><button onClick={() => { setTocDisableTarget(null); setTocDisableForm({ currentPassword: "", totpCode: "" }); }} aria-label="关闭"><X size={18} /></button></header>
+    {tocDisableTarget && section === "admin-users" && <DialogBackdrop><section className="modal" role="dialog" aria-modal="true" aria-labelledby="toc-disable-title">
+      <header><div><h2 id="toc-disable-title">停用客户账户</h2></div><button onClick={() => { setTocDisableTarget(null); setTocDisableForm({ currentPassword: "", totpCode: "" }); }} aria-label="关闭"><X size={18} /></button></header>
       <form className="stackForm" onSubmit={disableTocAccount}>
         <div className="restoreWarning"><ShieldAlert size={21} /><div><b>{tocDisableTarget.email}</b><p>该账户的所有会话将被撤销，所有业务 Key 将停用；已产生的用量和账本历史保留。</p></div></div>
         <label>超级管理员当前密码<input type="password" autoComplete="current-password" required value={tocDisableForm.currentPassword} onChange={(event) => setTocDisableForm({ ...tocDisableForm, currentPassword: event.target.value })} /></label>
         <label>新一组 TOTP 动态验证码<input aria-label="停用 ToC 账户的 TOTP 动态验证码" type="text" inputMode="numeric" autoComplete="one-time-code" required minLength={6} maxLength={6} pattern="\d{6}" value={tocDisableForm.totpCode} onChange={(event) => setTocDisableForm({ ...tocDisableForm, totpCode: event.target.value.replace(/\D/g, "").slice(0, 6) })} /></label>
         <div className="passwordActions"><button type="button" className="secondary" disabled={Boolean(busyId)} onClick={() => { setTocDisableTarget(null); setTocDisableForm({ currentPassword: "", totpCode: "" }); }}>取消</button><button className="dangerButton" disabled={Boolean(busyId) || !tocDisableForm.currentPassword || tocDisableForm.totpCode.length !== 6}>{busyId === `toc-${tocDisableTarget.id}` ? <><LoaderCircle size={15} className="spin" />正在停用</> : "验证并停用"}</button></div>
       </form>
-    </section></div>}
+    </section></DialogBackdrop>}
 
-    {restoreTarget && <div className="modalBackdrop"><section className="modal restoreModal" role="dialog" aria-modal="true" aria-labelledby="restore-database-title">
-      <header><div><p className="dangerEyebrow">不可逆高风险操作</p><h2 id="restore-database-title">恢复 SQLite 数据库</h2></div><button onClick={() => { if (!busyId) setRestoreTarget(null); }} aria-label="关闭"><X size={18} /></button></header>
+    {restoreTarget && <DialogBackdrop><section className="modal restoreModal" role="dialog" aria-modal="true" aria-labelledby="restore-database-title">
+      <header><div><h2 id="restore-database-title">恢复 SQLite 数据库</h2></div><button onClick={() => { if (!busyId) setRestoreTarget(null); }} aria-label="关闭"><X size={18} /></button></header>
       <form className="stackForm" onSubmit={restoreDatabase}>
         <div className="restoreWarning"><ShieldAlert size={21} /><div><b>备份时间之后的全部数据将被覆盖</b><p>系统会先生成当前数据库回滚点、暂停业务请求并校验恢复结果。成功后全部管理员会话失效，账号和密码恢复到备份时间点。</p></div></div>
         <div className="restoreTargetSummary"><span><small>恢复时间点</small><b>{formatTime(restoreTarget.createdAt)}</b></span><span><small>完整性</small><b>{restoreTarget.integrity === "ok" ? "已通过" : "未校验"}</b></span><span><small>数据量</small><b>{restoreTarget.counts ? `${restoreTarget.counts.projects} 项目 / ${restoreTarget.counts.apiKeys} Key` : "—"}</b></span></div>
@@ -753,10 +757,10 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
         <label>输入“恢复数据库”确认<input required autoComplete="off" value={restoreForm.confirmation} onChange={(event) => setRestoreForm({ ...restoreForm, confirmation: event.target.value })} /></label>
         <div className="passwordActions"><button type="button" className="secondary" disabled={Boolean(busyId)} onClick={() => setRestoreTarget(null)}>取消</button><button className="dangerButton" disabled={busyId === `restore-${restoreTarget.id}` || !restoreForm.currentPassword || restoreForm.totpCode.length !== 6 || restoreForm.confirmation !== "恢复数据库"}>{busyId === `restore-${restoreTarget.id}` ? <><LoaderCircle size={15} className="spin" />正在恢复</> : <><ArchiveRestore size={15} />确认恢复</>}</button></div>
       </form>
-    </section></div>}
+    </section></DialogBackdrop>}
 
-    {totpRotationStage && <div className="modalBackdrop"><section className="modal totpRotationModal" role="dialog" aria-modal="true" aria-labelledby="totp-rotation-title">
-      <header><div><p className="securityEyebrow">TOTP安全换绑</p><h2 id="totp-rotation-title">{totpRotationStage === "verify" ? "验证当前身份" : totpRotationStage === "scan" ? "扫描新的二维码" : "保存新的恢复码"}</h2></div>{totpRotationStage !== "recovery" && <button onClick={closeTotpRotation} disabled={Boolean(busyId)} aria-label="关闭"><X size={18} /></button>}</header>
+    {totpRotationStage && <DialogBackdrop><section className="modal totpRotationModal" role="dialog" aria-modal="true" aria-labelledby="totp-rotation-title">
+      <header><div><h2 id="totp-rotation-title">{totpRotationStage === "verify" ? "验证当前身份" : totpRotationStage === "scan" ? "扫描新的二维码" : "保存新的恢复码"}</h2></div>{totpRotationStage !== "recovery" && <button onClick={closeTotpRotation} disabled={Boolean(busyId)} aria-label="关闭"><X size={18} /></button>}</header>
       {totpRotationStage === "verify" && <form className="stackForm" onSubmit={beginTotpRotation}>
         <div className="totpRotationNotice"><ShieldAlert size={19} /><p>输入当前密码后即可生成新二维码。扫描后输入新验证器的验证码完成更换，确认前旧验证器仍然有效。</p></div>
         <label>超级管理员当前密码<input type="password" autoComplete="current-password" required value={totpRotationForm.currentPassword} onChange={(event) => setTotpRotationForm({ ...totpRotationForm, currentPassword: event.target.value })} /></label>
@@ -777,15 +781,15 @@ export default function AdminPanel({ section, currentUser, adminApi, onRestored,
         <label className="recoveryConfirm"><input type="checkbox" checked={totpRecoverySaved} onChange={(event) => setTotpRecoverySaved(event.target.checked)} /><span>我已将新的恢复码保存在安全位置</span></label>
         <button type="button" className="primary wide" disabled={!totpRecoverySaved} onClick={closeTotpRotation}>完成更换</button>
       </div>}
-    </section></div>}
+    </section></DialogBackdrop>}
 
-    {initialPassword && <div className="modalBackdrop"><section className="modal credentialModal" role="dialog" aria-modal="true" aria-labelledby="initial-password-title">
+    {initialPassword && <DialogBackdrop><section className="modal credentialModal" role="dialog" aria-modal="true" aria-labelledby="initial-password-title">
       <header><h2 id="initial-password-title">复制管理员登录信息</h2><button onClick={closeCredentialModal} aria-label="关闭"><X size={18} /></button></header>
       <div className="secretBox">
         <p>以下内容已包含登录地址、用户名、一次性密码和使用说明，可直接复制后发送给“{passwordOwner}”。关闭后密码不再显示。</p>
         <textarea className="credentialDeliveryText" readOnly aria-label="可转发的管理员登录信息" value={credentialDeliveryText} onFocus={(event) => event.currentTarget.select()} />
         <button className="primary wide" onClick={() => void copyCredentialDeliveryText()}><Clipboard size={16} />{credentialsCopied ? "已复制，可直接发送" : "复制完整登录信息"}</button>
       </div>
-    </section></div>}
+    </section></DialogBackdrop>}
   </div>;
 }

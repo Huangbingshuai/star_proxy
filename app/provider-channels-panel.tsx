@@ -15,6 +15,7 @@ import {
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { AdminApiError, type AdminApi } from "./admin-api";
+import DialogBackdrop from "./dialog-backdrop";
 import { manufacturerLabels } from "./model-manufacturer";
 import { getProviderIconPath } from "./model-icon-library";
 
@@ -146,7 +147,7 @@ function ChannelErrorNotice({ error }: { error: ChannelFormError | null }) {
       <div>
         <strong>提交未完成</strong>
         <p>{error.message}</p>
-        {error.code && <small>错误码：{error.code}{error.status ? ` · HTTP ${error.status}` : ""}</small>}
+        {error.code && <small>错误码：{error.code}{error.status ? `  /  HTTP ${error.status}` : ""}</small>}
         {error.requestId && <small>请求编号：{error.requestId}</small>}
       </div>
     </div>
@@ -445,7 +446,7 @@ export default function ProviderChannelsPanel({
       {notice && <div className="note" role="status"><CheckCircle2 size={15} aria-hidden="true" /> {notice}</div>}
       {!projectFilter ? <div className="providerProjectOverview">
         <h4>选择客户项目</h4><p>选择项目后查看和管理该项目的渠道。</p>
-        <div className="providerProjectCards">{projects.map((project) => <button type="button" className="providerProjectCard" key={project.name} onClick={() => setProjectFilter(project.name)}><strong>{project.displayName}</strong><small>{project.name}</small><span>{channels.filter((channel) => channel.projectName === project.name).length} 个渠道 →</span></button>)}</div>
+        <div className="providerProjectCards">{projects.map((project) => <button type="button" className="providerProjectCard" key={project.name} onClick={() => setProjectFilter(project.name)}><strong>{project.displayName}</strong><small>{project.name}</small><span>{channels.filter((channel) => channel.projectName === project.name).length} 个渠道</span></button>)}</div>
         {!loading && !projects.length && <div className="emptyRow">暂无客户项目，请先创建项目。</div>}
       </div> : <div className="providerProjectCurrent"><button type="button" className="secondary" onClick={() => setProjectFilter("")}>← 全部项目</button><strong>{projects.find((project) => project.name === projectFilter)?.displayName || projectFilter}</strong><span>{projectFilter}</span></div>}
       {projectFilter && <div className="providerChannelGrid">
@@ -474,7 +475,7 @@ export default function ProviderChannelsPanel({
                   </button>
                 </div>
                 <small>
-                  {providerLabels[channel.provider]} · {channel.projectName}
+                  {providerLabels[channel.provider]}  /  {channel.projectName}
                 </small>
               </div>
               <i className={channel.legacyRetired ? "disabled" : channel.status}>
@@ -493,7 +494,7 @@ export default function ProviderChannelsPanel({
                 <dd>{[
                   channel.maxQps == null ? "QPS 不限制" : `${channel.maxQps} QPS`,
                   channel.maxConcurrency == null ? "并发不限制" : `并发 ${channel.maxConcurrency}`,
-                ].join(" · ")}</dd>
+                ].join("  /  ")}</dd>
               </div>
               <div>
                 <dt>连通测试</dt>
@@ -580,9 +581,9 @@ export default function ProviderChannelsPanel({
         )}
       </div>}
 
-      {catalogChannel && <div className="modalBackdrop"><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-supported-title"><header><h2 id="channel-supported-title">{catalogChannel.name} · 支持的模型</h2><button type="button" aria-label="关闭" onClick={() => setCatalogChannel(null)}>×</button></header><div className="channelGroupBody"><p className="muted">目录按模型厂商展示；具体账号能否访问仍取决于上游授权。</p>{catalog.filter((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)).map((model) => { const manufacturer = model.manufacturer || "unknown"; return <div className="channelSupportedRow" key={model.id}><ManufacturerIcon manufacturer={manufacturer} /><b>{model.id}</b><span>{manufacturerLabels[manufacturer] || manufacturerLabels.unknown}</span></div>; })}{!catalog.some((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)) && <p className="emptyRow">暂无已验证支持的目录模型。</p>}</div></section></div>}
+      {catalogChannel && <DialogBackdrop><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-supported-title"><header><h2 id="channel-supported-title">{catalogChannel.name}  /  支持的模型</h2><button type="button" aria-label="关闭" onClick={() => setCatalogChannel(null)}>×</button></header><div className="channelGroupBody"><p className="muted">目录按模型厂商展示；具体账号能否访问仍取决于上游授权。</p>{catalog.filter((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)).map((model) => { const manufacturer = model.manufacturer || "unknown"; return <div className="channelSupportedRow" key={model.id}><ManufacturerIcon manufacturer={manufacturer} /><b>{model.id}</b><span>{manufacturerLabels[manufacturer] || manufacturerLabels.unknown}</span></div>; })}{!catalog.some((model) => (model.providers ?? [model.provider]).includes(catalogChannel.provider)) && <p className="emptyRow">暂无已验证支持的目录模型。</p>}</div></section></DialogBackdrop>}
 
-      {capacityTarget && <div className="modalBackdrop"><section className="modal providerModal" role="dialog" aria-modal="true" aria-labelledby="channel-capacity-title"><header><h2 id="channel-capacity-title">设置渠道容量</h2><button type="button" aria-label="关闭" disabled={busy === `capacity-${capacityTarget.id}`} onClick={() => { setCapacityTarget(null); setCapacityForm({ maxQps: "", maxConcurrency: "", currentPassword: "", totpCode: "" }); setModalError(null); }}>×</button></header><form className="stackForm" onSubmit={updateCapacity} noValidate aria-busy={busy === `capacity-${capacityTarget.id}`}>
+      {capacityTarget && <DialogBackdrop><section className="modal providerModal" role="dialog" aria-modal="true" aria-labelledby="channel-capacity-title"><header><h2 id="channel-capacity-title">设置渠道容量</h2><button type="button" aria-label="关闭" disabled={busy === `capacity-${capacityTarget.id}`} onClick={() => { setCapacityTarget(null); setCapacityForm({ maxQps: "", maxConcurrency: "", currentPassword: "", totpCode: "" }); setModalError(null); }}>×</button></header><form className="stackForm" onSubmit={updateCapacity} noValidate aria-busy={busy === `capacity-${capacityTarget.id}`}>
         <p className="muted">{capacityTarget.name} 的限额按此渠道跨模型和项目 Key 共享；留空表示该项不限制。</p>
         <label>最大 QPS<input type="number" min="1" max="9007199254740991" step="1" inputMode="numeric" placeholder="不限制" value={capacityForm.maxQps} onChange={(event) => setCapacityForm({ ...capacityForm, maxQps: event.target.value })} /></label>
         <label>最大并发数<input type="number" min="1" max="9007199254740991" step="1" inputMode="numeric" placeholder="不限制" value={capacityForm.maxConcurrency} onChange={(event) => setCapacityForm({ ...capacityForm, maxConcurrency: event.target.value })} /></label>
@@ -591,10 +592,10 @@ export default function ProviderChannelsPanel({
         <div className="note">上限降低后，正在进行的上游请求会继续完成，新请求等到容量释放后再进入。</div>
         <ChannelErrorNotice error={modalError} />
         <div className="modalActions"><button type="button" className="secondary" disabled={busy === `capacity-${capacityTarget.id}`} onClick={() => { setCapacityTarget(null); setCapacityForm({ maxQps: "", maxConcurrency: "", currentPassword: "", totpCode: "" }); setModalError(null); }}>取消</button><button type="submit" className="primary" disabled={busy === `capacity-${capacityTarget.id}`}>{busy === `capacity-${capacityTarget.id}` ? <><LoaderCircle size={14} className="spin" />保存中</> : "保存容量"}</button></div>
-      </form></section></div>}
+      </form></section></DialogBackdrop>}
 
       {showCreate && (
-        <div className="modalBackdrop">
+        <DialogBackdrop>
           <section
             className="modal providerModal"
             role="dialog"
@@ -780,11 +781,11 @@ export default function ProviderChannelsPanel({
               </button>
             </form>
           </section>
-        </div>
+        </DialogBackdrop>
       )}
 
       {renameTarget && (
-        <div className="modalBackdrop">
+        <DialogBackdrop>
           <section
             className="modal"
             role="dialog"
@@ -831,11 +832,11 @@ export default function ProviderChannelsPanel({
               </button>
             </form>
           </section>
-        </div>
+        </DialogBackdrop>
       )}
 
       {rotateTarget && (
-        <div className="modalBackdrop">
+        <DialogBackdrop>
           <section
             className="modal"
             role="dialog"
@@ -905,11 +906,11 @@ export default function ProviderChannelsPanel({
               </button>
             </form>
           </section>
-        </div>
+        </DialogBackdrop>
       )}
 
       {confirmTarget && (
-        <div className="modalBackdrop">
+        <DialogBackdrop>
           <section
             className="modal"
             role="dialog"
@@ -978,7 +979,7 @@ export default function ProviderChannelsPanel({
               </button>
             </form>
           </section>
-        </div>
+        </DialogBackdrop>
       )}
     </section>
   );

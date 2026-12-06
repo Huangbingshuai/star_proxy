@@ -82,10 +82,10 @@ function dimensionLabel(value: string): string {
   if (value === "international") return "国际站";
   if (value === "output") return "输出图";
   if (value === "input:after_three") return "输入图（超过3张的部分）";
-  if (value.startsWith("domestic:")) return `国内站 · ${dimensionLabel(value.slice(9))}`;
-  if (value.startsWith("international:")) return `国际站 · ${dimensionLabel(value.slice(14))}`;
+  if (value.startsWith("domestic:")) return `国内站  /  ${dimensionLabel(value.slice(9))}`;
+  if (value.startsWith("international:")) return `国际站  /  ${dimensionLabel(value.slice(14))}`;
   if (value === "input:after_five") return "输入图（超过5张的部分）";
-  if (value.startsWith("modeltop:")) return `ModelTop · ${value.slice(9) === "image" ? "图片" : dimensionLabel(value.slice(9))}`;
+  if (value.startsWith("modeltop:")) return `ModelTop  /  ${value.slice(9) === "image" ? "图片" : dimensionLabel(value.slice(9))}`;
   if (!value) return "标准";
   const pixelBucket = /^output:(le|gt)(\d+)$/.exec(value);
   if (pixelBucket) {
@@ -97,8 +97,8 @@ function dimensionLabel(value: string): string {
     .replace("tokens:32001-128000", "上下文 32K–128K")
     .replace("tokens:128001-256000", "上下文 128K–256K")
     .replace("input:after_first", "输入图（首张后）")
-    .replace(":no_video", " · 无视频输入")
-    .replace(":video", " · 有视频输入")
+    .replace(":no_video", "  /  无视频输入")
+    .replace(":video", "  /  有视频输入")
     .replace("text", "文本输入")
     .replace("image", "图片输入");
 }
@@ -174,7 +174,7 @@ export default function ModelPriceTable({ adminApi }: { adminApi: AdminApi }) {
       <section className="panel modelPriceHero">
         <div className="modelPriceHeroCopy">
           <span><BookOpenCheck size={24} /></span>
-          <div><small>READ-ONLY PRICE BOOK</small><h2>模型价格表</h2><p>完整展示超级管理员配置的人民币税前价格；管理员仅可查看，不能在此修改。</p></div>
+          <div><h2>模型价格表</h2><p>完整展示超级管理员配置的人民币税前价格；管理员仅可查看，不能在此修改。</p></div>
         </div>
         <div className="modelPriceControls">
           <label><CalendarDays size={15} /><span>查询账期</span><input aria-label="模型价格账期" type="month" value={month} onChange={(event) => setMonth(event.target.value)} /></label>
@@ -218,7 +218,7 @@ export default function ModelPriceTable({ adminApi }: { adminApi: AdminApi }) {
             <article className={`modelPriceRow ${rate.configured ? "configured" : "pending"}`} key={rate.model}>
               <div className="modelPriceIdentity">
                 <span className="modelPriceIcon"><ModelIcon rate={rate} /></span>
-                <div><b>{rate.model}</b><small>{manufacturerLabels[manufacturers[rate.model] || "unknown"]} · {providerLabels[rate.provider] ?? rate.provider} · {modalityLabels[rate.modality] ?? rate.modality}</small><em>{rate.sourceMonths.length ? `价格版本 ${rate.sourceMonths.join("、")}` : "等待超级管理员配置"}</em></div>
+                <div><b>{rate.model}</b><small>{manufacturerLabels[manufacturers[rate.model] || "unknown"]}  /  {providerLabels[rate.provider] ?? rate.provider}  /  {modalityLabels[rate.modality] ?? rate.modality}</small><em>{rate.sourceMonths.length ? `价格版本 ${rate.sourceMonths.join("、")}` : "等待超级管理员配置"}</em></div>
               </div>
               {rate.rules.length ? (
                 <div className="modelPriceRules">

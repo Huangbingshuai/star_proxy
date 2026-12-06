@@ -67,7 +67,7 @@ it('渠道支持模型使用新增厂商的稳定标签和图标', async () => {
  await user.click(await screen.findByRole('button',{name:'查看MaxModel支持的模型'}));
  const dialog=screen.getByRole('dialog');
  for(const [manufacturer,label] of groups){
-   const row=within(dialog).getByText(`${manufacturer}-example`).closest('.channelSupportedRow')!;
+   const row=within(dialog).getByText(`${manufacturer}-example`).closest<HTMLElement>('.channelSupportedRow')!;
    expect(within(row).getByText(label)).toBeInTheDocument();
    const icon=manufacturer==='google'?'gemini':manufacturer==='bytedance'?'doubao':manufacturer==='alibaba'?'alibaba-cloud':manufacturer;
    expect(row.querySelector('img')).toHaveAttribute('src',`/model-icons/${icon}.svg`);

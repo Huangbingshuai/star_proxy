@@ -100,10 +100,10 @@ function dimensionLabel(value: string): string {
   if (value === "international") return "国际站";
   if (value === "output") return "输出图";
   if (value === "input:after_three") return "输入图（超过3张的部分）";
-  if (value.startsWith("domestic:")) return `国内站 · ${dimensionLabel(value.slice(9))}`;
-  if (value.startsWith("international:")) return `国际站 · ${dimensionLabel(value.slice(14))}`;
+  if (value.startsWith("domestic:")) return `国内站  /  ${dimensionLabel(value.slice(9))}`;
+  if (value.startsWith("international:")) return `国际站  /  ${dimensionLabel(value.slice(14))}`;
   if (value === "input:after_five") return "输入图（超过5张的部分）";
-  if (value.startsWith("modeltop:")) return `ModelTop · ${value.slice(9) === "image" ? "图片" : dimensionLabel(value.slice(9))}`;
+  if (value.startsWith("modeltop:")) return `ModelTop  /  ${value.slice(9) === "image" ? "图片" : dimensionLabel(value.slice(9))}`;
   if (!value) return "标准";
   const pixelBucket = /^output:(le|gt)(\d+)$/.exec(value);
   if (pixelBucket) {
@@ -115,8 +115,8 @@ function dimensionLabel(value: string): string {
     .replace("tokens:32001-128000", "上下文 32K–128K")
     .replace("tokens:128001-256000", "上下文 128K–256K")
     .replace("input:after_first", "输入图（首张后）")
-    .replace(":no_video", " · 无视频输入")
-    .replace(":video", " · 有视频输入")
+    .replace(":no_video", "  /  无视频输入")
+    .replace(":video", "  /  有视频输入")
     .replace("text", "文本输入")
     .replace("image", "图片输入");
 }
@@ -222,7 +222,7 @@ export default function GlobalModelRatesPanel({ adminApi }: { adminApi: AdminApi
     <section className="panel adminSection globalRatesPanel">
       <div className="panelHead globalRatesHead">
         <div>
-          <span className="relaySectionLabel"><BookOpenCheck size={14} />GLOBAL PRICE BOOK</span>
+          <span className="relaySectionLabel"><BookOpenCheck size={14} />全局价格配置</span>
           <h3>全局模型价目</h3>
           <p>由超级管理员统一维护，所有启用计费的项目共用；项目仅叠加自己的结算折扣。</p>
         </div>
@@ -263,7 +263,7 @@ export default function GlobalModelRatesPanel({ adminApi }: { adminApi: AdminApi
           <article className="globalRateRow" key={rate.model}>
             <div className="globalRateIdentity">
               <span><RateIcon rate={rate} /></span>
-              <div><b>{rate.displayName}</b><code>{rate.model}</code><small>{manufacturerLabels[manufacturers[rate.model] || "unknown"]} · {providers[rate.provider] ?? rate.provider}</small></div>
+              <div><b>{rate.displayName}</b><code>{rate.model}</code><small>{manufacturerLabels[manufacturers[rate.model] || "unknown"]}  /  {providers[rate.provider] ?? rate.provider}</small></div>
             </div>
             <div className="globalRateRules">
               {rate.migrationConflict && <div className="globalRateConflict" role="status">
@@ -290,12 +290,12 @@ export default function GlobalModelRatesPanel({ adminApi }: { adminApi: AdminApi
                 <span>查看官方参考价</span>
                 {!!rate.referenceRates?.length && <small>{rate.referenceRates.length} 条</small>}
                 <ChevronDown size={15} className={expandedReferences[rate.model] ? "isOpen" : ""} />
-              </button> : <span className="globalRateNoReference">人工定价 · 暂无官方参考价</span>}
+              </button> : <span className="globalRateNoReference">人工定价  /  暂无官方参考价</span>}
               <button className="primary" type="button" onClick={() => void save(rate)} disabled={busy === rate.model || (drafts[rate.model] ?? []).length === 0}>{busy === rate.model ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}保存</button>
               <div className="globalRateReferencePanel" id={`global-rate-reference-${rate.model.replace(/[^a-zA-Z0-9_-]/g, "-")}`} hidden={!expandedReferences[rate.model]}>
                 {rate.referenceRates?.map((rule, index) => <div className="globalRateReferenceItem" key={`${rule.source}:${rule.metric}:${rule.dimension}:${rule.sourceMonth}:${index}`}>
                   <div className="globalRateReferenceItemHead"><b>{rule.source}</b><small>{rule.sourceMonth || "日期未标注"}</small></div>
-                  <span>{metricLabel(rate, rule)} · {dimensionLabel(rule.dimension)}</span>
+                  <span>{metricLabel(rate, rule)}  /  {dimensionLabel(rule.dimension)}</span>
                   <strong>¥{rule.unitPriceYuan ?? "—"}<small>{unitLabel(rule)}</small></strong>
                 </div>)}
                 {rate.officialSource && <div className="globalRateReferenceSource">

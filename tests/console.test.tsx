@@ -239,7 +239,7 @@ describe("内部控制台", () => {
   it("使用独立管理员账号登录，并以同源 Session 加载控制台", async () => {
     const { calls } = installFetch();
     await login();
-    expect(screen.getByText("INTERNAL CONTROL PLANE")).toBeInTheDocument();
+    expect(screen.getByText("控制台 / 业务管理")).toBeInTheDocument();
     expect(calls.some((call) => call.path === "/api/internal/auth/me")).toBe(true);
     expect(calls.some((call) => call.path === "/api/internal/auth/login")).toBe(true);
     expect(calls.every((call) => !new Headers(call.init?.headers).has("x-admin-token"))).toBe(true);
@@ -248,12 +248,55 @@ describe("内部控制台", () => {
     expect(window.sessionStorage.length).toBe(0);
   });
 
+  it("登录窗口将焦点保持在认证表单", async () => {
+    installFetch();
+    const user = userEvent.setup();
+    render(<ConsolePage />);
+    const dialog = await screen.findByRole("dialog", { name: "登录内部控制台" });
+    expect(within(dialog).getByLabelText("用户名")).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
+
   it("普通管理员可查看模型限流", async () => {
     installFetch();
     const user = await login();
     await user.click(screen.getByRole("button", { name: "模型限流" }));
     expect(await screen.findByRole("switch", { name: "模型限流总开关", checked: true })).toBeInTheDocument();
     expect(await screen.findByText("最近 24 小时暂无模型请求数据。")).toBeInTheDocument();
+  });
+
+  it("项目对话框约束键盘焦点并在关闭后返回入口", async () => {
+    installFetch();
+    const user = await login();
+    await user.click(screen.getByRole("button", { name: "项目" }));
+    const opener = screen.getByRole("button", { name: "新建项目" });
+    await user.click(opener);
+    const dialog = screen.getByRole("dialog", { name: "新建项目" });
+    const close = within(dialog).getByRole("button", { name: "关闭" });
+    expect(close).toHaveFocus();
+    await user.type(within(dialog).getByLabelText("火山 ProjectName"), "demo");
+    close.focus();
+    await user.tab({ shift: true });
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    await user.click(close);
+    expect(opener).toHaveFocus();
+  });
+
+  it("移动导航选择后关闭并将焦点移到页面标题", async () => {
+    installFetch();
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }));
+    try {
+      const user = await login();
+      const menu = screen.getByRole("button", { name: "打开导航" });
+      await user.click(menu);
+      expect(menu).toHaveAttribute("aria-expanded", "true");
+      await user.click(screen.getByRole("button", { name: "项目" }));
+      expect(menu).toHaveAttribute("aria-expanded", "false");
+      expect(screen.getByRole("heading", { name: "项目", level: 1 })).toHaveFocus();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("超级管理员导航不显示业务限流配置", async () => {
@@ -319,7 +362,7 @@ describe("内部控制台", () => {
     const card = screen.getByText("Token 消耗").closest("article")!;
     await waitFor(() => expect(card).toHaveAttribute("aria-busy", "false"));
     expect(within(card).getByText("912,000")).toBeInTheDocument();
-    expect(within(card).getByText("已知用量 · 5 次调用未返回完整 Token")).toBeInTheDocument();
+    expect(within(card).getByText("已知用量 / 5 次调用未返回完整 Token")).toBeInTheDocument();
     expect(card).toHaveAttribute("aria-busy", "false");
   });
 
@@ -372,7 +415,7 @@ describe("内部控制台", () => {
     expect(screen.getByText("实时更新")).toBeInTheDocument();
     expect(await screen.findByText("/v1/chat/completions")).toBeInTheDocument();
     expect(screen.getByText("glm-5.2")).toBeInTheDocument();
-    expect(screen.getByText("vap_live_a… · customer_a")).toBeInTheDocument();
+    expect(screen.getByText("vap_live_a… / customer_a")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "导出近 30 天" })).toHaveAttribute(
       "href",
       "/api/internal/call-logs/export.csv?apiKeyId=key-a",
@@ -450,6 +493,7 @@ describe("内部控制台", () => {
     await user.type(screen.getByLabelText("动态验证码或恢复码"), "123456");
     await user.click(screen.getByRole("button", { name: "验证并登录" }));
     expect(await screen.findByRole("heading", { name: "超级管理员控制中心" })).toBeInTheDocument();
+    expect(screen.getByText("TOTP安全会话")).toBeInTheDocument();
     const loginCalls = calls.filter((call) => call.path === "/api/internal/auth/login");
     expect(JSON.parse(String(loginCalls.at(-1)?.init?.body))).toMatchObject({ totpCode: "123456" });
     expect(screen.queryByRole("button", { name: "项目" })).not.toBeInTheDocument();
@@ -460,6 +504,7 @@ describe("内部控制台", () => {
     const { calls } = installFetch({ role: "super_admin", totpRequired: true, loginTotpBypass: true });
     const user = await login();
     expect(await screen.findByRole("heading", { name: "超级管理员控制中心" })).toBeInTheDocument();
+    expect(screen.getByText("免TOTP登录会话")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "超级管理员二次验证" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "安全管理" }));
     await user.click(await screen.findByRole("button", { name: "恢复TOTP登录" }));
@@ -469,6 +514,7 @@ describe("内部控制台", () => {
     await user.click(within(dialog).getByLabelText("确认修改登录验证方式"));
     await user.click(within(dialog).getByRole("button", { name: "确认恢复TOTP登录" }));
     expect(await screen.findByRole("button", { name: "开启免TOTP登录" })).toBeInTheDocument();
+    expect(screen.getByText("TOTP安全会话")).toBeInTheDocument();
     const saved = calls.find((call) => call.path.endsWith("/security/login-policy") && call.init?.method === "PUT");
     expect(JSON.parse(String(saved?.init?.body))).toEqual({ loginTotpBypass: false, currentPassword: "correct-password", totpCode: "654321" });
     expect(new Headers(saved?.init?.headers).get("x-csrf-token")).toBe("csrf-test");
@@ -628,6 +674,27 @@ describe("内部控制台", () => {
     expect(screen.getByText("10.0.0.8", { exact: false })).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("企业项目"), "customer_b");
     expect(await screen.findByText("当前不限额")).toBeInTheDocument();
+  });
+
+  it("切换 Key 时等待新子额度，避免提交上一个 Key 的值", async () => {
+    installFetch({ apiKeys: [
+      { id: "key-a", name: "Key A", keyPrefix: "vap_live_a…", projectName: "customer_a", status: "active", createdAt: "2026-08-13 00:00:00" },
+      { id: "key-b", name: "Key B", keyPrefix: "vap_live_b…", projectName: "customer_a", status: "active", createdAt: "2026-08-13 00:00:00" },
+    ] });
+    const user = await login();
+    const originalFetch = globalThis.fetch;
+    let resolveKey!: (value: Response) => void;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => String(input).includes("apikey/quota?keyId=key-b")
+      ? new Promise<Response>((resolve) => { resolveKey = resolve; }) : originalFetch(input, init)));
+    await user.click(screen.getByRole("button", { name: "额度与用量" }));
+    const form = screen.getByRole("heading", { name: "API Key 子额度" }).closest("form")!;
+    await waitFor(() => expect(within(form).getByRole("button", { name: "保存 Key 子额度" })).toBeEnabled());
+    await user.selectOptions(within(form).getByLabelText("选择 Key"), "key-b");
+    expect(within(form).getByRole("button", { name: "保存 Key 子额度" })).toBeDisabled();
+    expect(within(form).getByLabelText("查询 QPM")).toHaveValue(null);
+    resolveKey(jsonResponse({ quota: { readQpm: 12 } }));
+    await waitFor(() => expect(within(form).getByLabelText("查询 QPM")).toHaveValue(12));
+    expect(within(form).getByRole("button", { name: "保存 Key 子额度" })).toBeEnabled();
   });
 
   it("保存项目额度时发送正确契约和 CSRF", async () => {
@@ -981,7 +1048,7 @@ describe("内部控制台", () => {
     const writes = () => calls.filter((call) => call.path === "/api/internal/provider/channels" && call.init?.method === "POST");
     if (identityChanged) {
       await screen.findByText("安全校验已失效或登录身份已变化，请重新登录后再操作");
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "创建供应商渠道" })).not.toBeInTheDocument();
       expect(screen.getByLabelText("密码")).toHaveValue("");
     } else {
       expect(await within(dialog).findByRole("alert")).toHaveTextContent("安全校验已更新");
@@ -1124,7 +1191,7 @@ describe("ToC 额度管理", () => {
     render(<TocWalletAdmin adminApi={adminApi} />);
     await user.click(await screen.findByRole("button", { name: "核对并结算" }));
     const dialog = screen.getByRole("dialog", { name: "核对并结算真实用量" });
-    expect(dialog).toHaveTextContent("输入 100 Token · 输出 50 Token");
+    expect(dialog).toHaveTextContent("输入 100 Token / 输出 50 Token");
     expect(dialog).toHaveTextContent("系统核算真实费用 ¥0.000600");
     await user.type(within(dialog).getByLabelText("当前管理员密码"), "correct-password");
     await user.click(within(dialog).getByRole("button", { name: "确认真实用量并结算" }));

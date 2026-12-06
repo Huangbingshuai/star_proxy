@@ -129,7 +129,7 @@ function CutoverControl({ api, month, refreshKey }: { api: AdminApi; month: stri
             : `${missing.length} / ${readiness.operations.length} 个模型操作还未就绪。`}
       </p>
       {missing.length > 0 && <ul className="platformMeterMissing">
-        {missing.slice(0, 12).map((item) => <li key={`${item.model}:${item.operation}`}>{item.model} · {item.operation}</li>)}
+        {missing.slice(0, 12).map((item) => <li key={`${item.model}:${item.operation}`}>{item.model}  /  {item.operation}</li>)}
         {missing.length > 12 && <li>还有 {missing.length - 12} 项未显示</li>}
       </ul>}
       {!readiness.cutoverMonth && <form onSubmit={schedule}>
@@ -157,7 +157,7 @@ export default function PlatformRateDrafts({ api, models, initialMonth }: { api:
     <label>模型
       <select value={selected} onChange={(event) => setModel(event.target.value)} disabled={!models.length}>
         {!models.length && <option value="">暂无模型</option>}
-        {models.map((item) => <option value={item.model} key={item.model}>{item.displayName} · {item.model}</option>)}
+        {models.map((item) => <option value={item.model} key={item.model}>{item.displayName}  /  {item.model}</option>)}
       </select>
     </label>
     <label>计划生效账期<input type="month" value={month} onChange={(event) => setMonth(event.target.value)} /></label>

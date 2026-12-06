@@ -139,10 +139,9 @@ export default function ApiCallLogsPanel({
   };
 
   return (
-    <div className="content callLogsConsole">
+    <main className="content callLogsConsole">
       <div className="pageIntro">
         <div>
-          <p className="eyebrow">REQUEST LEDGER</p>
           <h2>业务调用日志</h2>
           <p>完整记录该 Key 的业务请求参数与返回结果，敏感字段自动脱敏，仅滚动保留近 30 天。</p>
         </div>
@@ -151,53 +150,58 @@ export default function ApiCallLogsPanel({
         </span>
       </div>
 
-      <section className="callLogFilters callLogSelectors" aria-label="调用日志范围">
-        <label>
-          客户项目
-          <select
-            value={projectName}
-            onChange={(event) => {
-              setProjectName(event.target.value);
-              setApiKeyId("");
-              setOffset(0);
-              closeExpanded();
-            }}
-          >
-            <option value="">请选择客户项目</option>
-            {projects.map((project) => (
-              <option key={project.name} value={project.name}>{project.displayName} · {project.name}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          业务 Key
-          <select
-            value={apiKeyId}
-            disabled={!projectName}
-            onChange={(event) => {
-              setApiKeyId(event.target.value);
-              setOffset(0);
-              closeExpanded();
-            }}
-          >
-            <option value="">{projectName ? "请选择业务 Key" : "请先选择客户项目"}</option>
-            {availableKeys.map((key) => (
-              <option key={key.id} value={key.id}>{key.name} · {key.keyPrefix}</option>
-            ))}
-          </select>
-        </label>
-      </section>
-
       {error && <div className="errorBanner"><XCircle size={16} />{error}</div>}
 
-      <section className="panel callLogPanel">
+      <div className="callLogWorkspace">
+        <aside className="callLogScope" aria-label="调用日志范围">
+          <div className="callLogScopeHeading"><span>01</span><div><b>选择数据范围</b><small>先选项目，再选业务 Key</small></div></div>
+          <section className="callLogFilters callLogSelectors">
+            <label>
+              客户项目
+              <select
+                value={projectName}
+                onChange={(event) => {
+                  setProjectName(event.target.value);
+                  setApiKeyId("");
+                  setOffset(0);
+                  closeExpanded();
+                }}
+              >
+                <option value="">请选择客户项目</option>
+                {projects.map((project) => (
+                  <option key={project.name} value={project.name}>{project.displayName}  /  {project.name}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              业务 Key
+              <select
+                value={apiKeyId}
+                disabled={!projectName}
+                onChange={(event) => {
+                  setApiKeyId(event.target.value);
+                  setOffset(0);
+                  closeExpanded();
+                }}
+              >
+                <option value="">{projectName ? "请选择业务 Key" : "请先选择客户项目"}</option>
+                {availableKeys.map((key) => (
+                  <option key={key.id} value={key.id}>{key.name}  /  {key.keyPrefix}</option>
+                ))}
+              </select>
+            </label>
+          </section>
+          <div className="callLogScopeNote"><Braces size={15} /><span><b>隐私保护</b><small>日志中的敏感字段已自动脱敏，仅保留近 30 天。</small></span></div>
+        </aside>
+
+      <section className="panel callLogPanel callLogLedger">
         <div className="panelHead">
           <div>
             <h3>调用明细</h3>
-            <p>{selectedKey ? `${selectedKey.name} · 共 ${total.toLocaleString()} 条，当前显示 ${first.toLocaleString()}–${last.toLocaleString()}` : "选择业务 Key 后自动展示调用记录"}</p>
+            <p>{selectedKey ? `${selectedKey.name}  /  共 ${total.toLocaleString()} 条，当前显示 ${first.toLocaleString()}–${last.toLocaleString()}` : "选择业务 Key 后自动展示调用记录"}</p>
           </div>
           <div className="callLogPanelActions">
-            <span className="callLogPrivacy"><Braces size={14} />敏感字段已脱敏</span>
+            <span className="callLogPrivacy"><Braces size={14} />按时间倒序</span>
             {apiKeyId && (
               <a
                 className="secondary callLogExport"
@@ -217,16 +221,16 @@ export default function ApiCallLogsPanel({
           {items.map((item) => (
             <div className="callLogEntry" key={item.id}>
               <div className="tableRow">
-                <span className="callLogTime"><Clock3 size={13} />{formatTime(item.createdAt)}</span>
-                <span><b>{item.apiKeyName}</b><small>{item.apiKeyPrefix || item.apiKeyId} · {item.projectName}</small></span>
-                <span><b className="callLogRoute"><i>{item.method}</i>{item.routeTemplate || item.path}</b><small>{item.requestId}</small></span>
-                <span>{item.modelAlias ? <code>{item.modelAlias}</code> : <small>非模型接口</small>}</span>
-                <span className={`callLogResult ${item.success ? "success" : "failed"}`}>
+                <span data-label="时间" className="callLogTime"><Clock3 size={13} />{formatTime(item.createdAt)}</span>
+                <span data-label="业务 Key / 项目"><b>{item.apiKeyName}</b><small>{item.apiKeyPrefix || item.apiKeyId}  /  {item.projectName}</small></span>
+                <span data-label="接口"><b className="callLogRoute"><i>{item.method}</i>{item.routeTemplate || item.path}</b><small>{item.requestId}</small></span>
+                <span data-label="模型">{item.modelAlias ? <code>{item.modelAlias}</code> : <small>非模型接口</small>}</span>
+                <span data-label="结果" className={`callLogResult ${item.success ? "success" : "failed"}`}>
                   {item.success ? <CheckCircle2 size={14} /> : <XCircle size={14} />}{item.statusCode}
                 </span>
-                <span>{item.durationMs.toLocaleString()} ms</span>
-                <span>{formatBytes(item.responseBytes)}</span>
-                <span>
+                <span data-label="耗时">{item.durationMs.toLocaleString()} ms</span>
+                <span data-label="返回量">{formatBytes(item.responseBytes)}</span>
+                <span data-label="详情">
                   <button
                     className="callLogExpand"
                     type="button"
@@ -237,6 +241,7 @@ export default function ApiCallLogsPanel({
                       if (next === null) void load();
                     }}
                     aria-label={expanded === item.id ? "收起详情" : "展开详情"}
+                    aria-expanded={expanded === item.id}
                   >
                     {expanded === item.id ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                   </button>
@@ -277,6 +282,7 @@ export default function ApiCallLogsPanel({
           </div>
         )}
       </section>
-    </div>
+      </div>
+    </main>
   );
 }

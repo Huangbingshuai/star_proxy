@@ -111,7 +111,7 @@ it('切换请求类型时显示对应样本和耗时口径', async () => {
   expect(within(dialog).getByText(/有效耗时 25 次/)).toBeInTheDocument();
   await user.selectOptions(within(dialog).getByLabelText('请求类型'), 'chat:stream');
   expect(within(dialog).getByText(/首字耗时/)).toBeInTheDocument();
-  expect(within(dialog).getByText(/已知 7 次 · 有效耗时 3 次/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/已知 7 次 \/ 有效耗时 3 次/)).toBeInTheDocument();
   expect(within(dialog).getByText(/样本不足，暂用手动基准/)).toBeInTheDocument();
 });
 

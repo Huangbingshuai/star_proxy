@@ -19,10 +19,11 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { AdminApi } from "./admin-api";
+import DialogBackdrop from "./dialog-backdrop";
 import ModelCatalogFilters from "./model-catalog-filters";
 import { getProviderIconPath, MODEL_ICON_ASSETS } from "./model-icon-library";
 
-const PROJECT_PROVIDER_ICON_OVERRIDES = {
+const PROJECT_PROVIDER_ICON_OVERRIDES: Record<string, string> = {
   alibaba: MODEL_ICON_ASSETS.qwen,
   alibaba_cloud: MODEL_ICON_ASSETS.qwen,
   aliyun_bailian: MODEL_ICON_ASSETS.qwen,
@@ -81,7 +82,7 @@ type GroupChannel = { channelId: string; name: string; provider: string; status:
 function scoreProfileLabel(profile: ScoreProfile): string {
   const operations: Record<string, string> = {chat: "Chat", responses: "Responses", image: "图片", video: "视频", embeddings: "文本向量", embeddings_multimodal: "多模态向量", tts: "语音合成", asr: "语音识别", audio_generation: "音频生成"};
   const modes: Record<string, string> = {sync: "非流式", stream: "流式", async_submit: "异步提交"};
-  return `${operations[profile.operation] ?? profile.operation} · ${modes[profile.responseMode] ?? profile.responseMode}`;
+  return `${operations[profile.operation] ?? profile.operation}  /  ${modes[profile.responseMode] ?? profile.responseMode}`;
 }
 
 function channelHealthDescription(channel: GroupChannel): string {
@@ -96,7 +97,7 @@ function channelHealthDescription(channel: GroupChannel): string {
   }
   if (health.lastFailureAt) parts.push(`故障时间：${new Date(health.lastFailureAt * 1000).toLocaleString()}`);
   if (health.state === "open" && health.cooldownUntil) parts.push(`可试探时间：${new Date(health.cooldownUntil * 1000).toLocaleString()}`);
-  return parts.join(" · ");
+  return parts.join("  /  ");
 }
 type Usage = {
   id: string;
@@ -256,6 +257,8 @@ function ProjectModelIcon({ provider, size = 28 }: { provider: string; size?: nu
   const normalizedProvider = provider.trim().toLowerCase();
   const icon = PROJECT_PROVIDER_ICON_OVERRIDES[normalizedProvider] ?? getProviderIconPath(provider);
   if (!icon) return <CloudCog aria-hidden="true" size={size} />;
+  // Provider marks are small, fixed-size local assets.
+  // eslint-disable-next-line @next/next/no-img-element
   return <img src={icon} width={size} height={size} alt="" aria-hidden="true" />;
 }
 
@@ -438,7 +441,6 @@ export default function ModelRelayPanel({
             <CloudCog size={22} />
           </span>
           <div>
-            <small>MODEL ROUTER</small>
             <h3>多供应商模型中转</h3>
             <p>
               为项目统一启用模型能力，项目下所有有效业务 Key 自动共享相同权限。
@@ -454,15 +456,15 @@ export default function ModelRelayPanel({
             {!projects.length && <option value="">暂无客户项目</option>}
             {projects.map((project) => (
               <option key={project.name} value={project.name}>
-                {project.displayName} · {project.name}
+                {project.displayName}  /  {project.name}
               </option>
             ))}
           </select>
         </label>
       </section>
       {!activeProjectName && <div className="note" role="status">尚无客户项目。下方展示只读模型目录，请先在“项目”中创建项目后配置渠道。</div>}
-      {editingModel && <div className="modalBackdrop"><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-group-title">
-        <header><h2 id="channel-group-title">配置模型渠道 · {editingModel.displayName}</h2><button type="button" aria-label="关闭" onClick={() => setEditingModel(null)}>×</button></header>
+      {editingModel && <DialogBackdrop><section className="modal channelGroupModal" role="dialog" aria-modal="true" aria-labelledby="channel-group-title">
+        <header><h2 id="channel-group-title">配置模型渠道  /  {editingModel.displayName}</h2><button type="button" aria-label="关闭" onClick={() => setEditingModel(null)}>×</button></header>
         <div className="channelGroupBody">
           <fieldset className="channelRoutingMode"><legend>权重模式</legend>
             <label><input type="radio" name="routingMode" checked={draftMode === "manual"} onChange={() => setDraftMode("manual")} />手动权重</label>
@@ -479,9 +481,9 @@ export default function ModelRelayPanel({
               const weight = selectedProfile ? selectedProfile.channels[item.channelId] : item.dynamicWeight;
               const share = weight?.effectivePercent ?? channelSharePercent(editingModel.channels ?? [], item.channelId);
               return <div key={item.channelId} className="dynamicWeightRow">
-                <b>{item.name}</b><span>基准 {formatSharePercent(channelSharePercent(editingModel.channels ?? [], item.channelId))} → 生效 {formatSharePercent(share)} · 系数 {(weight?.factor ?? 1).toFixed(2)}</span>
+                <b>{item.name}</b><span>基准 {formatSharePercent(channelSharePercent(editingModel.channels ?? [], item.channelId))}，生效 {formatSharePercent(share)}，系数 {(weight?.factor ?? 1).toFixed(2)}</span>
                 <div className="dynamicWeightTrack"><i style={{width:`${share}%`}} /></div>
-                <small>{!weight ? "暂无评分，暂用手动基准" : weight.status === "insufficient" ? "样本不足，暂用手动基准（已知结果或有效耗时未达门槛）" : weight.status === "comparison_insufficient" ? "可比较渠道不足，暂用手动基准" : weight.status === "error" ? "统计不可用，暂用手动基准" : "自动调整中"} · 已知 {weight?.sampleCount ?? "—"} 次 · 有效耗时 {weight?.durationCount ?? "—"} 次 · 成功率 {weight?.successRate == null ? "—" : `${(weight.successRate * 100).toFixed(1)}%`} · 平均 {weight?.averageResponseMs == null ? "—" : `${Math.round(weight.averageResponseMs)} ms`}</small>
+                <small>{!weight ? "暂无评分，暂用手动基准" : weight.status === "insufficient" ? "样本不足，暂用手动基准（已知结果或有效耗时未达门槛）" : weight.status === "comparison_insufficient" ? "可比较渠道不足，暂用手动基准" : weight.status === "error" ? "统计不可用，暂用手动基准" : "自动调整中"}  /  已知 {weight?.sampleCount ?? "—"} 次  /  有效耗时 {weight?.durationCount ?? "—"} 次  /  成功率 {weight?.successRate == null ? "—" : `${(weight.successRate * 100).toFixed(1)}%`}  /  平均 {weight?.averageResponseMs == null ? "—" : `${Math.round(weight.averageResponseMs)} ms`}</small>
               </div>;
             })}
           </section>}
@@ -489,7 +491,7 @@ export default function ModelRelayPanel({
             <div className="channelAllocationHead">
               <div><strong>手动基准分配</strong><small>{fixedChannelIds.length ? `已固定 ${fixedChannelIds.length} 个渠道的占比；调整未固定渠道时，其他未固定渠道按当前比例同步变化。增删渠道会解除固定。` : "可固定多个渠道的占比；至少保留一个未固定渠道用于调整"}</small></div>
               <div className="channelAllocationActions">
-                <span>{draftChannels.length ? `${draftChannels.length} 个渠道 · 合计 100%` : "待选择渠道"}</span>
+                <span>{draftChannels.length ? `${draftChannels.length} 个渠道  /  合计 100%` : "待选择渠道"}</span>
                 {draftChannels.length > 1 && <button type="button" className="channelEqualizeButton" onClick={() => { setFixedChannelIds([]); setDraftChannels((current) => current.map((item) => ({ ...item, weight: 1 }))); }}>平均分配</button>}
               </div>
             </div>
@@ -497,7 +499,7 @@ export default function ModelRelayPanel({
               <div className="channelAllocationBar" role="img" aria-label={`流量分配：${draftChannels.map((item) => `${item.name} ${formatSharePercent(channelSharePercent(draftChannels, item.channelId))}`).join("，")}`}>
                 {draftChannels.map((item, index) => {
                   const share = channelSharePercent(draftChannels, item.channelId);
-                  return <span key={item.channelId} className="channelAllocationSegment" title={`${item.name} · ${formatSharePercent(share)}`} style={{ width: `${share}%`, backgroundColor: CHANNEL_ALLOCATION_COLORS[index % CHANNEL_ALLOCATION_COLORS.length] }}>
+                  return <span key={item.channelId} className="channelAllocationSegment" title={`${item.name}  /  ${formatSharePercent(share)}`} style={{ width: `${share}%`, backgroundColor: CHANNEL_ALLOCATION_COLORS[index % CHANNEL_ALLOCATION_COLORS.length] }}>
                     {share >= 14 && <b>{formatSharePercent(share)}</b>}
                   </span>;
                 })}
@@ -556,7 +558,7 @@ export default function ModelRelayPanel({
           {!channels.some((channel) => (editingModel.providers ?? [editingModel.provider]).includes(channel.provider)) && <p className="emptyRow">暂无支持此模型的项目渠道，请联系超级管理员创建。</p>}
         </div>
         <footer className="channelGroupFooter"><button type="button" className="secondary" onClick={() => setEditingModel(null)}>取消</button><button type="button" className="primary" disabled={busy === `project-model:${editingModel.model}`} onClick={() => { if (!draftChannels.length || draftChannels.some((item) => !Number.isInteger(item.weight) || item.weight < 1 || item.weight > 10000)) { setDialogError("请至少选择一个渠道，并填写 1–10000 的整数权重。"); return; } void saveGroup(editingModel,draftChannels,editingModel.enabled,draftMode); }}>保存配置</button></footer>
-      </section></div>}
+      </section></DialogBackdrop>}
       {error && <div className="errorBanner">{error}</div>}
       {message && (
         <div className="successBanner">
@@ -681,7 +683,7 @@ export default function ModelRelayPanel({
                 </span>
                 <div className="relayInlineControl">
                   <button type="button" className="secondary" aria-label={`配置${model.displayName}渠道`} onClick={() => openChannelEditor(model)} disabled={!activeProjectName || busy === `project-model:${model.model}`}>
-                    {(model.channels?.length ?? 0) ? `${model.channels?.length} 个渠道 · 配置` : "配置渠道"}
+                    {(model.channels?.length ?? 0) ? `${model.channels?.length} 个渠道  /  配置` : "配置渠道"}
                   </button>
                   {!candidates.length && <small>暂无可用渠道</small>}
                 </div>
@@ -808,12 +810,12 @@ export default function ModelRelayPanel({
             </div>
             {channelStats.map((item) => (
               <div className="tableRow" key={item.channelId}>
-                <b>{item.channelName || "未知渠道"}</b>
-                <span>{providerLabel[item.provider] || item.provider}</span>
-                <span>{item.requestCount}</span>
-                <span>{item.successRate == null ? "暂无明确结果" : `${item.successRate.toFixed(2).replace(/\.?0+$/, "")}%`}</span>
-                <span>{item.unknownCount}</span>
-                <span>{item.averageResponseMs == null ? "—" : `${item.averageResponseMs} ms`}</span>
+                <b data-label="实际渠道">{item.channelName || "未知渠道"}</b>
+                <span data-label="供应商">{providerLabel[item.provider] || item.provider}</span>
+                <span data-label="调用数">{item.requestCount}</span>
+                <span data-label="成功率">{item.successRate == null ? "暂无明确结果" : `${item.successRate.toFixed(2).replace(/\.?0+$/, "")}%`}</span>
+                <span data-label="未知结果">{item.unknownCount}</span>
+                <span data-label="平均响应">{item.averageResponseMs == null ? "—" : `${item.averageResponseMs} ms`}</span>
               </div>
             ))}
             {!loading && !channelStats.length && (
@@ -832,17 +834,17 @@ export default function ModelRelayPanel({
           </div>
           {usage.map((item) => (
             <div className="tableRow" key={item.id}>
-              <span>{item.createdAt}</span>
-              <div>
+              <span data-label="时间">{item.createdAt}</span>
+              <div data-label="模型 / 供应商">
                 <b>{item.model}</b>
                 <small>{providerLabel[item.provider] || item.provider}</small>
               </div>
-              <span>{item.channelName || "未知渠道"}</span>
-              <code>
+              <span data-label="实际渠道">{item.channelName || "未知渠道"}</span>
+              <code data-label="业务 Key">
                 {apiKeys.find((key) => key.id === item.apiKeyId)?.name ||
                   item.apiKeyId.slice(0, 8)}
               </code>
-              <span>
+              <span data-label="真实用量">
                 {item.inputTokens != null || item.outputTokens != null
                   ? `${item.inputTokens ?? "—"} / ${item.outputTokens ?? "—"} tokens`
                   : item.generatedImages != null
@@ -860,21 +862,21 @@ export default function ModelRelayPanel({
                 {item.platformMeasurement && (
                   <small>
                     平台计量{item.platformMeasurement.method.startsWith("shadow_") ? "（影子，未计费）" : ""}
-                    {` · ${item.platformMeasurement.meterVersion}`}
-                    {item.platformMeasurement.tokenizerVersion ? ` · ${item.platformMeasurement.tokenizerVersion}` : ""}
-                    {item.platformMeasurement.status === "pending" ? " · 待核算" : ""}
+                    {`  /  ${item.platformMeasurement.meterVersion}`}
+                    {item.platformMeasurement.tokenizerVersion ? `  /  ${item.platformMeasurement.tokenizerVersion}` : ""}
+                    {item.platformMeasurement.status === "pending" ? "  /  待核算" : ""}
                     {Object.entries(item.platformMeasurement.metrics).map(([name, value]) => {
                       const labels: Record<string, string> = {
                         input_tokens: "输入 Token", output_tokens: "输出 Token", total_tokens: "总 Token",
                         generated_images: "图片", video_seconds: "视频秒数", audio_seconds: "音频秒数",
                         input_characters: "输入字符",
                       };
-                      return ` · ${labels[name] ?? name} ${value}`;
+                      return `  /  ${labels[name] ?? name} ${value}`;
                     })}
                   </small>
                 )}
               </span>
-              <i className={item.status}>{item.status}</i>
+              <i className={item.status} data-label="状态">{item.status}</i>
             </div>
           ))}
           {!loading && !usage.length && (
@@ -886,7 +888,7 @@ export default function ModelRelayPanel({
           <span>最近任务</span>
           {tasks.slice(0, 8).map((task) => (
             <code key={task.id}>
-              {task.model} · {task.status}
+              {task.model}  /  {task.status}
               {task.progress != null ? ` ${task.progress}%` : ""}
             </code>
           ))}

@@ -18,7 +18,7 @@ test("server-renders the internal Star Proxy console", async () => {
   assert.match(html, /<title>Star Proxy · 内部控制台<\/title>/i);
   assert.match(html, /正在验证会话/);
   assert.doesNotMatch(html, /CONSOLE_ADMIN_TOKEN|X-Admin-Token/i);
-  assert.match(html, /API 接入与项目治理中心/);
+  assert.match(html, /class="consoleRoot/);
   assert.doesNotMatch(
     html,
     /SEEDANCE_(?:ARK_)?API_KEY|VOLCENGINE_(?:ACCESS|SECRET)_KEY|TOS_(?:ACCESS|SECRET)_KEY|test-admin|test-ak|test-sk|test-ark-key|C:\\Users\\/i,
