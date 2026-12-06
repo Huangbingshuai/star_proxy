@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
 import {
   type CustomerAccount,
@@ -7,7 +7,7 @@ import {
   customerApi,
   setCustomerCsrfToken,
 } from "./api";
-import { AuthPanel, type AuthView, type CustomerSession } from "./auth-page";
+import type { AuthView, CustomerSession } from "./auth-page";
 import { DeveloperDocsPage } from "./developer-docs-page";
 import { LandingPage } from "./landing-page";
 import { MarketplacePage } from "./marketplace-page";
@@ -21,6 +21,11 @@ type WorkspaceView = "marketplace" | "keys" | "usage" | "quickstart" | "security
 type PortalRoute =
   | { kind: "home" | "docs" | "app" | "verify-email" | "reset-password" | "not-found" }
   | { kind: "model-detail"; modelId: string };
+
+const AuthPanel = lazy(async () => {
+  const module = await import("./auth-page");
+  return { default: module.AuthPanel };
+});
 
 function resolvePortalRoute(pathname: string): PortalRoute {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
@@ -208,7 +213,11 @@ function App() {
   if (authView === "checking") return <main className="authScreen checkingScreen"><Brand /><div className="checkingMessage"><LoaderCircle className="spin" size={22} />正在检查登录状态…</div></main>;
   if (authView !== "authenticated" || !account) {
     const authPanelView = authView === "authenticated" ? "login" : authView;
-    return <AuthPanel view={authPanelView} setView={(view) => setAuthView(view)} resetToken={resetToken} notice={authNotice} onNotice={setAuthNotice} onResetComplete={() => setResetToken("")} onLogin={login} />;
+    return (
+      <Suspense fallback={<main className="authScreen" aria-busy="true"><div className="authCard"><p>正在加载账户页面…</p></div></main>}>
+        <AuthPanel view={authPanelView} setView={(view) => setAuthView(view)} resetToken={resetToken} notice={authNotice} onNotice={setAuthNotice} onResetComplete={() => setResetToken("")} onLogin={login} />
+      </Suspense>
+    );
   }
 
   if (initialRoute.route.kind === "model-detail") {

@@ -15,6 +15,21 @@ function createMemoryStorage(): Storage {
 // Vitest's jsdom globals can expose Node's unavailable storage value instead of JSDOM storage.
 Object.defineProperty(window, "localStorage", { configurable: true, value: createMemoryStorage() });
 Object.defineProperty(window, "sessionStorage", { configurable: true, value: createMemoryStorage() });
+if (!window.matchMedia) {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: (media: string): MediaQueryList => ({
+      matches: false,
+      media,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() { return false; },
+    }),
+  });
+}
 if (!document.elementFromPoint) {
   Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => null });
 }

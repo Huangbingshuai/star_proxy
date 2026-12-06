@@ -1,5 +1,7 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Eye, EyeOff, KeyRound, LoaderCircle, Mail, ShieldCheck } from "./icons";
+import { useEffect, useState } from "react";
+import { Alert, Button, ConfigProvider, Form, Input } from "antd";
+import zhCN from "antd/locale/zh_CN";
+import { CheckCircle2, Eye, EyeOff, KeyRound, Mail, ShieldCheck } from "./icons";
 
 import { CustomerApiError, customerApi, type CustomerAccount } from "./api";
 import { OtpCodeInput } from "./otp-code-input";
@@ -14,8 +16,6 @@ function PasswordField({
   label,
   value,
   onChange,
-  visible,
-  onToggle,
   autoComplete,
   describedBy,
   invalid = false,
@@ -24,36 +24,43 @@ function PasswordField({
   label: string;
   value: string;
   onChange: (value: string) => void;
-  visible: boolean;
-  onToggle: () => void;
   autoComplete: string;
   describedBy?: string;
   invalid?: boolean;
 }) {
   return (
-    <label htmlFor={id}>
-      {label}
-      <span className="inputWrap">
-        <KeyRound size={16} />
-        <input
-          id={id}
-          name={id}
-          type={visible ? "text" : "password"}
-          autoComplete={autoComplete}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          maxLength={256}
-          required
-          aria-describedby={describedBy}
-          aria-invalid={invalid || undefined}
-        />
-        <button type="button" className="inputAction" aria-label={`${visible ? "隐藏" : "显示"}${label}`} onClick={onToggle}>
-          {visible ? <EyeOff size={16} /> : <Eye size={16} />}
-        </button>
-      </span>
-    </label>
+    <Form.Item label={label} htmlFor={id} className="authFieldItem" validateStatus={invalid ? "error" : undefined}>
+      <Input.Password
+        id={id}
+        name={id}
+        autoComplete={autoComplete}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        maxLength={256}
+        required
+        aria-describedby={describedBy}
+        aria-invalid={invalid || undefined}
+        prefix={<KeyRound size={16} />}
+        iconRender={(visible) => visible ? <EyeOff size={16} /> : <Eye size={16} />}
+        size="large"
+      />
+    </Form.Item>
   );
 }
+
+const AUTH_THEME = {
+  token: {
+    colorPrimary: "#b8492a",
+    colorBgContainer: "#fffefd",
+    colorText: "#241f1b",
+    colorTextPlaceholder: "#958a7e",
+    colorBorder: "#e2dcd2",
+    borderRadius: 11,
+    controlHeightLG: 46,
+    fontFamily: "inherit",
+    fontSize: 13,
+  },
+};
 
 function PasswordRule({ valid, children }: { valid: boolean; children: string }) {
   return (
@@ -96,8 +103,6 @@ export function AuthPanel({
   const [newPassword, setNewPassword] = useState("");
   const [verificationCode, setVerificationCode] = useState("");
   const [resendCooldown, setResendCooldown] = useState(0);
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState(notice);
@@ -129,8 +134,7 @@ export function AuthPanel({
     || (view === "register" && !registrationReady)
     || (view === "verify" && verificationCode.length !== 6);
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const submit = async () => {
     if (view === "register" && !registrationReady) {
       setError("请按密码要求填写，并确认两次输入一致。");
       return;
@@ -216,15 +220,16 @@ export function AuthPanel({
   }
 
   return (
-    <main className="authScreen">
-      <div className="authGlow" aria-hidden="true" />
-      <header className="authBrand"><Brand /><a href="/workspace/docs/">API 文档</a></header>
-      <div className="authLayout">
-        <section className="authStory" aria-label="工作台简介">
-          <h1>管理模型调用，<br />从这里开始。</h1>
-          <p>选择模型、管理 API Key，并查看每次请求的用量。</p>
-        </section>
-        <section className="authCard" aria-labelledby="auth-title">
+    <ConfigProvider locale={zhCN} theme={AUTH_THEME}>
+      <main className="authScreen">
+        <div className="authGlow" aria-hidden="true" />
+        <header className="authBrand"><Brand /><a href="/workspace/docs/">API 文档</a></header>
+        <div className="authLayout">
+          <section className="authStory" aria-label="工作台简介">
+            <h1>管理模型调用，<br />从这里开始。</h1>
+            <p>选择模型、管理 API Key，并查看每次请求的用量。</p>
+          </section>
+          <section className="authCard" aria-labelledby="auth-title">
           <div className="authCardHead"><div className="authCardMark"><KeyRound size={20} /></div><div><h2 id="auth-title">{title}</h2><p className="authIntro">
             {view === "login" && "使用注册邮箱登录。"}
             {view === "register" && "设置账户密码后，验证邮箱即可进入工作台。"}
@@ -232,21 +237,21 @@ export function AuthPanel({
             {view === "forgot" && "输入邮箱地址，我们会发送重置链接。"}
             {view === "reset" && "密码长度需为 14 至 128 个字符。"}
           </p></div></div>
-          {visibleMessage && <div className="inlineNotice" role="status"><CheckCircle2 size={16} />{visibleMessage}</div>}
-          {error && <div className="inlineError" role="alert"><AlertCircle size={16} />{error}</div>}
-          <form className="authForm" onSubmit={(event) => void submit(event)}>
+          {visibleMessage && <Alert className="authAlert" type="success" showIcon title={visibleMessage} role="status" />}
+          {error && <Alert className="authAlert" type="error" showIcon title={error} role="alert" />}
+          <Form component="form" className="authForm" layout="vertical" onFinish={() => void submit()} autoComplete="on">
             {(view === "login" || view === "register" || view === "forgot") && (
-              <label>
-                邮箱地址
-                <span className="inputWrap"><Mail size={16} /><input id="auth-email" name="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></span>
-              </label>
+              <Form.Item label="邮箱地址" htmlFor="auth-email" className="authFieldItem">
+                <Input id="auth-email" name="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={254} prefix={<Mail size={16} />} size="large" />
+              </Form.Item>
             )}
             {view === "verify" && (
               <div className="authVerifyBlock">
                 <p id="auth-code-help">如果该邮箱可以注册，验证码会发送至</p>
                 <strong>{email}</strong>
-                <label className="authOtpLabel">邮箱验证码</label>
-                <OtpCodeInput value={verificationCode} onChange={setVerificationCode} invalid={Boolean(error)} />
+                <Form.Item label="邮箱验证码" className="authFieldItem authOtpField">
+                  <OtpCodeInput value={verificationCode} onChange={setVerificationCode} invalid={Boolean(error)} />
+                </Form.Item>
               </div>
             )}
             {(view === "login" || view === "register") && (
@@ -255,8 +260,6 @@ export function AuthPanel({
                 label="密码"
                 value={password}
                 onChange={setPassword}
-                visible={showPassword}
-                onToggle={() => setShowPassword((visible) => !visible)}
                 autoComplete={view === "login" ? "current-password" : "new-password"}
                 describedBy={view === "register" ? "auth-password-rules" : undefined}
                 invalid={view === "register" && password.length > 0 && (!passwordLengthValid || !passwordDiffersFromEmail)}
@@ -268,8 +271,6 @@ export function AuthPanel({
                 label="新密码"
                 value={newPassword}
                 onChange={setNewPassword}
-                visible={showPassword}
-                onToggle={() => setShowPassword((visible) => !visible)}
                 autoComplete="new-password"
                 describedBy="auth-password-rules"
                 invalid={newPassword.length > 0 && !passwordLengthValid}
@@ -282,8 +283,6 @@ export function AuthPanel({
                   label={view === "reset" ? "确认新密码" : "确认密码"}
                   value={confirmPassword}
                   onChange={setConfirmPassword}
-                  visible={showConfirmPassword}
-                  onToggle={() => setShowConfirmPassword((visible) => !visible)}
                   autoComplete="new-password"
                   describedBy="auth-password-rules"
                   invalid={confirmPassword.length > 0 && !passwordsMatch}
@@ -296,11 +295,10 @@ export function AuthPanel({
                 </ul>
               </>
             )}
-            <button type="submit" className="button primary authSubmit" disabled={submitDisabled}>
-              {busy ? <LoaderCircle size={17} className="spin" /> : null}
+            <Button htmlType="submit" type="primary" size="large" className="authSubmit" loading={busy} disabled={submitDisabled}>
               {view === "login" ? "登录工作台" : view === "register" ? "发送验证码" : view === "verify" ? "验证并登录" : view === "forgot" ? "发送重置邮件" : "保存新密码"}
-            </button>
-          </form>
+            </Button>
+          </Form>
           <div className="authLinks">
             {view === "login" && <><button onClick={() => setView("forgot")}>忘记密码？</button><span>还没有账户？ <button onClick={() => setView("register")}>立即注册</button></span></>}
             {view === "register" && <span>已有账户？ <button onClick={() => setView("login")}>返回登录</button></span>}
@@ -309,8 +307,9 @@ export function AuthPanel({
             {view === "reset" && !resetToken && <button onClick={() => setView("forgot")}>重发密码重置邮件</button>}
           </div>
           <p className="authFoot"><ShieldCheck size={15} />工作台登录态与模型调用 Key 分开管理。</p>
-        </section>
-      </div>
-    </main>
+          </section>
+        </div>
+      </main>
+    </ConfigProvider>
   );
 }
